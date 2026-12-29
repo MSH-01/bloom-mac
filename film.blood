@@ -1,0 +1,306 @@
+/// The film model: which numbers turn a photo into a print on real film and paper.
+/// film.metal does the same arithmetic for every pixel; this file calibrates it on mid-grey,
+/// the way a lab balances its enlarger, and packs the constants the shader reads.
+namespace gr_transfer
+
+const NW: u64 = 41
+const NC: u64 = 128
+const LE0: f64 = -3.0
+const DLE: f64 = 7.0 / 127.0
+const GREY: f64 = 0.184
+const PARAMS: u64 = 1790
+const RAW_EV: f64 = 0.53
+
+/// A film stock or a printing paper. Tables are per layer, red then green then blue.
+@derive(std.Json)
+pub struct Stock {
+    id: str
+    name: str
+    family: str = ""
+    iso: u64 = 0
+    note: str = ""
+    paper: str = ""
+    rms: Vec<f64> = []
+    cloud: f64 = 0.0
+    halo: Vec<f64> = []
+    halo_um: f64 = 0.0
+    soft: f64 = 0.0
+    sens: Vec<f64>
+    dye: Vec<f64>
+    base: Vec<f64>
+    curves: Vec<f64>
+    slide: bool
+    light: str
+    view: str
+    mono: bool
+}
+
+@derive(std.Json)
+pub struct Pack {
+    cmf: Vec<f64>
+    primaries: Vec<f64>
+    d55: Vec<f64>
+    tungsten: Vec<f64>
+    d50: Vec<f64>
+    projector: Vec<f64>
+    enlarger: Vec<f64>
+    films: Vec<Stock>
+    papers: Vec<Stock>
+}
+
+/// Everything chosen for one photo. An empty film means the photo is left as shot.
+@derive(std.Json, Eq)
+pub struct Look {
+    film: str = ""
+    paper: str = ""
+    exposure: f64 = 0.0
+    warmth: f64 = 0.0
+    tint: f64 = 0.0
+    bright: f64 = 0.0
+    contrast: f64 = 1.0
+    colour: f64 = 1.0
+    grain: f64 = 1.0
+    halation: f64 = 1.0
+    format: u64 = 0
+    tone: f64 = 0.0
+}
+
+/// Width of the exposed frame in microns. A smaller frame is enlarged more, so its grain looks bigger.
+pub fn frame_um(format: u64) -> f64 {
+    if format == 1 { 24000.0 } else if format == 2 { 69000.0 } else { 36000.0 }
+}
+
+pub fn Pack.film(p: Pack, id: str) -> Option<u64> { p.films.find_index { f => f.id == id } }
+
+/// Colour film prints on colour paper and black and white on Multigrade, whatever was picked before.
+pub fn Pack.paper_for(p: Pack, film: Stock, look: Look) -> u64 {
+    let picked = p.papers.find_index { q => q.id == look.paper }
+    if picked is .Some(i) { if p.papers[i].mono == film.mono { return i } }
+    p.papers.find_index { q => q.id == film.paper } ?? 0
+}
+
+fn at_curve(t: Vec<f64>, layer: u64, x: f64) -> f64 {
+    let pos = std.f64.clamp((x - LE0) / DLE, 0.0, 126.999)
+    let i = std.f64.floor(pos).to_u64()
+    let k = pos - std.f64.floor(pos)
+    let o = layer * NC + i
+    t[o] * (1.0 - k) + t[o + 1] * k
+}
+
+fn exp10(x: f64) -> f64 { std.f64.exp(x * 2.302585092994046) }
+
+/// How strongly each layer's development holds back the others (log exposure per unit density).
+/// Manufacturers don't publish this; these are chosen so saturated colours land where prints do.
+fn coupler(row: u64, col: u64) -> f64 {
+    let t: [f64; 9] = [0.10, 0.26, 0.08, 0.20, 0.10, 0.20, 0.06, 0.26, 0.10]
+    t[row * 3 + col]
+}
+
+/// XYZ under the viewing light, adapted so clear paper is white, in linear sRGB. 3 rows of 41.
+fn viewer(p: Pack, s: Stock) -> Vec<f64> {
+    let light = if s.view == "K75P" { p.projector.clone() } else { p.d50.clone() }
+    let xyz: Vec<f64> = Vec.filled(3 * NW, 0.0)
+    let k = 0.0
+    for w in 0..NW { k += p.cmf[NW + w] * light[w] }
+    let white: [f64; 3] = [0.0, 0.0, 0.0]
+    for c in 0..3u64 { for w in 0..NW { let v = p.cmf[c * NW + w] * light[w] / k; xyz[c * NW + w] = v; white[c] = white[c] + v } }
+    // Bradford adaptation from the viewing light to D65.
+    let b: [f64; 9] = [0.8951, 0.2664, -0.1614, -0.7502, 1.7135, 0.0367, 0.0389, -0.0685, 1.0296]
+    let bi: [f64; 9] = [0.9869929, -0.1470543, 0.1599627, 0.4323053, 0.5183603, 0.0492912, -0.0085287, 0.0400428, 0.9684867]
+    let d65: [f64; 3] = [0.95047, 1.0, 1.08883]
+    let rgb: [f64; 9] = [3.2409699, -1.5373832, -0.4986108, -0.9692436, 1.8759675, 0.0415551, 0.0556301, -0.2039770, 1.0569715]
+    let gain: [f64; 3] = [0.0, 0.0, 0.0]
+    for r in 0..3u64 {
+        let a = 0.0
+        let z = 0.0
+        for c in 0..3u64 { a += b[r * 3 + c] * d65[c]; z += b[r * 3 + c] * white[c] }
+        gain[r] = a / z
+    }
+    let m: Vec<f64> = Vec.filled(9, 0.0)
+    for r in 0..3u64 { for c in 0..3u64 {
+        let v = 0.0
+        for i in 0..3u64 { for j in 0..3u64 { v += rgb[r * 3 + i] * bi[i * 3 + j] * gain[j] * b[j * 3 + c] } }
+        m[r * 3 + c] = v
+    } }
+    let out: Vec<f64> = Vec.filled(3 * NW, 0.0)
+    for r in 0..3u64 { for w in 0..NW {
+        out[r * NW + w] = m[r * 3] * xyz[w] + m[r * 3 + 1] * xyz[NW + w] + m[r * 3 + 2] * xyz[2 * NW + w]
+    } }
+    out
+}
+
+/// Light left at each wavelength after passing the developed layers.
+fn transmit(s: Stock, d: [f64; 3], w: u64) -> f64 {
+    exp10(-(s.base[w] + d[0] * s.dye[w] + d[1] * s.dye[NW + w] + d[2] * s.dye[2 * NW + w]))
+}
+
+fn seen(s: Stock, view: Vec<f64>, d: [f64; 3]) -> [f64; 3] {
+    let out: [f64; 3] = [0.0, 0.0, 0.0]
+    for w in 0..NW {
+        let t = transmit(s, d, w)
+        for c in 0..3u64 { out[c] = out[c] + t * view[c * NW + w] }
+    }
+    out
+}
+
+fn densities(s: Stock, le: [f64; 3]) -> [f64; 3] { [at_curve(s.curves, 0, le[0]), at_curve(s.curves, 1, le[1]), at_curve(s.curves, 2, le[2])] }
+
+fn luma(c: [f64; 3]) -> f64 { 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2] }
+
+/// Printer-light settings (log exposure per paper layer) that print a grey negative as neutral mid-grey.
+pub fn balance(paper: Stock, view: Vec<f64>, white: f64) -> [f64; 3] {
+    let x: [f64; 3] = [0.0, 0.0, 0.0]
+    for _ in 0..40 {
+        let now = seen(paper, view, densities(paper, x))
+        let r: [f64; 3] = [now[0] / white - GREY, now[1] / white - GREY, now[2] / white - GREY]
+        if paper.mono {
+            let up = seen(paper, view, densities(paper, [x[0] + 0.001, x[1] + 0.001, x[2] + 0.001]))
+            let step = std.f64.clamp(r[1] / ((up[1] - now[1]) / white / 0.001 - 0.000001), -0.2, 0.2)
+            for k in 0..3u64 { x[k] = x[k] - step }
+            continue
+        }
+        let j: [f64; 9] = [0.0; 9]
+        for k in 0..3u64 {
+            let y = x
+            y[k] = y[k] + 0.001
+            let up = seen(paper, view, densities(paper, y))
+            for c in 0..3u64 { j[c * 3 + k] = (up[c] - now[c]) / white / 0.001 }
+        }
+        let c0 = j[4] * j[8] - j[5] * j[7]
+        let c1 = j[5] * j[6] - j[3] * j[8]
+        let c2 = j[3] * j[7] - j[4] * j[6]
+        let det = j[0] * c0 + j[1] * c1 + j[2] * c2
+        if std.f64.abs(det) < 0.0000000001 { break }
+        let s0 = (c0 * r[0] + (j[2] * j[7] - j[1] * j[8]) * r[1] + (j[1] * j[5] - j[2] * j[4]) * r[2]) / det
+        let s1 = (c1 * r[0] + (j[0] * j[8] - j[2] * j[6]) * r[1] + (j[2] * j[3] - j[0] * j[5]) * r[2]) / det
+        let s2 = (c2 * r[0] + (j[1] * j[6] - j[0] * j[7]) * r[1] + (j[0] * j[4] - j[1] * j[3]) * r[2]) / det
+        x[0] = x[0] - std.f64.clamp(s0, -0.2, 0.2)
+        x[1] = x[1] - std.f64.clamp(s1, -0.2, 0.2)
+        x[2] = x[2] - std.f64.clamp(s2, -0.2, 0.2)
+    }
+    x
+}
+
+fn put(mut p: Vec<f32>, at: u64, from: Vec<f64>, n: u64) { for i in 0..n { p[at + i] = from[i].to_f32() } }
+
+/// Packs one look for the shader. `rendered` photos (JPEGs) first have the camera's own curve undone.
+pub fn Pack.params(k: Pack, look: Look, rendered: bool) -> Vec<f32> {
+    let film_ix = k.film(look.film) ?? 0
+    let f = k.films[film_ix]
+    let q = k.papers[k.paper_for(f, look)]
+    let p: Vec<f32> = Vec.filled(PARAMS, 0.0f32)
+
+    // Exposure: how much of each colour of light each layer absorbs, balanced so white light reads grey.
+    let light = if f.light == "T" { k.tungsten.clone() } else { k.d55.clone() }
+    let wb: [f64; 3] = [std.f64.pow(2.0, look.warmth * 0.45), std.f64.pow(2.0, -(look.tint * 0.30)), std.f64.pow(2.0, -(look.warmth * 0.55))]
+    let slide_ev = if f.slide { slide_speed(k, f) } else { 0.0 }
+    // Cameras meter RAW so that grey lands near 12.7% of full scale, film's reference is 18.4%: 0.53 stops.
+    let raw_ev = if rendered { 0.0 } else { RAW_EV }
+    let gain = std.f64.pow(2.0, look.exposure + slide_ev + raw_ev)
+    for l in 0..3u64 {
+        let row: [f64; 3] = [0.0, 0.0, 0.0]
+        for c in 0..3u64 { for w in 0..NW { row[c] = row[c] + f.sens[l * NW + w] * light[w] * k.primaries[c * NW + w] } }
+        let sum = row[0] + row[1] + row[2]
+        for c in 0..3u64 { p[l * 3 + c] = (row[c] / sum * wb[c] * gain).to_f32() }
+    }
+    p[9] = if f.slide { 1.0f32 } else { 0.0f32 }
+    p[10] = if f.mono { 1.0f32 } else { 0.0f32 }
+    p[11] = if rendered { 1.55f32 } else { 0.0f32 }
+    p[12] = 1.03f32
+
+    // Inhibitors. The published curve already includes them along the neutral scale, so take that part out first.
+    let top: [f64; 3] = [f.curves[0], f.curves[NC], f.curves[2 * NC]]
+    let inhibit: Vec<f64> = Vec.filled(3 * NC, 0.0)
+    for l in 0..3u64 { for i in 0..NC {
+        let d = f.curves[l * NC + i]
+        inhibit[l * NC + i] = if f.slide { top[l] - d } else { d }
+    } }
+    // Too much inhibition would make more light print darker, so stop where the steepest curve allows.
+    let amount = if f.mono { 0.0 } else if f.slide { 0.45 * look.colour } else { look.colour }
+    for l in 0..3u64 { for i in 1..NC {
+        let rise = 0.0
+        for c in 0..3u64 { rise += coupler(l, c) * (inhibit[c * NC + i] - inhibit[c * NC + i - 1]) }
+        if rise * amount > 0.85 * DLE { amount = 0.85 * DLE / rise }
+    } }
+    let free: Vec<f64> = Vec.filled(3 * NC, 0.0)
+    for l in 0..3u64 {
+        let xs: Vec<f64> = []
+        let last = -1000.0
+        for i in 0..NC {
+            let x = LE0 + i.to_f64() * DLE
+            for c in 0..3u64 { x = x - coupler(l, c) * amount * inhibit[c * NC + i] }
+            last = std.f64.max(x, last + 0.0001)
+            xs.push(last)
+        }
+        let j: u64 = 0
+        for i in 0..NC {
+            let x = LE0 + i.to_f64() * DLE
+            while j + 2 < NC && xs[j + 1] < x { j += 1 }
+            let t = std.f64.clamp((x - xs[j]) / (xs[j + 1] - xs[j]), 0.0, 1.0)
+            free[l * NC + i] = f.curves[l * NC + j] * (1.0 - t) + f.curves[l * NC + j + 1] * t
+        }
+        for c in 0..3u64 { p[13 + l * 3 + c] = (coupler(l, c) * amount).to_f32() }
+        let dmax = 0.0
+        for i in 0..NC { dmax = std.f64.max(dmax, f.curves[l * NC + i]) }
+        p[34 + l] = dmax.to_f32()
+        p[38 + l] = std.f64.min(f.halo[l] * look.halation, 0.9).to_f32() // a share of the light, so never all of it
+        p[42 + l] = (f.rms[l] / 1000.0 * look.grain).to_f32()
+    }
+    p[22] = LE0.to_f32()
+    p[23] = DLE.to_f32()
+    p[24] = LE0.to_f32()
+    p[25] = DLE.to_f32()
+    p[29] = look.tone.to_f32()
+    p[30] = look.contrast.to_f32()
+    p[41] = f.halo_um.to_f32()
+    p[45] = f.cloud.to_f32()
+    p[46] = frame_um(look.format).to_f32()
+    p[48] = f.soft.to_f32()
+    p[47] = if f.mono { 2.0f32 } else if f.slide { 1.0f32 } else { 0.0f32 }
+    p[49] = 25.0f32
+    p[50] = 7.0f32
+    put(mut p, 64, inhibit, 3 * NC)
+    put(mut p, 448, free, 3 * NC)
+    put(mut p, 1216, f.base, NW)
+    put(mut p, 1257, f.dye, 3 * NW)
+
+    let shown = if f.slide { f } else { q }
+    let view = viewer(k, shown)
+    let clear = seen(shown, view, [0.0, 0.0, 0.0])
+    let white = std.f64.max(clear[0], std.f64.max(clear[1], clear[2]))
+    for i in 0..3 * NW { p[1667 + i] = (view[i] / white).to_f32() }
+    if f.slide {
+        p[31] = (look.bright * 0.30103).to_f32()
+        return p
+    }
+
+    // Enlarger: what each paper layer receives through the negative, relative to a grey negative.
+    let grey = densities(f, [0.0, 0.0, 0.0])
+    for l in 0..3u64 {
+        let sum = 0.0
+        for w in 0..NW { sum += transmit(f, grey, w) * q.sens[l * NW + w] * k.enlarger[w] }
+        for w in 0..NW { p[1380 + l * NW + w] = (q.sens[l * NW + w] * k.enlarger[w] / sum).to_f32() }
+    }
+    let lights = balance(q, view, white)
+    for l in 0..3u64 { p[26 + l] = lights[l].to_f32() }
+    p[31] = (-(look.bright * 0.30103)).to_f32() // more light makes a print darker
+    put(mut p, 832, q.curves, 3 * NC)
+    put(mut p, 1503, q.base, NW)
+    put(mut p, 1544, q.dye, 3 * NW)
+    p
+}
+
+/// Exposure change, in stops, that puts mid-grey at mid-grey on a slide, as a careful photographer would.
+fn slide_speed(k: Pack, f: Stock) -> f64 {
+    let view = viewer(k, f)
+    let clear = seen(f, view, [0.0, 0.0, 0.0])
+    let white = std.f64.max(clear[0], std.f64.max(clear[1], clear[2]))
+    let lo = -2.0
+    let hi = 2.0
+    for _ in 0..30 {
+        let mid = (lo + hi) / 2.0
+        let x = mid * 0.30103
+        if luma(seen(f, view, densities(f, [x, x, x]))) / white < GREY { lo = mid } else { hi = mid }
+    }
+    (lo + hi) / 2.0
+}

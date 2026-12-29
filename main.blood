@@ -5,6 +5,7 @@ extern service Cam {
     fn init() = "gr_init"
     fn is_fake() -> i32 = "gr_is_fake"
     fn is_autotest() -> i32 = "gr_is_autotest"
+    fn is_labtest() -> i32 = "gr_is_labtest"
     fn log(s: [u8]) = "gr_log"
     fn usb_state() -> i32 = "gr_usb_state"
     fn use_usb(on: i32) = "gr_use_usb"
@@ -37,10 +38,11 @@ const MAX_TRIES: u64 = 3
 @derive(Copy, Eq)
 pub enum Phase { Idle, Pairing, StartingWifi, JoiningWifi, Reading, Ready, Leaving, Failed }
 
-@derive(Copy, Eq)
+@derive(Copy)
 pub enum Msg {
     Tick, Connect, Disconnect, Toggle { at: u64 }, SelectNew, SelectNone
     PickFormat { ix: u64 }, Import, Cancel, Reveal, PrevPage, NextPage
+    Tab { ix: u64 }, Lab { m: LabMsg }, LabTick, RevealLab
 }
 
 @derive(Copy, Eq)
@@ -78,6 +80,8 @@ pub struct App {
     bytes_now: u64 = 0
     note: str = ""
     quit: bool = false
+    in_lab: bool = false
+    lab: Lab
 }
 
 fn cam_text(which: i32) -> str needs { Cam } {
@@ -332,8 +336,12 @@ fn App.reset(mut a: App) {
     a.error = ""
 }
 
-fn App.on(mut a: App, msg: Msg) needs { Cam, std.sys.Fs } {
+fn App.on(mut a: App, msg: Msg) needs { Cam, Dark, std.sys.Fs } {
     match msg {
+        .Tab { ix } => { a.in_lab = ix == 1; if a.in_lab { a.lab.open() } else { a.lab.save() } }
+        .Lab { m } => a.lab.on(m)
+        .LabTick => {}
+        .RevealLab => { let dir = "${a.root}/Film Lab"; std.sys.Fs.make_dir_all(dir) ?? (); Cam.reveal(dir) }
         .Tick => { a.ticks += 1; if !a.fake { a.step_usb() }; a.step_connection() }
         .Connect => {
             a.reset()
@@ -476,9 +484,12 @@ fn draw_library(a: App, mut v: ui.View<Msg>) {
 }
 
 fn draw(a: App, mut v: ui.View<Msg>) {
-    let bg = v.style(ui.Style { bg: .Some(rgb(0x121212u32)) })
+    let bg = v.style(ui.Style { bg: .Some(rgb(0x121110u32)) })
     v.col("root", ui.Box { h: .Fill, style: bg }) { mut v =>
-        if a.phase == .Ready { draw_library(a, mut v) } else { draw_welcome(a, mut v) }
+        v.row("tabs", ui.Box { h: .Fixed(52.0), align: .Center, justify: .Center }) { mut v =>
+            ui.kit.segments(mut v, "tab", ["Import", "Film Lab"], if a.in_lab { 1 } else { 0 }, 220.0, THEME, |ix| Msg.Tab { ix })
+        }
+        if a.in_lab { draw_lab(a.lab, mut v) } else if a.phase == .Ready { draw_library(a, mut v) } else { draw_welcome(a, mut v) }
     }
 }
 
@@ -501,7 +512,7 @@ fn upload_thumbs(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut pixels:
 }
 
 /// GR_AUTOTEST drives the real app end to end: connect, copy the newest shot, disconnect, quit.
-fn autotest(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut step: u64) needs { Cam, std.sys.Fs, ui.WindowHost } {
+fn autotest(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut step: u64) needs { Cam, Dark, std.sys.Fs, ui.WindowHost } {
     let shot = "/tmp/gr-autotest-$step.png"
     if step == 0 {
         if a.usb { step = 1 } else if a.fake || a.ticks > 150 { a.on(.Connect); step = 1 } // 15s to find a cable
@@ -523,23 +534,44 @@ fn autotest(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut step: u64) n
     if step == 5 && (a.phase == .Idle || a.usb) { a.quit = true }
 }
 
+/// GR_LABTEST walks the Film Lab with the photos already on this Mac and saves a picture of each step.
+fn labtest(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut step: u64) needs { Cam, Dark, std.sys.Fs, ui.WindowHost } {
+    if step == 0 { a.on(Msg.Tab { ix: 1 }); step = 1; return }
+    if a.lab.busy() { a.ticks = 0; return }
+    if a.ticks < 4 { return }
+    let shot = "/tmp/gr-lab-$step.png"
+    r.with_window(ui.app.MAIN, |mut sh| { let _ = sh.screenshot(shot) })
+    if step == 1 { a.on(lab_msg(LabMsg.MarkAll)); a.on(lab_msg(LabMsg.Film { ix: 1 })) }
+    if step == 2 { a.on(lab_msg(LabMsg.Step { by: 1 })); a.on(lab_msg(LabMsg.Family { ix: 1 })); a.on(lab_msg(LabMsg.Film { ix: 11 })) }
+    if step == 3 { a.on(lab_msg(LabMsg.Step { by: 1 })); a.on(lab_msg(LabMsg.Family { ix: 2 })); a.on(lab_msg(LabMsg.Film { ix: 16 })) }
+    if step == 4 { a.on(lab_msg(LabMsg.Drag { kind: .End, x: 0.45, y: 0.45, dx: 0.0, dy: 0.0 })) }
+    if step == 5 { a.on(lab_msg(LabMsg.Drag { kind: .End, x: 0.5, y: 0.5, dx: 0.0, dy: 0.0 })); a.on(lab_msg(LabMsg.Family { ix: 3 })); a.on(lab_msg(LabMsg.Film { ix: 20 })); a.on(lab_msg(LabMsg.Develop)) }
+    if step == 6 { a.quit = true }
+    step += 1
+    a.ticks = 0
+    r.invalidate(ui.app.MAIN)
+}
+
 pub fn main() -> u8 {
-    provide { std.sys.Host, ui.WindowHost, Cam } {
+    provide { std.sys.Host, ui.WindowHost, Cam, Dark } {
         let home = std.os.env("HOME") ?? "/tmp"
         Cam.init()
-        let a = App { root: "$home/Pictures/Ricoh GR", cache: "$home/Library/Caches/gr-transfer", fake: Cam.is_fake() == 1 }
+        let a = App { root: "$home/Pictures/Ricoh GR", cache: "$home/Library/Caches/gr-transfer", fake: Cam.is_fake() == 1, lab: Lab.new("$home/Pictures/Ricoh GR",
+            if Cam.is_labtest() == 1 { "/tmp/gr-labtest" } else { "$home/Library/Application Support/gr-transfer" },
+            if Cam.is_labtest() == 1 { "/tmp/gr-labtest/out" } else { "$home/Pictures/Ricoh GR/Film Lab" }) }
         if a.fake { a.root = "/tmp/gr-fake/out"; a.cache = "/tmp/gr-fake/cache" }
         let _ = std.sys.Fs.make_dir_all(a.cache) ?? ()
         let test_mode = Cam.is_autotest() == 1
         let step: u64 = 0
-        let pixels: Vec<u8> = Vec.filled(THUMB_W * THUMB_H * 4, 0u8)
+        let pixels: Vec<u8> = Vec.filled(PIXELS, 0u8)
         let r = ui.app.Runner.open<ui.app.Main, Msg>()
         defer r.close()
         loop {
             let more = r.next(
                 mut a,
-                |_a, mut sh| {
-                    sh.window(ui.app.MAIN, "GR Transfer", 980.0, 700.0)
+                |a, mut sh| {
+                    sh.window(ui.app.MAIN, "GR Transfer", 1360.0, 880.0)
+                    if a.in_lab && a.lab.busy() { sh.every("lab", std.time.millis(16), Msg.LabTick) }
                     sh.every("tick", std.time.millis(100), Msg.Tick)
                 },
                 |_w, a, mut v| draw(a, mut v),
@@ -547,8 +579,16 @@ pub fn main() -> u8 {
             )
             if !more || a.quit { break }
             upload_thumbs(mut r, mut a, mut pixels)
+            if a.in_lab {
+                let changed = false
+                r.with_window(ui.app.MAIN, |mut sh| { changed = a.lab.pump(mut sh, mut pixels) })
+                if changed { r.invalidate(ui.app.MAIN) }
+            } else { a.lab.step_batch() }
             if test_mode { autotest(mut r, mut a, mut step) }
+            if Cam.is_labtest() == 1 { labtest(mut r, mut a, mut step) }
         }
+        a.lab.finish_batch()
+        a.lab.save()
         Cam.shutdown()
         if a.phase == .Failed { 1u8 } else { 0u8 }
     }

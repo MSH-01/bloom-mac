@@ -1,0 +1,26 @@
+# GR Transfer
+
+Copies photos from a Ricoh GR to a Mac over USB-C (or Wi-Fi), and develops them on simulated film.
+Written in [Blood](https://blood-lang.org), with Objective-C for macOS services and Metal for pixels.
+
+    ./build.sh --install     # builds and copies "GR Transfer.app" to ~/Applications
+    blood test               # model, parsing and film physics tests
+    GR_LABTEST=1 "build/GR Transfer.app/Contents/MacOS/gr-transfer"   # walks the Film Lab, saves /tmp/gr-lab-*.png
+
+## Film Lab
+
+Each pixel goes through the photographic process at 41 wavelengths: light exposes three layers, they develop along
+the stock's characteristic curves while holding each other back, the negative is printed onto paper by a balanced
+enlarger, and the print is viewed. Halation, dye-cloud grain and development edge effects happen inside the film.
+
+| Part | Where it comes from |
+|---|---|
+| Colour stocks and papers: sensitivity, dyes, curves | spektrafilm profiles by Andrea Volpato |
+| Tri-X, T-Max, HP5, FP4, Delta curves; Multigrade grades | digitised from Kodak and Ilford datasheets (`data/bw.json`) |
+| Grain | published RMS, Kodak Vision3 granularity curves, Print Grain Index ratios; each stock's basis is in `data/grain.json` |
+| Halation distance and strength, inhibitor strengths, Ilford grain | not published anywhere: estimates or conventions |
+
+`resources/films.json` is built by `tools/build_films.py`.
+
+Colour film profiles: copyright (c) 2026 Andrea Volpato, <https://github.com/andreavolpato/spektrafilm>, CC BY-SA 4.0
+(`resources/FILM_DATA_LICENSE.txt`). `films.json` is a modified form (resampled to 10 nm) under the same licence.

@@ -8,11 +8,11 @@ Package {
         Dep { name: "ui.tokens", source: .Blood }
     ]
     ffi: .Some { value: Ffi {
-        symbols: ["gr_*"]
+        symbols: ["gr_*", "lab_*"]
         macos: Link {
-            c_sources: ["native/shim.m"]
+            c_sources: ["native/shim.m", "native/lab.m"]
             c_flags: ["-fobjc-arc"]
-            frameworks: ["AppKit", "CoreBluetooth", "CoreLocation", "CoreWLAN", "ImageIO", "CoreGraphics", "ImageCaptureCore"]
+            frameworks: ["AppKit", "CoreBluetooth", "CoreLocation", "CoreWLAN", "ImageIO", "CoreGraphics", "ImageCaptureCore", "Metal", "MetalPerformanceShaders", "CoreImage"]
         }
     } }
 }

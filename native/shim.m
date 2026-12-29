@@ -219,7 +219,7 @@ static Req reqs[MAX_REQ];
 static uint32_t next_req;
 
 // ---------------------------------------------------------------- Downloads
-static BOOL publish(NSURL *from, NSString *dest_path);
+BOOL gr_publish(NSURL *from, NSString *dest_path);
 @interface GRNet : NSObject <NSURLSessionDownloadDelegate>
 @end
 static NSMutableDictionary<NSNumber *, NSArray *> *dests; // task id -> [slot, dest, wantsJSON]
@@ -240,7 +240,7 @@ static NSMutableDictionary<NSNumber *, NSArray *> *dests; // task id -> [slot, d
     BOOL ok = resp.statusCode == 200 && size > 0 && json == [d[2] boolValue] &&
               (resp.expectedContentLength <= 0 || resp.expectedContentLength == size);
     if (ok) {
-        ok = publish(tmp, d[1]);
+        ok = gr_publish(tmp, d[1]);
     }
     r->got = size;
     r->state = ok ? 1 : -1;
@@ -255,7 +255,7 @@ static NSMutableDictionary<NSNumber *, NSArray *> *dests; // task id -> [slot, d
 // Over USB the camera is a PTP device, which ImageCaptureCore drives. Requests use the same
 // "/v1/photos/..." paths and slots as Wi-Fi, so the app logic doesn't care which one is in use.
 enum { USB_NONE, USB_OPENING, USB_READY, USB_FAILED = -1 };
-static BOOL publish(NSURL *from, NSString *dest_path) { // move into place atomically
+BOOL gr_publish(NSURL *from, NSString *dest_path) { // move into place atomically
     NSFileManager *fm = NSFileManager.defaultManager;
     NSURL *dest = [NSURL fileURLWithPath:dest_path], *part = [dest URLByAppendingPathExtension:@"part"];
     [fm createDirectoryAtURL:dest.URLByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:nil];
@@ -382,14 +382,14 @@ static uint16_t u16(NSData *d, NSUInteger at) { uint16_t v = 0; if (at + 2 <= d.
         NSMutableArray *list = [NSMutableArray new];
         for (NSString *d in [dirs.allKeys sortedArrayUsingSelector:@selector(compare:)]) [list addObject:@{ @"name" : d, @"files" : dirs[d] }];
         [[NSJSONSerialization dataWithJSONObject:@{ @"dirs" : list } options:0 error:nil] writeToURL:tmp atomically:NO];
-        r->state = publish(tmp, dest) ? 1 : -1;
+        r->state = gr_publish(tmp, dest) ? 1 : -1;
         return;
     }
     ICCameraFile *f = files[[NSString stringWithFormat:@"%@/%@", storage, [u.path substringFromIndex:11]]]; // after "/v1/photos/"
     if (!f) { r->state = -1; return; }
     if (thumb) {
         [f requestThumbnailDataWithOptions:nil completion:^(NSData *data, NSError *e) { // already upright
-            r->state = data.length && [data writeToURL:tmp atomically:NO] && publish(tmp, dest) ? 1 : -1;
+            r->state = data.length && [data writeToURL:tmp atomically:NO] && gr_publish(tmp, dest) ? 1 : -1;
         }];
         return;
     }
@@ -404,7 +404,7 @@ static uint16_t u16(NSData *d, NSUInteger at) { uint16_t v = 0; if (at + 2 <= d.
     NSURL *got = [c[2] URLByAppendingPathComponent:o[ICSavedFilename] ?: f.name];
     int64_t size = [[NSFileManager.defaultManager attributesOfItemAtPath:got.path error:nil][NSFileSize] longLongValue];
     if (e) NSLog(@"gr: usb copy: %@", e);
-    BOOL ok = !e && size > 0 && size == f.fileSize && publish(got, c[1]);
+    BOOL ok = !e && size > 0 && size == f.fileSize && gr_publish(got, c[1]);
     [NSFileManager.defaultManager removeItemAtURL:c[2] error:nil];
     r->got = size;
     r->state = ok ? 1 : -1;
@@ -441,6 +441,7 @@ void gr_init(void) {
 }
 int32_t gr_is_fake(void) { return getenv("GR_FAKE") != NULL; }
 int32_t gr_is_autotest(void) { return getenv("GR_AUTOTEST") != NULL; }
+int32_t gr_is_labtest(void) { return getenv("GR_LABTEST") != NULL; }
 void gr_log(const uint8_t *p, size_t n) { NSLog(@"gr: %@", str(p, n)); }
 
 void gr_ble_start(void) {

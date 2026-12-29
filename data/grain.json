@@ -1,0 +1,370 @@
+{
+ "kodak_portra_160": {
+  "rms": [
+   4.2,
+   5.0,
+   10
+  ],
+  "cloud": 6.5,
+  "halo": [
+   0.015,
+   0.005,
+   0
+  ],
+  "halo_um": 65,
+  "soft": 1.64,
+  "why": "PGI ratio to Portra 400 (Kodak datasheet); Portra 400 anchored to Vision3 250D, an assumption"
+ },
+ "kodak_portra_400": {
+  "rms": [
+   5.5,
+   6.5,
+   13
+  ],
+  "cloud": 6.5,
+  "halo": [
+   0.015,
+   0.005,
+   0
+  ],
+  "halo_um": 65,
+  "soft": 1.51,
+  "why": "PGI ratio to Portra 400 (Kodak datasheet); Portra 400 anchored to Vision3 250D, an assumption"
+ },
+ "kodak_portra_800": {
+  "rms": [
+   7.5,
+   8.9,
+   17.8
+  ],
+  "cloud": 6.5,
+  "halo": [
+   0.015,
+   0.005,
+   0
+  ],
+  "halo_um": 65,
+  "soft": 1.7,
+  "why": "PGI ratio to Portra 400 (Kodak datasheet); Portra 400 anchored to Vision3 250D, an assumption"
+ },
+ "kodak_ektar_100": {
+  "rms": [
+   3.0,
+   3.6,
+   7.2
+  ],
+  "cloud": 6.5,
+  "halo": [
+   0.015,
+   0.005,
+   0
+  ],
+  "halo_um": 65,
+  "soft": 1.77,
+  "why": "PGI ratio to Portra 400 (Kodak datasheet); Portra 400 anchored to Vision3 250D, an assumption"
+ },
+ "kodak_gold_200": {
+  "rms": [
+   6.7,
+   7.9,
+   15.9
+  ],
+  "cloud": 6.5,
+  "halo": [
+   0.06,
+   0.016,
+   0
+  ],
+  "halo_um": 65,
+  "soft": 1.7,
+  "why": "PGI ratio to Portra 400 (Kodak datasheet); Portra 400 anchored to Vision3 250D, an assumption; MTF assumed"
+ },
+ "kodak_ultramax_400": {
+  "rms": [
+   7.2,
+   8.5,
+   16.9
+  ],
+  "cloud": 6.5,
+  "halo": [
+   0.06,
+   0.016,
+   0
+  ],
+  "halo_um": 65,
+  "soft": 1.8,
+  "why": "PGI ratio to Portra 400 (Kodak datasheet); Portra 400 anchored to Vision3 250D, an assumption; MTF assumed"
+ },
+ "fujifilm_pro_400h": {
+  "rms": [
+   5.8,
+   6.8,
+   13.7
+  ],
+  "cloud": 6.5,
+  "halo": [
+   0.015,
+   0.005,
+   0
+  ],
+  "halo_um": 65,
+  "soft": 1.74,
+  "why": "Fuji publishes 4, not comparable; estimated beside Portra 400"
+ },
+ "fujifilm_xtra_400": {
+  "rms": [
+   7.0,
+   8.3,
+   16.5
+  ],
+  "cloud": 6.5,
+  "halo": [
+   0.06,
+   0.016,
+   0
+  ],
+  "halo_um": 65,
+  "soft": 1.56,
+  "why": "Fuji publishes 4, not comparable; estimated beside UltraMax"
+ },
+ "fujifilm_c200": {
+  "rms": [
+   6.5,
+   7.7,
+   15.4
+  ],
+  "cloud": 6.5,
+  "halo": [
+   0.06,
+   0.016,
+   0
+  ],
+  "halo_um": 65,
+  "soft": 1.7,
+  "why": "estimate"
+ },
+ "kodak_kodachrome_64": {
+  "rms": [
+   12,
+   10,
+   17
+  ],
+  "cloud": 6.5,
+  "halo": [
+   0.06,
+   0.016,
+   0
+  ],
+  "halo_um": 65,
+  "soft": 2.47,
+  "why": "RMS 10 published; layer split from Ektachrome 5285"
+ },
+ "kodak_ektachrome_100": {
+  "rms": [
+   9.6,
+   8,
+   14
+  ],
+  "cloud": 6.5,
+  "halo": [
+   0.015,
+   0.005,
+   0
+  ],
+  "halo_um": 65,
+  "soft": 2.47,
+  "why": "RMS 8 published; layer split from 5285"
+ },
+ "fujifilm_velvia_100": {
+  "rms": [
+   9.6,
+   8,
+   14
+  ],
+  "cloud": 6.5,
+  "halo": [
+   0.015,
+   0.005,
+   0
+  ],
+  "halo_um": 65,
+  "soft": 2.08,
+  "why": "RMS 8 class; MTF beside Velvia 50"
+ },
+ "fujifilm_provia_100f": {
+  "rms": [
+   9.6,
+   8,
+   14
+  ],
+  "cloud": 6.5,
+  "halo": [
+   0.015,
+   0.005,
+   0
+  ],
+  "halo_um": 65,
+  "soft": 2.29,
+  "why": "RMS 8 published; layer split from 5285"
+ },
+ "kodak_vision3_50d": {
+  "rms": [
+   3.4,
+   4.0,
+   8.4
+  ],
+  "cloud": 6.5,
+  "halo": [
+   0.015,
+   0.005,
+   0
+  ],
+  "halo_um": 65,
+  "soft": 1.38,
+  "why": "estimate from 250D"
+ },
+ "kodak_vision3_250d": {
+  "rms": [
+   5.4,
+   6.3,
+   13.5
+  ],
+  "cloud": 6.5,
+  "halo": [
+   0.015,
+   0.005,
+   0
+  ],
+  "halo_um": 65,
+  "soft": 1.44,
+  "why": "Kodak granularity curves"
+ },
+ "kodak_vision3_500t": {
+  "rms": [
+   6.5,
+   7.2,
+   19.5
+  ],
+  "cloud": 6.5,
+  "halo": [
+   0.015,
+   0.005,
+   0
+  ],
+  "halo_um": 65,
+  "soft": 1.67,
+  "why": "Kodak granularity curves"
+ },
+ "kodak_vision3_500t*": {
+  "rms": [
+   6.5,
+   7.2,
+   19.5
+  ],
+  "cloud": 6.5,
+  "halo": [
+   0.3,
+   0.1,
+   0.015
+  ],
+  "halo_um": 65,
+  "soft": 1.67,
+  "why": "as 500T; halation strength is a convention"
+ },
+ "trix_400": {
+  "rms": [
+   17,
+   17,
+   17
+  ],
+  "cloud": 6.5,
+  "halo": [
+   0.015,
+   0.005,
+   0
+  ],
+  "halo_um": 65,
+  "soft": 1.77,
+  "why": "RMS 17 published"
+ },
+ "tmax_100": {
+  "rms": [
+   8,
+   8,
+   8
+  ],
+  "cloud": 6.5,
+  "halo": [
+   0.015,
+   0.005,
+   0
+  ],
+  "halo_um": 65,
+  "soft": 0.71,
+  "why": "RMS 8 published"
+ },
+ "tmax_p3200": {
+  "rms": [
+   18,
+   18,
+   18
+  ],
+  "cloud": 6.5,
+  "halo": [
+   0.015,
+   0.005,
+   0
+  ],
+  "halo_um": 65,
+  "soft": 1.05,
+  "why": "RMS 18 published"
+ },
+ "hp5_plus": {
+  "rms": [
+   16,
+   16,
+   16
+  ],
+  "cloud": 6.5,
+  "halo": [
+   0.015,
+   0.005,
+   0
+  ],
+  "halo_um": 65,
+  "soft": 1.7,
+  "why": "Ilford publishes none; estimate"
+ },
+ "fp4_plus": {
+  "rms": [
+   10,
+   10,
+   10
+  ],
+  "cloud": 6.5,
+  "halo": [
+   0.015,
+   0.005,
+   0
+  ],
+  "halo_um": 65,
+  "soft": 1.25,
+  "why": "Ilford publishes none; estimate"
+ },
+ "delta_3200": {
+  "rms": [
+   24,
+   24,
+   24
+  ],
+  "cloud": 6.5,
+  "halo": [
+   0.015,
+   0.005,
+   0
+  ],
+  "halo_um": 65,
+  "soft": 1.56,
+  "why": "Ilford publishes none; estimate"
+ }
+}

@@ -1,0 +1,151 @@
+namespace gr_transfer
+
+fn test_pack() -> Pack needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    std.json.decode<Pack>(std.sys.Fs.read_text("resources/films.json")?)?
+}
+
+fn near(a: f64, b: f64, by: f64) -> bool { std.f64.abs(a - b) <= by }
+
+fn table(p: Vec<f32>, at: u64, layer: u64, x: f64) -> f64 {
+    let pos = std.f64.clamp((x - LE0) / DLE, 0.0, 126.999)
+    let i = std.f64.floor(pos).to_u64()
+    let k = pos - std.f64.floor(pos)
+    let o = at + layer * NC + i
+    p[o].to_f64() * (1.0 - k) + p[o + 1].to_f64() * k
+}
+
+/// The shader's arithmetic for one flat scene-linear patch, without grain, reading the same packed numbers.
+fn patch(p: Vec<f32>, scene: [f64; 3]) -> [f64; 3] {
+    let k = std.f64.pow(2.0, -(RAW_EV)) // params() for a RAW lifts it by this much
+    let rgb: [f64; 3] = [scene[0] * k, scene[1] * k, scene[2] * k]
+    let x: [f64; 3] = [0.0, 0.0, 0.0]
+    let c: [f64; 3] = [0.0, 0.0, 0.0]
+    let d: [f64; 3] = [0.0, 0.0, 0.0]
+    for l in 0..3u64 {
+        let e = p[l * 3].to_f64() * rgb[0] + p[l * 3 + 1].to_f64() * rgb[1] + p[l * 3 + 2].to_f64() * rgb[2]
+        x[l] = std.f64.log10(std.f64.max(e, 0.000001) / GREY)
+        c[l] = table(p, 64, l, x[l])
+    }
+    for l in 0..3u64 {
+        let held = p[13 + l * 3].to_f64() * c[0] + p[14 + l * 3].to_f64() * c[1] + p[15 + l * 3].to_f64() * c[2]
+        d[l] = table(p, 448, l, x[l] - held)
+    }
+    let out: [f64; 3] = [0.0, 0.0, 0.0]
+    let paper: [f64; 3] = [0.0, 0.0, 0.0]
+    let slide = p[9] > 0.5
+    for w in 0..NW {
+        let t = exp10(-(p[1216 + w].to_f64() + d[0] * p[1257 + w].to_f64() + d[1] * p[1298 + w].to_f64() + d[2] * p[1339 + w].to_f64()))
+        for l in 0..3u64 { if slide { out[l] = out[l] + t * p[1667 + l * NW + w].to_f64() } else { paper[l] = paper[l] + t * p[1380 + l * NW + w].to_f64() } }
+    }
+    if slide { return out }
+    let q: [f64; 3] = [0.0, 0.0, 0.0]
+    for l in 0..3u64 { q[l] = table(p, 832, l, p[26 + l].to_f64() + std.f64.log10(paper[l]) * p[30].to_f64() + p[31].to_f64()) }
+    for w in 0..NW {
+        let t = exp10(-(p[1503 + w].to_f64() + q[0] * p[1544 + w].to_f64() + q[1] * p[1585 + w].to_f64() + q[2] * p[1626 + w].to_f64()))
+        for l in 0..3u64 { out[l] = out[l] + t * p[1667 + l * NW + w].to_f64() }
+    }
+    out
+}
+
+test "every stock and paper is complete" {
+    provide { std.sys.Host } {
+        let k = test_pack()?
+        assert k.films.len() == 23 && k.papers.len() == 14
+        for f in k.films {
+            assert f.sens.len() == 123 && f.dye.len() == 123 && f.base.len() == 41 && f.curves.len() == 384 && f.rms.len() == 3 && f.halo.len() == 3
+            assert f.slide || k.papers.any { q => q.id == f.paper }
+        }
+    }
+}
+
+test "mid-grey prints as neutral mid-grey on every film" {
+    provide { std.sys.Host } {
+        let k = test_pack()?
+        for f in k.films {
+            let c = patch(k.params(Look { film: f.id.clone() }, false), [GREY, GREY, GREY])
+            assert near(luma(c), GREY, 0.004)
+            if !f.slide { assert near(c[0], GREY, 0.004) && near(c[1], GREY, 0.004) && near(c[2], GREY, 0.004) }
+        }
+    }
+}
+
+test "every film and paper pair can be balanced" {
+    provide { std.sys.Host } {
+        let k = test_pack()?
+        for f in k.films { for q in k.papers {
+            if f.slide || f.mono != q.mono { continue }
+            let c = patch(k.params(Look { film: f.id.clone(), paper: q.id.clone() }, false), [GREY, GREY, GREY])
+            assert near(c[0], GREY, 0.004) && near(c[1], GREY, 0.004) && near(c[2], GREY, 0.004)
+        } }
+    }
+}
+
+test "more light is always brighter, and white stays inside the paper" {
+    provide { std.sys.Host } {
+        let k = test_pack()?
+        for f in k.films {
+            let p = k.params(Look { film: f.id.clone() }, false)
+            let last = -1.0
+            for i in 0..12 {
+                let e = GREY * std.f64.pow(2.0, i.to_f64() - 7.0)
+                let y = luma(patch(p, [e, e, e]))
+                assert y >= last - 0.0005 && y <= 1.02
+                last = y
+            }
+        }
+    }
+}
+
+test "colours keep their hue" {
+    provide { std.sys.Host } {
+        let k = test_pack()?
+        for f in k.films {
+            if f.mono { continue }
+            let p = k.params(Look { film: f.id.clone() }, false)
+            let r = patch(p, [0.35, 0.08, 0.06])
+            let g = patch(p, [0.08, 0.25, 0.07])
+            let b = patch(p, [0.06, 0.10, 0.35])
+            assert r[0] > r[1] && r[0] > r[2]
+            assert g[1] > g[0] && g[1] > g[2]
+            assert b[2] > b[0] && b[2] > b[1]
+        }
+    }
+}
+
+test "black and white has no colour, whatever the light" {
+    provide { std.sys.Host } {
+        let k = test_pack()?
+        for f in k.films {
+            if !f.mono { continue }
+            let c = patch(k.params(Look { film: f.id.clone() }, false), [0.4, 0.1, 0.05])
+            assert near(c[0], c[1], 0.003) && near(c[1], c[2], 0.003)
+        }
+    }
+}
+
+test "brightness brightens prints" {
+    provide { std.sys.Host } {
+        let k = test_pack()?
+        for id in ["kodak_portra_400", "trix_400"] {
+            let up = patch(k.params(Look { film: id.clone(), bright: 0.5 }, false), [GREY, GREY, GREY])
+            assert luma(up) > GREY + 0.02
+        }
+    }
+}
+
+test "every slider stays physical at its limits" {
+    provide { std.sys.Host } {
+        let k = test_pack()?
+        for f in k.films {
+            let p = k.params(Look { film: f.id.clone(), colour: 2.0, halation: 4.0, grain: 2.5 }, false)
+            assert p[38] < 1.0 && p[39] < 1.0 && p[40] < 1.0
+            let last = -1.0
+            for i in 0..60 {
+                let e = GREY * std.f64.pow(2.0, i.to_f64() / 5.0 - 7.0)
+                let y = luma(patch(p, [e, e, e]))
+                assert y >= last - 0.0005
+                last = y
+            }
+        }
+    }
+}
