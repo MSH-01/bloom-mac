@@ -441,6 +441,7 @@ void gr_init(void) {
 }
 int32_t gr_is_fake(void) { return getenv("GR_FAKE") != NULL; }
 int32_t gr_is_autotest(void) { return getenv("GR_AUTOTEST") != NULL; }
+int32_t gr_is_small(void) { return getenv("GR_SMALL") != NULL; }
 int32_t gr_is_labtest(void) { return getenv("GR_LABTEST") != NULL; }
 void gr_log(const uint8_t *p, size_t n) { NSLog(@"gr: %@", str(p, n)); }
 

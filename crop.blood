@@ -1,0 +1,159 @@
+/// Cropping and output shapes. The frame is stored as fractions of the upright photo, measured after
+/// straightening, and never reaches past the photo's edge.
+namespace gr_transfer
+
+pub const RATIOS: [str; 10] = ["Original", "Free", "1:1", "4:5", "3:4", "9:16", "1.91:1", "3:2", "16:9", "XPan"]
+
+/// Width over height for a ratio choice; 0 means free.
+pub fn ratio_value(ix: u64, photo: f64, flip: bool) -> f64 {
+    let r = match ix {
+        0 => photo
+        1 => return 0.0
+        2 => 1.0
+        3 => 0.8
+        4 => 0.75
+        5 => 0.5625
+        6 => 1080.0 / 566.0
+        7 => if photo < 1.0 { 2.0 / 3.0 } else { 1.5 }
+        8 => 16.0 / 9.0
+        _ => 65.0 / 24.0
+    }
+    if flip { 1.0 / r } else { r }
+}
+
+@derive(Copy, Eq)
+pub struct Frame { x: f64 = 0.0, y: f64 = 0.0, w: f64 = 1.0, h: f64 = 1.0 }
+
+pub fn Look.frame(k: Look) -> Frame { Frame { x: k.crop_x, y: k.crop_y, w: k.crop_w, h: k.crop_h } }
+pub fn Look.set_frame(mut k: Look, f: Frame) { k.crop_x = f.x; k.crop_y = f.y; k.crop_w = f.w; k.crop_h = f.h }
+pub fn Look.cropped(k: Look) -> bool { k.frame() != (Frame {}) || k.angle != 0.0 }
+
+fn radians(degrees: f64) -> f64 { -degrees * 0.017453292519943295 }
+
+/// True when every corner of the frame still lands on the straightened photo.
+pub fn Frame.inside(f: Frame, angle: f64, pw: f64, ph: f64) -> bool {
+    let e = 0.000001
+    if f.w <= 0.0 || f.h <= 0.0 { return false }
+    if angle == 0.0 { return f.x >= -e && f.y >= -e && f.x + f.w <= 1.0 + e && f.y + f.h <= 1.0 + e }
+    let c = std.f64.cos(radians(angle))
+    let s = std.f64.sin(radians(angle))
+    for i in 0..4u64 {
+        let dx = (f.x + (if i % 2 == 0 { 0.0 } else { f.w }) - 0.5) * pw
+        let dy = (f.y + (if i < 2 { 0.0 } else { f.h }) - 0.5) * ph
+        let x = (c * dx - s * dy) / pw + 0.5
+        let y = (s * dx + c * dy) / ph + 0.5
+        if x < -e || y < -e || x > 1.0 + e || y > 1.0 + e { return false }
+    }
+    true
+}
+
+/// Shrinks a frame around its centre until it fits, keeping its shape.
+pub fn Frame.settled(f: Frame, angle: f64, pw: f64, ph: f64) -> Frame {
+    if f.inside(angle, pw, ph) { return f }
+    let cx = std.f64.clamp(f.x + f.w / 2.0, 0.02, 0.98)
+    let cy = std.f64.clamp(f.y + f.h / 2.0, 0.02, 0.98)
+    let probe = Frame { x: cx - 0.001, y: cy - 0.001, w: 0.002, h: 0.002 }
+    if !probe.inside(angle, pw, ph) { cx = 0.5; cy = 0.5 }
+    let lo = 0.0
+    let hi = 1.0
+    for _ in 0..40 {
+        let m = (lo + hi) / 2.0
+        let t = Frame { x: cx - f.w * m / 2.0, y: cy - f.h * m / 2.0, w: f.w * m, h: f.h * m }
+        if t.inside(angle, pw, ph) { lo = m } else { hi = m }
+    }
+    Frame { x: cx - f.w * lo / 2.0, y: cy - f.h * lo / 2.0, w: f.w * lo, h: f.h * lo }
+}
+
+/// The largest frame of a shape, centred where the old one was as far as the photo allows.
+pub fn Frame.shaped(f: Frame, ratio: f64, angle: f64, pw: f64, ph: f64) -> Frame {
+    if ratio <= 0.0 { return f }
+    let r = ratio * ph / pw // in fractions of the photo rather than pixels
+    let w = std.f64.min(1.0, r)
+    let h = w / r
+    let x = std.f64.clamp(f.x + f.w / 2.0 - w / 2.0, 0.0, 1.0 - w)
+    let y = std.f64.clamp(f.y + f.h / 2.0 - h / 2.0, 0.0, 1.0 - h)
+    Frame { x, y, w, h }.settled(angle, pw, ph)
+}
+
+/// Which part of the frame is under the pointer: 1 left, 2 right, 4 top, 8 bottom, 16 the middle, 0 nothing.
+pub fn Frame.grab(f: Frame, x: f64, y: f64, near_x: f64, near_y: f64) -> u64 {
+    if x < f.x - near_x || x > f.x + f.w + near_x || y < f.y - near_y || y > f.y + f.h + near_y { return 0 }
+    let part: u64 = 0
+    if std.f64.abs(x - f.x) < near_x { part += 1 } else if std.f64.abs(x - f.x - f.w) < near_x { part += 2 }
+    if std.f64.abs(y - f.y) < near_y { part += 4 } else if std.f64.abs(y - f.y - f.h) < near_y { part += 8 }
+    if part == 0 { 16 } else { part }
+}
+
+fn between(a: Frame, b: Frame, t: f64) -> Frame {
+    Frame { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, w: a.w + (b.w - a.w) * t, h: a.h + (b.h - a.h) * t }
+}
+
+/// As far from `a` towards `b` as the photo allows.
+fn reach(a: Frame, b: Frame, angle: f64, pw: f64, ph: f64) -> Frame {
+    if b.inside(angle, pw, ph) { return b }
+    let lo = 0.0
+    let hi = 1.0
+    for _ in 0..30 { let m = (lo + hi) / 2.0; if between(a, b, m).inside(angle, pw, ph) { lo = m } else { hi = m } }
+    between(a, b, lo)
+}
+
+/// Moves or resizes a frame by a pointer distance, given as fractions of the photo. `ratio` 0 is free.
+pub fn Frame.dragged(f: Frame, part: u64, dx: f64, dy: f64, ratio: f64, angle: f64, pw: f64, ph: f64) -> Frame {
+    if part == 0 { return f }
+    if part == 16 {
+        // Along the photo's own edges, one at a time, so the frame slides along a tilted edge instead of sticking.
+        let c = std.f64.cos(radians(angle))
+        let s = std.f64.sin(radians(angle))
+        let along = c * dx * pw - s * dy * ph
+        let across = s * dx * pw + c * dy * ph
+        let a = reach(f, Frame { x: f.x + along * c / pw, y: f.y - along * s / ph, ..f }, angle, pw, ph)
+        return reach(a, Frame { x: a.x + across * s / pw, y: a.y + across * c / ph, ..a }, angle, pw, ph)
+    }
+    let least = 0.05
+    let left = part % 4 == 1
+    let right = part % 4 == 2
+    let top = part / 4 == 1
+    let bottom = part / 4 == 2
+    let w = std.f64.max(if left { f.w - dx } else if right { f.w + dx } else { f.w }, least)
+    let h = std.f64.max(if top { f.h - dy } else if bottom { f.h + dy } else { f.h }, least)
+    if ratio > 0.0 {
+        let r = ratio * ph / pw
+        if !(left || right) { w = h * r } else if !(top || bottom) { h = w / r } else if w / r > h { h = w / r } else { w = h * r }
+    }
+    let x = if left { f.x + f.w - w } else if right { f.x } else { f.x + (f.w - w) / 2.0 }
+    let y = if top { f.y + f.h - h } else if bottom { f.y } else { f.y + (f.h - h) / 2.0 }
+    reach(f, Frame { x, y, w, h }, angle, pw, ph)
+}
+
+// ------------------------------------------------------------------ Output
+
+/// A size the app can export. Zero pixels means as large as the photo.
+pub struct Size { name: str, note: str, tag: str, w: u64 = 0, h: u64 = 0 }
+
+pub const SIZES: u64 = 6
+
+pub fn export_size(ix: u64) -> Size {
+    match ix {
+        1 => Size { name: "Portrait 4:5", note: "1080 x 1350, Instagram feed", tag: "4x5", w: 1080, h: 1350 }
+        2 => Size { name: "Tall 3:4", note: "1080 x 1440, fills the profile grid", tag: "3x4", w: 1080, h: 1440 }
+        3 => Size { name: "Square", note: "1080 x 1080, Instagram feed", tag: "1x1", w: 1080, h: 1080 }
+        4 => Size { name: "Landscape 1.91:1", note: "1080 x 566, Instagram feed", tag: "landscape", w: 1080, h: 566 }
+        5 => Size { name: "Story 9:16", note: "1080 x 1920, stories and reels", tag: "story", w: 1080, h: 1920 }
+        _ => Size { name: "Full size", note: "Full resolution, wide colour", tag: "" }
+    }
+}
+
+/// What the renderer needs to place a photo. The order matches the G_ names in lab.m.
+pub fn geometry(k: Look, aspect: f64, border: u64, w: u64, h: u64, web: bool, whole: bool) -> Vec<f32> {
+    let f = if whole { Frame {} } else { k.frame() }
+    let g: Vec<f64> = [f.x, f.y, f.w, f.h, radians(k.angle), aspect, border.to_f64(), k.ax, k.ay, w.to_f64(), h.to_f64(), if web { 1.0 } else { 0.0 }, if whole { 1.0 } else { 0.0 }]
+    let out: Vec<f32> = []
+    for x in g { out.push(x.to_f32()) }
+    out
+}
+
+pub fn export_geometry(k: Look, size: u64, border: u64) -> Vec<f32> {
+    let s = export_size(size)
+    if s.w == 0 { return geometry(k, 0.0, 0, 0, 0, false, false) }
+    geometry(k, s.w.to_f64() / s.h.to_f64(), border, s.w, s.h, true, false)
+}

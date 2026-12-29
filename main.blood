@@ -5,6 +5,7 @@ extern service Cam {
     fn init() = "gr_init"
     fn is_fake() -> i32 = "gr_is_fake"
     fn is_autotest() -> i32 = "gr_is_autotest"
+    fn is_small() -> i32 = "gr_is_small"
     fn is_labtest() -> i32 = "gr_is_labtest"
     fn log(s: [u8]) = "gr_log"
     fn usb_state() -> i32 = "gr_usb_state"
@@ -28,7 +29,6 @@ extern service Cam {
 }
 
 const PAGE: u64 = 40
-const COLS: u64 = 5
 const THUMB_W: u64 = 300
 const THUMB_H: u64 = 200
 const MAX_THUMBS: u64 = 2
@@ -42,7 +42,7 @@ pub enum Phase { Idle, Pairing, StartingWifi, JoiningWifi, Reading, Ready, Leavi
 pub enum Msg {
     Tick, Connect, Disconnect, Toggle { at: u64 }, SelectNew, SelectNone
     PickFormat { ix: u64 }, Import, Cancel, Reveal, PrevPage, NextPage
-    Tab { ix: u64 }, Lab { m: LabMsg }, LabTick, RevealLab
+    Tab { ix: u64 }, Lab { m: LabMsg }, LabTick, RevealLab, DevelopFresh, Resize { w: f32, h: f32, scale: f32 }
 }
 
 @derive(Copy, Eq)
@@ -81,6 +81,8 @@ pub struct App {
     note: str = ""
     quit: bool = false
     in_lab: bool = false
+    win_w: f32 = 1360.0
+    fresh: Vec<str> = [] // copied in the last import, to open in the Film Lab
     lab: Lab
 }
 
@@ -244,6 +246,8 @@ fn App.step_jobs(mut a: App) needs { Cam, std.sys.Fs } {
 fn App.finish_jobs(mut a: App) needs { Cam, std.sys.Fs } {
     a.refresh_saved()
     for i in 0..a.shots.len() { if a.shots[i].saved { a.shots[i].selected = false } }
+    a.fresh.clear()
+    for j in a.jobs { if j.state == .Done { a.fresh.push(j.dest.clone()) } }
     let done = a.count_jobs(.Done)
     let failed = a.count_jobs(.Failed)
     let size = megabytes(a.bytes_done)
@@ -341,7 +345,9 @@ fn App.on(mut a: App, msg: Msg) needs { Cam, Dark, std.sys.Fs } {
         .Tab { ix } => { a.in_lab = ix == 1; if a.in_lab { a.lab.open() } else { a.lab.save() } }
         .Lab { m } => a.lab.on(m)
         .LabTick => {}
-        .RevealLab => { let dir = "${a.root}/Film Lab"; std.sys.Fs.make_dir_all(dir) ?? (); Cam.reveal(dir) }
+        .Resize { w, h, scale } => { a.win_w = w; a.lab.resize(w, h, scale) }
+        .DevelopFresh => { a.in_lab = true; a.lab.open(); a.lab.pick(a.fresh) }
+        .RevealLab => { let dir = a.lab.out.clone(); std.sys.Fs.make_dir_all(dir) ?? (); Cam.reveal(dir) }
         .Tick => { a.ticks += 1; if !a.fake { a.step_usb() }; a.step_connection() }
         .Connect => {
             a.reset()
@@ -375,9 +381,10 @@ fn type_style(size: f32, face: u8, color: u32) -> ui.Style {
 }
 
 fn draw_welcome(a: App, mut v: ui.View<Msg>) {
-    let title = v.style(type_style(22.0, ui.FACE_MEDIUM, 0xf2f2f2u32))
-    let body = v.style(type_style(13.0, ui.FACE_REGULAR, 0x9a9a9au32))
-    let warn = v.style(type_style(13.0, ui.FACE_REGULAR, 0xff8a7au32))
+    let bg = fill(mut v, VIEWER)
+    let title = text_style(mut v, 19.0, ui.FACE_SEMIBOLD, TEXT)
+    let body = text_style(mut v, 12.5, ui.FACE_REGULAR, SOFT)
+    let quiet = text_style(mut v, 11.5, ui.FACE_REGULAR, FAINT)
     let busy = a.phase != .Idle && a.phase != .Failed
     let head = match a.phase {
         .Pairing => "Looking for your GR"
@@ -386,23 +393,24 @@ fn draw_welcome(a: App, mut v: ui.View<Msg>) {
         .Reading => "Reading photos"
         .Leaving => "Reconnecting your usual Wi-Fi"
         .Failed => "Couldn't connect"
-        _ => "Connect your GR"
+        _ => "Plug in your GR"
     }
     let detail = match a.phase {
         .Pairing => "Turn the camera on. The first time, start pairing in its menu and accept it on both."
         .Failed => a.error
-        .Idle => "Plug it in with a USB-C cable and your photos appear here. Without a cable, your Mac joins the camera's Wi-Fi while you copy, so the internet drops until you disconnect."
+        .Idle => "Use a USB-C cable and turn the camera on. Your photos appear here."
         _ => "This takes a few seconds."
     }
-    v.col("welcome", ui.Box { h: .Fill, gap: 14.0, align: .Center, justify: .Center }) { mut v =>
-        if busy { ui.kit.spinner(mut v, "spin", 26.0, rgb(0xf2f2f2u32)) }
+    v.col("welcome", ui.Box { h: .Fill, gap: 8.0, align: .Center, justify: .Center, style: bg }) { mut v =>
+        if busy { ui.kit.spinner(mut v, "spin", 30.0, rgb(0xb0b0b0)) }
+        else { v.system_symbol("cam", if a.phase == .Failed { "exclamationmark.triangle" } else { "camera" }, 72.0, 52.0, 0u8, .Color { color: rgb(0x6a6a6a) }) }
+        v.spacer("s0", .Fill, .Fixed(6.0))
         v.text_box("head", head, .Hug, .Hug, title)
-        for line in detail.replace(". ", ".\n").lines() {
-            v.text_box(line, line, .Hug, .Hug, if a.phase == .Failed { warn } else { body })
-        }
+        for line in detail.replace(". ", ".\n").lines() { v.text_box(line, line, .Hug, .Hug, body) }
         if !busy {
-            ui.kit.button(mut v, "connect", if a.phase == .Failed { "Try again" } else { "Connect without a cable" },
-                ui.kit.ButtonStyle { kind: .Primary, size: .Lg }, THEME, Msg.Connect)
+            v.spacer("s1", .Fill, .Fixed(18.0))
+            small_button(mut v, if a.phase == .Failed { "Try again" } else { "Connect without a cable" }, false, Msg.Connect)
+            v.text_box("wifi", "Uses the camera's Wi-Fi, so your internet drops until you disconnect.", .Hug, .Hug, quiet)
         }
     }
 }
@@ -411,85 +419,93 @@ fn draw_tile(a: App, mut v: ui.View<Msg>, i: u64, w: f32) {
     let at = a.shot_at(a.page * PAGE + i)
     let s = a.shots[at]
     let h = w * 2.0 / 3.0
-    let edge = if s.selected { 0xff5a45u32 } else { 0x2a2a2au32 }
-    let frame = v.style(ui.Style { radius: 6.0, clip_children: true, bg: .Some(rgb(0x1c1c1cu32)), border_w: 2.0, border: .Some(rgb(edge)) })
-    let name = v.style(type_style(11.0, ui.FACE_REGULAR, 0xc8c8c8u32))
-    let meta = v.style(type_style(11.0, ui.FACE_REGULAR, if s.saved { 0x6fcf97u32 } else { 0x808080u32 }))
-    v.col_ix(i, ui.Box { w: .Fixed(w), gap: 5.0 }) { mut v =>
-        v.stack("pic", ui.Box { w: .Fixed(w), h: .Fixed(h), style: frame }) { mut v =>
-            let t = a.thumbs[i]
-            if t.state == .Shown { v.image("img", ui.Size { w, h }, t.image) }
+    let t = a.thumbs[i]
+    let name = text_style(mut v, 11.0, ui.FACE_REGULAR, if s.selected { WHITE } else { SOFT })
+    let kind = text_style(mut v, 11.0, ui.FACE_REGULAR, FAINT)
+    v.stack(s.base, ui.Box { w: .Fixed(w), h: .Fixed(h + 20.0) }) { mut v =>
+        v.col("c", ui.Box { gap: 5.0 }) { mut v =>
+            framed(mut v, Tile { image: if t.state == .Shown { t.image } else { ui.ImageId.none() } }, w, h, if s.selected { WHITE } else { 0x262626 })
+            v.row("cap", ui.Box { justify: .SpaceBetween, align: .Center, pad: ui.Insets.xy(2.0, 0.0) }) { mut v =>
+                v.text_box("name", s.base, .Hug, .Hug, name)
+                if s.saved { v.system_symbol("saved", "checkmark.circle.fill", 13.0, 11.0, 1u8, .Color { color: rgb(0x8fae8b) }) }
+                else { v.text_box("kind", s.kind_label(), .Hug, .Hug, kind) }
+            }
         }
-        v.on_click(Msg.Toggle { at })
-        v.row("cap", ui.Box { justify: .SpaceBetween }) { mut v =>
-            v.text_box("name", s.base, .Hug, .Hug, name)
-            v.text_box("kind", if s.saved { "On Mac" } else { s.kind_label() }, .Hug, .Hug, meta)
-        }
+        hit(mut v, if s.saved { "${s.base}, already on this Mac" } else { s.base }, 3.0, a.active_jobs() > 0, Msg.Toggle { at })
     }
 }
 
 fn draw_library(a: App, mut v: ui.View<Msg>) {
-    let title = v.style(type_style(15.0, ui.FACE_MEDIUM, 0xf2f2f2u32))
-    let dim = v.style(type_style(12.0, ui.FACE_REGULAR, 0x9a9a9au32))
+    let bg = fill(mut v, VIEWER)
+    let foot = fill(mut v, 0x2c2c2c)
+    let dim = text_style(mut v, 11.0, ui.FACE_REGULAR, SOFT)
     let total = a.shots.len()
     let picked = a.selected()
     let active = a.active_jobs()
-    let plain = ui.kit.ButtonStyle {}
-    v.row("bar", ui.Box { gap: 10.0, align: .Center, pad: ui.Insets.xy(18.0, 12.0) }) { mut v =>
-        v.col("who", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
-            v.text("model", a.model, title)
-            let b = a.battery
-            v.text("count", if a.usb { "$total shots, connected by USB" } else if b >= 0 { "$total shots, battery $b%" } else { "$total shots" }, dim)
-        }
-        let fmt: u64 = match a.format { .Both => 0, .Jpeg => 1, .Raw => 2 }
-        ui.kit.segments(mut v, "format", ["Both", "JPEG", "RAW"], fmt, 190.0, THEME, |ix| Msg.PickFormat { ix })
-        if !a.usb { ui.kit.button(mut v, "off", "Disconnect", plain, THEME, Msg.Disconnect) }
-    }
-    v.scroll("grid", ui.Box { h: .Fill, pad: ui.Insets.xy(18.0, 4.0) }) { mut v =>
-        let gap: f32 = 12.0
-        let w = (v.width() - 36.0 - gap * 4.0) / 5.0
+    v.scroll("grid", ui.Box { h: .Fill, pad: ui.Insets.xy(20.0, 18.0), style: bg }) { mut v =>
+        let gap: f32 = 14.0
+        let room = a.win_w - 40.0
+        let cols = std.num.max(((room + gap) / (200.0f32 + gap)).to_f64().to_u64(), 2)
+        let w = (room - gap * (cols - 1).to_f64().to_f32()) / cols.to_f64().to_f32()
         v.col("rows", ui.Box { gap: 14.0 }) { mut v =>
             if total == 0 { v.text("none", "No photos on this camera.", dim) }
-            let rows = (a.thumbs.len() + COLS - 1) / COLS
-            for r in 0..rows {
+            for r in 0..(a.thumbs.len() + cols - 1) / cols {
                 v.row_ix(r, ui.Box { gap }) { mut v =>
-                    for i in r * COLS..std.num.min((r + 1) * COLS, a.thumbs.len()) { draw_tile(a, mut v, i, w) }
+                    for i in r * cols..std.num.min((r + 1) * cols, a.thumbs.len()) { draw_tile(a, mut v, i, w) }
                 }
             }
         }
     }
-    v.row("foot", ui.Box { gap: 10.0, align: .Center, pad: ui.Insets.xy(18.0, 12.0) }) { mut v =>
+    hairline_h(mut v, "foot line")
+    v.row("foot", ui.Box { h: .Fixed(40.0), gap: 8.0, align: .Center, pad: ui.Insets.xy(14.0, 0.0), style: foot }) { mut v =>
         if active > 0 {
             let all = a.jobs.len()
             let done = all - active
             let size = megabytes(a.bytes_done + a.bytes_now)
-            v.text_box("prog", "Copying $done of $all, $size", .Fill, .Hug, dim)
-            ui.kit.progress_bar(mut v, "bar", done.to_f64().to_f32() / all.to_f64().to_f32(), 220.0, THEME)
-            ui.kit.button(mut v, "cancel", "Cancel", plain, THEME, Msg.Cancel)
+            let groove = v.style(ui.Style { radius: 2.0, bg: .Some(rgb(0x161616)), clip_children: true })
+            let bar = v.style(ui.Style { radius: 2.0, bg: .Some(rgb(SAFELIGHT)) })
+            v.text_box("prog", "Copying $done of $all", .Hug, .Hug, dim)
+            v.row("bar", ui.Box { w: .Fixed(240.0), h: .Fixed(4.0), style: groove }) { mut v => v.rect("b", ui.Box { w: .Fixed(240.0f32 * done.to_f64().to_f32() / all.to_f64().to_f32()), h: .Fill, style: bar }) }
+            v.text_box("size", size, .Fill, .Hug, dim)
+            small_button(mut v, "Stop", false, Msg.Cancel)
         } else {
-            ui.kit.button(mut v, "new", "Select new", plain, THEME, Msg.SelectNew)
-            if picked > 0 { ui.kit.button(mut v, "clear", "Clear", plain, THEME, Msg.SelectNone) }
-            v.text_box("note", a.note, .Fill, .Hug, dim)
+            small_button(mut v, "Select new", total == 0, Msg.SelectNew)
+            small_button(mut v, "Select none", picked == 0, Msg.SelectNone)
+            v.text_box("note", if picked > 0 { "$picked selected" } else { a.note }, .Fill, .Hug, dim)
             if a.pages() > 1 {
                 let here = a.page + 1
                 let pages = a.pages()
-                ui.kit.button(mut v, "prev", "Newer", ui.kit.ButtonStyle { disabled: a.page == 0 }, THEME, Msg.PrevPage)
-                v.text_box("page", "$here / $pages", .Hug, .Hug, dim)
-                ui.kit.button(mut v, "next", "Older", ui.kit.ButtonStyle { disabled: here == pages }, THEME, Msg.NextPage)
+                small_button(mut v, "Newer", a.page == 0, Msg.PrevPage)
+                v.text_box("page", "$here of $pages", .Hug, .Hug, dim)
+                small_button(mut v, "Older", here == pages, Msg.NextPage)
             }
-            ui.kit.button(mut v, "reveal", "Show in Finder", plain, THEME, Msg.Reveal)
-            ui.kit.button(mut v, "import", if picked == 0 { "Import" } else { "Import $picked" }, ui.kit.ButtonStyle { kind: .Primary, disabled: picked == 0 }, THEME, Msg.Import)
+            if !a.fresh.is_empty() { small_button(mut v, "Open in Film Lab", false, Msg.DevelopFresh) }
+            v.text_box("copy", "Copy", .Hug, .Hug, dim)
+            choices(mut v, "format", ["RAW + JPEG", "JPEG", "RAW"], match a.format { .Both => 0u64, .Jpeg => 1u64, .Raw => 2u64 }, 252.0, |ix| Msg.PickFormat { ix })
         }
     }
 }
 
 fn draw(a: App, mut v: ui.View<Msg>) {
-    let bg = v.style(ui.Style { bg: .Some(rgb(0x121110u32)) })
+    v.key(.Char { ch: '1' }, ui.Mods { cmd: true }, Msg.Tab { ix: 0 })
+    v.key(.Char { ch: '2' }, ui.Mods { cmd: true }, Msg.Tab { ix: 1 })
+    let bg = fill(mut v, VIEWER)
     v.col("root", ui.Box { h: .Fill, style: bg }) { mut v =>
-        v.row("tabs", ui.Box { h: .Fixed(52.0), align: .Center, justify: .Center }) { mut v =>
-            ui.kit.segments(mut v, "tab", ["Import", "Film Lab"], if a.in_lab { 1 } else { 0 }, 220.0, THEME, |ix| Msg.Tab { ix })
+        if a.in_lab { draw_lab(a.lab, mut v); return }
+        let ready = a.phase == .Ready
+        let n = a.shots.len()
+        let b = a.battery
+        let picked = a.selected()
+        let note = if !ready { "" } else if a.usb { "$n shots, USB" } else if b >= 0 { "$n shots, battery $b%" } else { "$n shots" }
+        toolbar(mut v, false, if ready { a.model } else { "" }, note) { mut v =>
+            if ready {
+                tool(mut v, "folder", "In Finder", false, false, Msg.Reveal)
+                if !a.usb { tool(mut v, "wifi.slash", "Disconnect", false, false, Msg.Disconnect) }
+                v.spacer("gap", .Fixed(8.0), .Fixed(1.0))
+                main_button(mut v, if picked == 0 { "Import" } else { "Import $picked" }, picked == 0 || a.active_jobs() > 0, Msg.Import)
+            }
         }
-        if a.in_lab { draw_lab(a.lab, mut v) } else if a.phase == .Ready { draw_library(a, mut v) } else { draw_welcome(a, mut v) }
+        if ready { draw_library(a, mut v) } else { draw_welcome(a, mut v) }
     }
 }
 
@@ -542,11 +558,54 @@ fn labtest(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut step: u64) ne
     let shot = "/tmp/gr-lab-$step.png"
     r.with_window(ui.app.MAIN, |mut sh| { let _ = sh.screenshot(shot) })
     if step == 1 { a.on(lab_msg(LabMsg.MarkAll)); a.on(lab_msg(LabMsg.Film { ix: 1 })) }
-    if step == 2 { a.on(lab_msg(LabMsg.Step { by: 1 })); a.on(lab_msg(LabMsg.Family { ix: 1 })); a.on(lab_msg(LabMsg.Film { ix: 11 })) }
-    if step == 3 { a.on(lab_msg(LabMsg.Step { by: 1 })); a.on(lab_msg(LabMsg.Family { ix: 2 })); a.on(lab_msg(LabMsg.Film { ix: 16 })) }
-    if step == 4 { a.on(lab_msg(LabMsg.Drag { kind: .End, x: 0.45, y: 0.45, dx: 0.0, dy: 0.0 })) }
-    if step == 5 { a.on(lab_msg(LabMsg.Drag { kind: .End, x: 0.5, y: 0.5, dx: 0.0, dy: 0.0 })); a.on(lab_msg(LabMsg.Family { ix: 3 })); a.on(lab_msg(LabMsg.Film { ix: 20 })); a.on(lab_msg(LabMsg.Develop)) }
-    if step == 6 { a.quit = true }
+    if step == 2 {
+        a.on(lab_msg(LabMsg.Step { by: 1 }))
+        a.on(lab_msg(LabMsg.Family { ix: 1 }))
+        a.on(lab_msg(LabMsg.Film { ix: 11 }))
+        for x in [0.1f32, 0.3f32, 0.6f32] { a.on(lab_msg(LabMsg.Set { knob: .Exposure, value: x })) }
+        a.on(lab_msg(LabMsg.Set { knob: .Warmth, value: -0.35 }))
+        a.on(lab_msg(LabMsg.Set { knob: .Halation, value: 2.2 }))
+    }
+    if step == 3 {
+        // One drag is one undo: halation, warmth, exposure, then the film.
+        let n = a.lab.undo.len()
+        for _ in 0..4 { a.on(lab_msg(LabMsg.Undo)) }
+        let k = a.lab.photos[a.lab.focus].look.clone()
+        if n != 5 || k.film != "kodak_portra_400" || k.exposure != 0.0 { Cam.log("failed: undo left $n steps, film ${k.film}") }
+        for _ in 0..4 { a.on(lab_msg(LabMsg.Redo)) }
+        let back = a.lab.photos[a.lab.focus].look.clone()
+        if back.film != "fujifilm_velvia_100" || back.warmth > -0.3 { Cam.log("failed: redo gave ${back.film}") }
+        a.on(lab_msg(LabMsg.Full))
+    }
+    if step == 4 {
+        a.on(lab_msg(LabMsg.Full))
+        a.on(lab_msg(LabMsg.MarkAll))
+        a.on(lab_msg(LabMsg.Click { at: 4, cmd: false, shift: false }))
+        a.on(lab_msg(LabMsg.Click { at: 2, cmd: true, shift: false }))
+        a.on(lab_msg(LabMsg.Family { ix: 2 }))
+        a.on(lab_msg(LabMsg.Film { ix: 16 }))
+        if a.lab.marked() != 2 || a.lab.photos[1].look.film == "kodak_vision3_500t_noremjet" { Cam.log("failed: selection") }
+        a.on(lab_msg(LabMsg.Zoom))
+    }
+    if step == 5 { a.on(lab_msg(LabMsg.Zoom)); a.on(lab_msg(LabMsg.Family { ix: 3 })); a.on(lab_msg(LabMsg.Film { ix: 17 })); a.on(lab_msg(LabMsg.Fold { ix: 0 })); a.on(lab_msg(LabMsg.ExportGo)) }
+    if step == 6 {
+        // Crop the photo on screen: 4:5, straightened, moved. The other selected photo must not change.
+        a.on(lab_msg(LabMsg.Crop))
+        a.on(lab_msg(LabMsg.CropRatio { ix: 3 }))
+        a.on(lab_msg(LabMsg.CropAngle { value: 4.0 }))
+        a.on(lab_msg(LabMsg.CropDrag { kind: .Start, x: 0.5, y: 0.5, dx: 0.0, dy: 0.0, near_x: 0.02, near_y: 0.02 }))
+        a.on(lab_msg(LabMsg.CropDrag { kind: .Move, x: 0.5, y: 0.5, dx: 0.12, dy: 0.0, near_x: 0.02, near_y: 0.02 }))
+    }
+    if step == 7 {
+        a.on(lab_msg(LabMsg.Crop))
+        if !a.lab.photos[a.lab.focus].look.cropped() || a.lab.photos[2].look.cropped() { Cam.log("failed: crop reached the wrong photo") }
+    }
+    if step == 8 { a.on(lab_msg(LabMsg.Export)); for i in 0..SIZES { a.lab.sizes[i] = true } }
+    if step == 9 { a.on(lab_msg(LabMsg.ExportBorder { ix: 1 })) }
+    if step == 10 { a.on(lab_msg(LabMsg.ExportGo)) }
+    if step == 11 { a.on(lab_msg(LabMsg.ExportBorder { ix: 0 })); a.on(lab_msg(LabMsg.ExportGo)) }
+    if step == 12 { a.on(Msg.Tab { ix: 0 }) }
+    if step == 13 { a.quit = true }
     step += 1
     a.ticks = 0
     r.invalidate(ui.app.MAIN)
@@ -564,13 +623,17 @@ pub fn main() -> u8 {
         let test_mode = Cam.is_autotest() == 1
         let step: u64 = 0
         let pixels: Vec<u8> = Vec.filled(PIXELS, 0u8)
+        let small = Cam.is_small() == 1
         let r = ui.app.Runner.open<ui.app.Main, Msg>()
         defer r.close()
         loop {
             let more = r.next(
                 mut a,
                 |a, mut sh| {
-                    sh.window(ui.app.MAIN, "GR Transfer", 1360.0, 880.0)
+                    sh.window_with(ui.app.MAIN, "GR Transfer", ui.app.WindowSpec { kind: .Standard {
+                        initial_size: if small { ui.app.Size.new(1040.0, 680.0) } else { ui.app.Size.new(1360.0, 880.0) }, min: .Some(ui.app.Size.new(1040.0, 680.0))
+                    } })
+                    sh.on_change(|i| Msg.Resize { w: i.w, h: i.h, scale: i.scale })
                     if a.in_lab && a.lab.busy() { sh.every("lab", std.time.millis(16), Msg.LabTick) }
                     sh.every("tick", std.time.millis(100), Msg.Tick)
                 },

@@ -63,6 +63,15 @@ pub struct Look {
     halation: f64 = 1.0
     format: u64 = 0
     tone: f64 = 0.0
+    crop_x: f64 = 0.0
+    crop_y: f64 = 0.0
+    crop_w: f64 = 1.0
+    crop_h: f64 = 1.0
+    angle: f64 = 0.0 // degrees clockwise
+    ratio: u64 = 0
+    flip: bool = false
+    ax: f64 = 0.5 // which part survives when a shape trims the photo further
+    ay: f64 = 0.5
 }
 
 /// Width of the exposed frame in microns. A smaller frame is enlarged more, so its grain looks bigger.

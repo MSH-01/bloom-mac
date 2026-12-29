@@ -5,7 +5,6 @@
 #import <ImageIO/ImageIO.h>
 #import <Metal/Metal.h>
 #import <MetalPerformanceShaders/MetalPerformanceShaders.h>
-#include <objc/runtime.h>
 #include <stdatomic.h>
 
 // Moves a finished photo into place without ever replacing one: if the name is taken it becomes "name 2.jpg", "name 3.jpg"...
@@ -28,6 +27,7 @@ static BOOL publish_new(NSURL *from, NSString *dest) {
 #include <sys/stdio.h>
 static NSString *str(const uint8_t *p, size_t n) { return [[NSString alloc] initWithBytes:p length:n encoding:NSUTF8StringEncoding] ?: @""; }
 
+static void measure(NSData *d);
 // A request is known by a handle, never just its slot, so a late worker can't answer someone else's question.
 typedef struct { uint32_t id, w, h; int state; BOOL running; NSData *pixels; } Job; // 0 pending, 1 done, -1 failed, -2 superseded
 static Job jobs[SLOTS];
@@ -43,7 +43,8 @@ static _Atomic uint32_t preview_gen;
 static NSCache<NSString *, id<MTLTexture>> *cache;
 
 typedef struct { simd_float2 origin; float pitch, seed; } Region;
-typedef struct { simd_float4 r0, r1, r2; } Finish;
+typedef struct { simd_float4 r0, r1, r2, paper; simd_int2 at, size; } Finish;
+typedef struct { simd_float2 centre, first, turn; float outside; } Place;
 static const Finish TO_SRGB = { { 1, 0, 0, 0 }, { 0, 1, 0, 0 }, { 0, 0, 1, 0 } };
 static const Finish TO_P3 = { { .8224621f, .1775380f, 0, 0 }, { .0331941f, .9668058f, 0, 0 }, { .0170827f, .0723974f, .9105199f, 0 } };
 
@@ -61,7 +62,7 @@ int32_t lab_init(void) {
     NSString *src = [NSString stringWithContentsOfFile:resource(@"film.metal") encoding:NSUTF8StringEncoding error:&e];
     id<MTLLibrary> lib = src ? [dev newLibraryWithSource:src options:nil error:&e] : nil;
     NSMutableDictionary *all = [NSMutableDictionary new];
-    for (NSString *n in @[ @"expose", @"halate", @"inhibit", @"noise", @"develop", @"finish" ]) {
+    for (NSString *n in @[ @"place", @"expose", @"halate", @"inhibit", @"noise", @"develop", @"finish" ]) {
         id<MTLFunction> f = [lib newFunctionWithName:n];
         id<MTLComputePipelineState> s = f ? [dev newComputePipelineStateWithFunction:f error:&e] : nil;
         if (!s) { NSLog(@"lab: %@: %@", n, e); return 0; }
@@ -74,7 +75,7 @@ int32_t lab_init(void) {
     ci = [CIContext contextWithMTLDevice:dev options:@{ kCIContextWorkingColorSpace : (__bridge id)linear_srgb,
         kCIContextWorkingFormat : @(kCIFormatRGBAh), kCIContextCacheIntermediates : @NO }];
     cache = [NSCache new];
-    cache.totalCostLimit = 3ull << 30;
+    cache.totalCostLimit = 2ull << 30;
     dispatch_queue_attr_t hi = dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INTERACTIVE, 0);
     dispatch_queue_attr_t lo = dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_UTILITY, 0);
     preview_q = dispatch_queue_create("gr.lab.preview", hi);
@@ -153,28 +154,34 @@ static id<MTLTexture> blur(id<MTLCommandBuffer> cb, id<MTLTexture> t, float sigm
     return o;
 }
 
-// Runs the whole process. `crop` is in pixels of src; an empty crop means everything.
-static NSData *render(id<MTLTexture> src, const float *p, CGRect crop, const Finish *m) {
+// How a photo sits in its output. Matches GEOMETRY in lab.blood.
+enum { G_X, G_Y, G_W, G_H, G_ANGLE, G_ASPECT, G_BORDER, G_AX, G_AY, G_OUTW, G_OUTH, G_SRGB, G_WHOLE, GEOMETRY };
+
+// Runs the whole process. `view`, in pixels of the finished crop, limits the work to one window of it.
+static NSData *render(id<MTLTexture> src, const float *p, const float *g, CGRect view, const Finish *space, uint32_t *rw, uint32_t *rh) {
     @autoreleasepool {
         id<MTLCommandBuffer> cb = [queue commandBuffer];
-        NSUInteger full = MAX(src.width, src.height);
-        // Room for halation and development to arrive from outside the crop: three sigmas of the widest blurs.
-        double margin = p ? ceil(3 * (2.2 * p[41] + p[49]) * full / p[46]) + 4 : 0;
-        CGRect all = CGRectMake(0, 0, src.width, src.height), want = CGRectIsEmpty(crop) ? all : CGRectIntegral(CGRectIntersection(crop, all));
-        CGRect area = CGRectIntegral(CGRectIntersection(CGRectInset(want, -margin, -margin), all));
-        NSUInteger w = area.size.width, h = area.size.height;
-        id<MTLTexture> in = src, out = nil;
-        if (!CGRectEqualToRect(area, all)) {
-            in = texture(w, h, src.pixelFormat, MTLStorageModePrivate);
-            id<MTLBlitCommandEncoder> b = [cb blitCommandEncoder];
-            [b copyFromTexture:src sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(area.origin.x, area.origin.y, 0) sourceSize:MTLSizeMake(w, h, 1)
-                     toTexture:in destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(0, 0, 0)];
-            [b endEncoding];
+        double W = src.width, H = src.height, full = MAX(W, H);
+        CGRect crop = CGRectMake(g[G_X] * W, g[G_Y] * H, g[G_W] * W, g[G_H] * H);
+        double aspect = g[G_ASPECT];
+        if (aspect > 0 && g[G_BORDER] < 0.5) { // trim to the output shape around the chosen point
+            double w = MIN(crop.size.width, crop.size.height * aspect), h = w / aspect;
+            crop = CGRectMake(crop.origin.x + (crop.size.width - w) * g[G_AX], crop.origin.y + (crop.size.height - h) * g[G_AY], w, h);
         }
+        double cw = MAX(1, round(crop.size.width)), ch = MAX(1, round(crop.size.height)), x0 = round(crop.origin.x), y0 = round(crop.origin.y);
+        CGRect all = CGRectMake(0, 0, cw, ch), want = CGRectIsEmpty(view) ? all : CGRectIntegral(CGRectIntersection(view, all));
+        // Light from outside the crop still scattered on the film, so expose three sigmas of the widest blurs around it.
+        double margin = p ? ceil(3 * (2.2 * p[41] + p[49]) * full / p[46]) + 4 : 0;
+        CGRect area = CGRectInset(want, -margin, -margin);
+        NSUInteger w = area.size.width, h = area.size.height;
+        id<MTLTexture> (^tmp)(void) = ^{ return texture(w, h, MTLPixelFormatRGBA16Float, MTLStorageModePrivate); };
+        id<MTLTexture> in = tmp(), out = in;
+        Place at = { { W / 2, H / 2 }, { x0 + area.origin.x, y0 + area.origin.y }, { cosf(g[G_ANGLE]), sinf(g[G_ANGLE]) }, g[G_WHOLE] };
+        if (fabsf(g[G_ANGLE]) < 1e-5f) at.turn = (simd_float2){ 1, 0 };
+        run(cb, @"place", @[ src, in ], &at, sizeof at, NULL, 0);
         if (p) {
             size_t pn = PARAMS * sizeof(float);
-            Region r = { { (float)area.origin.x, (float)area.origin.y }, p[46] / full, p[50] };
-            id<MTLTexture> (^tmp)(void) = ^{ return texture(w, h, MTLPixelFormatRGBA16Float, MTLStorageModePrivate); };
+            Region r = { { (float)(x0 + area.origin.x), (float)(y0 + area.origin.y) }, p[46] / full, p[50] };
             id<MTLTexture> e = tmp();
             run(cb, @"expose", @[ in, e ], p, pn, NULL, 0);
             e = blur(cb, e, p[48] / r.pitch);
@@ -194,17 +201,41 @@ static NSData *render(id<MTLTexture> src, const float *p, CGRect crop, const Fin
             c = blur(cb, c, hypotf(0.32f * 2.3f * p[45] / r.pitch, 0.29f));
             out = tmp();
             run(cb, @"develop", @[ e, inh, n, c, out ], p, pn, &r, sizeof r);
-        } else out = in;
-        NSUInteger ow = want.size.width, oh = want.size.height;
+        }
+        // The picture's own size in the output, then the canvas around it.
+        double pw = want.size.width, ph = want.size.height, ow = pw, oh = ph;
+        if (g[G_OUTW] > 0) { ow = g[G_OUTW]; oh = g[G_OUTH]; pw = ow; ph = oh; }
+        if (aspect > 0 && g[G_BORDER] > 0.5) {
+            if (g[G_OUTW] <= 0) { ow = MAX(want.size.width, want.size.height * aspect); oh = ow / aspect; }
+            double inset = 0.045 * MIN(ow, oh), k = MIN((ow - 2 * inset) / want.size.width, (oh - 2 * inset) / want.size.height);
+            pw = want.size.width * k; ph = want.size.height * k;
+        }
+        ow = MAX(1, round(ow)); oh = MAX(1, round(oh)); pw = MAX(1, round(pw)); ph = MAX(1, round(ph));
+        Finish m = *space;
+        m.paper = g[G_BORDER] > 1.5 ? (simd_float4){ 0, 0, 0, 1 } : (simd_float4){ 1, 1, 1, 1 };
+        m.at = (simd_int2){ (int)round((ow - pw) / 2), (int)round((oh - ph) / 2) };
+        m.size = (simd_int2){ (int)pw, (int)ph };
+        NSUInteger mx = want.origin.x - area.origin.x, my = want.origin.y - area.origin.y;
+        id<MTLTexture> pic = texture(want.size.width, want.size.height, MTLPixelFormatRGBA16Float, MTLStorageModePrivate);
+        id<MTLBlitCommandEncoder> b = [cb blitCommandEncoder];
+        [b copyFromTexture:out sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(mx, my, 0) sourceSize:MTLSizeMake(pic.width, pic.height, 1)
+                 toTexture:pic destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(0, 0, 0)];
+        [b endEncoding];
+        if (pic.width != (NSUInteger)pw || pic.height != (NSUInteger)ph) { // scale the finished print in linear light, as a scanner would see it
+            id<MTLTexture> small = texture(pw, ph, MTLPixelFormatRGBA16Float, MTLStorageModePrivate);
+            MPSImageLanczosScale *z = [[MPSImageLanczosScale alloc] initWithDevice:dev];
+            z.edgeMode = MPSImageEdgeModeClamp;
+            [z encodeToCommandBuffer:cb sourceTexture:pic destinationTexture:small];
+            pic = small;
+        }
         id<MTLTexture> fin = texture(ow, oh, MTLPixelFormatRGBA8Unorm, MTLStorageModeShared);
-        simd_int2 off = { (int)(want.origin.x - area.origin.x), (int)(want.origin.y - area.origin.y) };
-        run(cb, @"finish", @[ out, fin ], m, sizeof *m, &off, sizeof off);
+        run(cb, @"finish", @[ pic, fin ], &m, sizeof m, NULL, 0);
         [cb commit];
         [cb waitUntilCompleted];
         if (cb.error) { NSLog(@"lab: gpu %@", cb.error); return nil; }
-        NSMutableData *d = [NSMutableData dataWithLength:ow * oh * 4];
-        [fin getBytes:d.mutableBytes bytesPerRow:ow * 4 fromRegion:MTLRegionMake2D(0, 0, ow, oh) mipmapLevel:0];
-        objc_setAssociatedObject(d, "w", @(ow), OBJC_ASSOCIATION_RETAIN); objc_setAssociatedObject(d, "h", @(oh), OBJC_ASSOCIATION_RETAIN);
+        NSMutableData *d = [NSMutableData dataWithLength:fin.width * fin.height * 4];
+        [fin getBytes:d.mutableBytes bytesPerRow:fin.width * 4 fromRegion:MTLRegionMake2D(0, 0, fin.width, fin.height) mipmapLevel:0];
+        *rw = (uint32_t)fin.width; *rh = (uint32_t)fin.height;
         return d;
     }
 }
@@ -234,28 +265,29 @@ void lab_cancel(uint32_t id) {
 static NSData *copy_params(const float *p, size_t n) { return n >= PARAMS ? [NSData dataWithBytes:p length:n * sizeof(float)] : nil; }
 
 // kind 0: main preview, only the newest matters. kind 1: thumbnails.
-// For a preview, w x h > 0 shows that window of the full-size photo centred on (cx, cy), in 0...1.
-uint32_t lab_render(int32_t kind, const uint8_t *path, size_t pn, const float *p, size_t n, uint32_t edge, uint32_t w, uint32_t h, float cx, float cy) {
+// For a preview, w x h > 0 shows that window of the full-size crop centred on (cx, cy), in 0...1.
+uint32_t lab_render(int32_t kind, const uint8_t *path, size_t pn, const float *p, size_t n, const float *geo, size_t gn, uint32_t edge, uint32_t w, uint32_t h, float cx, float cy) {
     uint32_t s = new_job();
     NSString *file = str(path, pn);
-    NSData *params = copy_params(p, n);
+    NSData *params = copy_params(p, n), *shape = gn >= GEOMETRY ? [NSData dataWithBytes:geo length:gn * sizeof(float)] : nil;
     uint32_t gen = kind == 0 ? ++preview_gen : 0;
     dispatch_async(kind == 0 ? preview_q : thumb_q, ^{
         @autoreleasepool {
             if (!wanted(s) || (kind == 0 && gen != preview_gen)) { finish_job(s, -2, nil, 0, 0); return; }
-            BOOL zoom = w > 0 && kind == 0;
-            id<MTLTexture> t = load(file, zoom ? 0 : edge);
-            CGRect crop = CGRectZero;
+            BOOL zoom = w > 0;
+            const float *g = shape.bytes;
+            // A tight crop needs a bigger decode to stay sharp; the second decode size is cached like the first.
+            uint32_t need = g && !zoom && MAX(g[G_W], g[G_H]) < 0.55f ? edge * 2 : edge;
+            id<MTLTexture> t = g ? load(file, zoom ? 0 : need) : nil;
+            CGRect view = CGRectZero;
             if (t && zoom) {
-                double cw = MIN(w, t.width), ch = MIN(h, t.height);
-                crop = CGRectMake(floor(MIN(MAX(cx * t.width - cw / 2, 0), t.width - cw)), floor(MIN(MAX(cy * t.height - ch / 2, 0), t.height - ch)), cw, ch);
+                double W = round(g[G_W] * t.width), H = round(g[G_H] * t.height), vw = MIN(w, W), vh = MIN(h, H);
+                view = CGRectMake(floor(MIN(MAX(cx * W - vw / 2, 0), W - vw)), floor(MIN(MAX(cy * H - vh / 2, 0), H - vh)), vw, vh);
             }
-            if (t && kind == 1 && w && h) { // thumbnails fill a w:h shape
-                double cw = MIN(t.width, (double)t.height * w / h), ch = MIN(t.height, (double)t.width * h / w);
-                crop = CGRectMake(floor((t.width - cw) / 2), floor((t.height - ch) / 2), floor(cw), floor(ch));
-            }
-            NSData *d = t ? render(t, params.bytes, crop, &TO_SRGB) : nil;
-            finish_job(s, d ? 1 : -1, d, [objc_getAssociatedObject(d, "w") unsignedIntValue], [objc_getAssociatedObject(d, "h") unsignedIntValue]);
+            uint32_t rw = 0, rh = 0;
+            NSData *d = t ? render(t, params.bytes, g, view, &TO_SRGB, &rw, &rh) : nil;
+            if (d && kind == 0) measure(d);
+            finish_job(s, d ? 1 : -1, d, rw, rh);
         }
     });
     return s;
@@ -277,20 +309,22 @@ uint64_t lab_take(uint32_t s, uint8_t *out, size_t cap) { // width << 32 | heigh
     return r;
 }
 
-uint32_t lab_export(const uint8_t *path, size_t pn, const uint8_t *dest, size_t dn, const uint8_t *film, size_t fn, const float *p, size_t n) {
+uint32_t lab_export(const uint8_t *path, size_t pn, const uint8_t *dest, size_t dn, const uint8_t *film, size_t fn, const float *p, size_t n, const float *geo, size_t gn) {
     uint32_t s = new_job();
     NSString *file = str(path, pn), *to = str(dest, dn), *name = str(film, fn);
-    NSData *params = copy_params(p, n);
+    NSData *params = copy_params(p, n), *shape = gn >= GEOMETRY ? [NSData dataWithBytes:geo length:gn * sizeof(float)] : nil;
     dispatch_async(export_q, ^{
         @autoreleasepool {
-            id<MTLTexture> t = params ? load(file, 0) : nil;
-            NSData *d = t ? render(t, params.bytes, CGRectZero, &TO_P3) : nil;
-            [cache removeAllObjects]; // full-size textures are large and the batch won't revisit them
+            const float *g = shape.bytes;
+            id<MTLTexture> t = g ? load(file, 0) : nil;
+            uint32_t rw = 0, rh = 0;
+            BOOL web = g && g[G_SRGB] > 0.5f; // Instagram converts everything to sRGB, so do it properly here
+            NSData *d = t ? render(t, params.bytes, g, CGRectZero, web ? &TO_SRGB : &TO_P3, &rw, &rh) : nil;
             BOOL ok = NO;
             if (d) {
-                size_t w = t.width, h = t.height;
+                size_t w = rw, h = rh;
                 CGDataProviderRef pr = CGDataProviderCreateWithCFData((__bridge CFDataRef)d);
-                CGImageRef im = CGImageCreate(w, h, 8, 32, w * 4, p3, (CGBitmapInfo)kCGImageAlphaNoneSkipLast, pr, NULL, false, kCGRenderingIntentDefault);
+                CGImageRef im = CGImageCreate(w, h, 8, 32, w * 4, web ? srgb : p3, (CGBitmapInfo)kCGImageAlphaNoneSkipLast, pr, NULL, false, kCGRenderingIntentDefault);
                 CGImageSourceRef src = CGImageSourceCreateWithURL((__bridge CFURLRef)[NSURL fileURLWithPath:file], NULL);
                 NSDictionary *old = src ? CFBridgingRelease(CGImageSourceCopyPropertiesAtIndex(src, 0, NULL)) : @{};
                 NSMutableDictionary *meta = [NSMutableDictionary new]; // keep when, where and how it was shot
@@ -298,7 +332,7 @@ uint32_t lab_export(const uint8_t *path, size_t pn, const uint8_t *dest, size_t 
                     if (old[k]) meta[k] = [old[k] mutableCopy];
                 NSMutableDictionary *tiff = meta[(id)kCGImagePropertyTIFFDictionary] ?: [NSMutableDictionary new];
                 tiff[(id)kCGImagePropertyTIFFOrientation] = @1;
-                tiff[(id)kCGImagePropertyTIFFSoftware] = [@"GR Transfer Film Lab: " stringByAppendingString:name];
+                tiff[(id)kCGImagePropertyTIFFSoftware] = name.length ? [@"GR Transfer Film Lab: " stringByAppendingString:name] : @"GR Transfer";
                 meta[(id)kCGImagePropertyTIFFDictionary] = tiff;
                 NSMutableDictionary *exif = meta[(id)kCGImagePropertyExifDictionary];
                 exif[(id)kCGImagePropertyExifPixelXDimension] = @(w); exif[(id)kCGImagePropertyExifPixelYDimension] = @(h);
@@ -316,6 +350,63 @@ uint32_t lab_export(const uint8_t *path, size_t pn, const uint8_t *dest, size_t 
         }
     });
     return s;
+}
+
+// Levels of the last preview, 128 steps per channel, drawn as overlapping red, green and blue areas.
+static float levels[3][128];
+static BOOL have_levels;
+static void measure(NSData *d) {
+    const uint8_t *p = d.bytes; NSUInteger n = d.length / 4;
+    static uint32_t c[3][128]; memset(c, 0, sizeof c);
+    for (NSUInteger i = 0; i < n; i += 3) for (int k = 0; k < 3; k++) c[k][p[i * 4 + k] >> 1]++;
+    float top = 1; // ignore the end bins when scaling, or a blown window would flatten everything else
+    for (int k = 0; k < 3; k++) for (int i = 2; i < 126; i++) top = MAX(top, c[k][i]);
+    [lock lock];
+    for (int k = 0; k < 3; k++) for (int i = 0; i < 128; i++) levels[k][i] = MIN(1, sqrtf(c[k][i] / top));
+    have_levels = YES;
+    [lock unlock];
+}
+int32_t lab_histogram(uint8_t *out, size_t cap, uint32_t w, uint32_t h) {
+    if (!have_levels || cap < (size_t)w * h * 4) return 0;
+    float l[3][128];
+    [lock lock]; memcpy(l, levels, sizeof l); [lock unlock];
+    CGContextRef c = CGBitmapContextCreate(out, w, h, 8, w * 4, srgb, (uint32_t)kCGImageAlphaPremultipliedLast);
+    CGContextSetRGBFillColor(c, .086, .086, .086, 1); CGContextFillRect(c, CGRectMake(0, 0, w, h));
+    CGContextSetRGBFillColor(c, 1, 1, 1, .06);
+    for (int i = 1; i < 4; i++) CGContextFillRect(c, CGRectMake(w * i / 4, 0, 1, h)); // quarter tones
+    CGContextSetBlendMode(c, kCGBlendModeScreen);
+    const double ink[3][3] = { { .70, .18, .18 }, { .18, .70, .18 }, { .18, .18, .70 } } /* the overlap is neutral */;
+    for (int k = 0; k < 3; k++) {
+        CGContextSetRGBFillColor(c, ink[k][0], ink[k][1], ink[k][2], 1);
+        CGContextMoveToPoint(c, 0, 0);
+        for (int i = 0; i < 128; i++) {
+            float v = i ? (i < 127 ? (l[k][i - 1] + 2 * l[k][i] + l[k][i + 1]) / 4 : l[k][i]) : l[k][i];
+            CGContextAddLineToPoint(c, w * i / 127.0, v * (h - 8));
+        }
+        CGContextAddLineToPoint(c, w, 0); CGContextClosePath(c); CGContextFillPath(c);
+    }
+    CGContextRelease(c);
+    return 1;
+}
+
+// "width|height|ISO 500   f/2.8   1/30 s   18 mm"
+uint64_t lab_info(const uint8_t *p, size_t pn, uint8_t *out, size_t cap) {
+    CGImageSourceRef src = CGImageSourceCreateWithURL((__bridge CFURLRef)[NSURL fileURLWithPath:str(p, pn)], NULL);
+    if (!src) return 0;
+    NSDictionary *d = CFBridgingRelease(CGImageSourceCopyPropertiesAtIndex(src, 0, NULL));
+    CFRelease(src);
+    NSDictionary *e = d[(id)kCGImagePropertyExifDictionary];
+    NSMutableArray *a = [NSMutableArray new];
+    NSNumber *iso = [e[(id)kCGImagePropertyExifISOSpeedRatings] firstObject], *f = e[(id)kCGImagePropertyExifFNumber], *t = e[(id)kCGImagePropertyExifExposureTime], *mm = e[(id)kCGImagePropertyExifFocalLength];
+    if (iso) [a addObject:[NSString stringWithFormat:@"ISO %@", iso]];
+    if (f) [a addObject:[NSString stringWithFormat:@"f/%.1f", f.doubleValue]];
+    if (t.doubleValue > 0) [a addObject:t.doubleValue < 0.4 ? [NSString stringWithFormat:@"1/%.0f s", 1 / t.doubleValue] : [NSString stringWithFormat:@"%.1f s", t.doubleValue]];
+    if (mm) [a addObject:[NSString stringWithFormat:@"%.0f mm", mm.doubleValue]];
+    double w = [d[(id)kCGImagePropertyPixelWidth] doubleValue], h = [d[(id)kCGImagePropertyPixelHeight] doubleValue];
+    if ([d[(id)kCGImagePropertyOrientation] intValue] >= 5) { double x = w; w = h; h = x; }
+    const char *u = [NSString stringWithFormat:@"%.0f|%.0f|%@", w, h, [a componentsJoinedByString:@"    "]].UTF8String; size_t n = strlen(u);
+    if (n > cap) return 0;
+    memcpy(out, u, n); return n;
 }
 
 uint64_t lab_pick_folder(uint8_t *out, size_t cap) {

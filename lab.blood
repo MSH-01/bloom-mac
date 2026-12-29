@@ -4,42 +4,52 @@ namespace gr_transfer
 extern service Dark {
     fn init() -> i32 = "lab_init"
     fn resource(name: [u8], mut out: [u8]) -> u64 = "lab_resource"
-    fn render(kind: i32, path: [u8], p: [f32], edge: u32, w: u32, h: u32, cx: f32, cy: f32) -> u32 = "lab_render"
+    fn render(kind: i32, path: [u8], p: [f32], geo: [f32], edge: u32, w: u32, h: u32, cx: f32, cy: f32) -> u32 = "lab_render"
     fn cancel(job: u32) = "lab_cancel"
     fn wait(job: u32) -> i32 = "lab_wait"
     fn state(job: u32) -> i32 = "lab_state"
     fn take(job: u32, mut out: [u8]) -> u64 = "lab_take"
-    fn export(path: [u8], dest: [u8], film: [u8], p: [f32]) -> u32 = "lab_export"
+    fn export(path: [u8], dest: [u8], film: [u8], p: [f32], geo: [f32]) -> u32 = "lab_export"
+    fn histogram(mut out: [u8], w: u32, h: u32) -> i32 = "lab_histogram"
+    fn info(path: [u8], mut out: [u8]) -> u64 = "lab_info"
     fn pick_folder(mut out: [u8]) -> u64 = "lab_pick_folder"
 }
 
 const PREVIEW_EDGE: u64 = 1800
 const PIXELS: u64 = 2600 * 2600 * 4
-const STRIP: u64 = 60
+const CELL: f32 = 112.0 // filmstrip tile and its gap
+const HIST_W: u64 = 496
+const HIST_H: u64 = 160
 const SETTLE: u64 = 12 // ticks of stillness before the small pictures catch up with a slider
 
 @derive(Copy, Eq) pub enum Knob { Exposure, Warmth, Tint, Bright, Contrast, Colour, Grain, Halation, Tone }
 
 @derive(Copy)
 pub enum LabMsg {
-    Focus { at: u64 }, Mark { at: u64 }, MarkAll, Step { by: i64 }, Family { ix: u64 }, Film { ix: u64 }, NoFilm
-    Set { knob: Knob, value: f32 }, Paper { ix: u64 }, Format { ix: u64 }, Reset, Before
-    Drag { kind: ui.DragKind, x: f32, y: f32, dx: f32, dy: f32 }, Develop, Stop, AddFolder, Older, Newer
+    Click { at: u64, cmd: bool, shift: bool }, MarkAll, Step { by: i64 }, Family { ix: u64 }, Film { ix: u64 }, NoFilm
+    Set { knob: Knob, value: f32 }, Home { knob: Knob }, Paper { ix: u64 }, Format { ix: u64 }, ResetPart { ix: u64 }, Fold { ix: u64 }
+    Before, Zoom, Full, Undo, Redo, Scroll { by: f32 }
+    Drag { kind: ui.DragKind, x: f32, y: f32, dx: f32, dy: f32 }, Stop, AddFolder
+    Crop, CropCancel, CropReset, CropFlip, CropRatio { ix: u64 }, CropAngle { value: f32 }, CropDrag { kind: ui.DragKind, x: f32, y: f32, dx: f32, dy: f32, near_x: f32, near_y: f32 }
+    Export, ExportClose, ExportGo, ExportPick { ix: u64 }, ExportBorder { ix: u64 }, ExportFolder, Anchor { ix: u64, kind: ui.DragKind, dx: f32, dy: f32, w: f32, h: f32 }
 }
 
 @derive(Copy, Eq) pub enum TileState { Stale, Loading, Ready, Failed }
 
 @derive(Copy)
-pub struct Tile { state: TileState = .Stale, req: u32 = 0, image: ui.ImageId, w: u64 = 3, h: u64 = 2 }
+pub struct Tile { again: bool = false, state: TileState = .Stale, req: u32 = 0, image: ui.ImageId, w: u64 = 3, h: u64 = 2 }
 
 pub fn Tile.empty() -> Tile { Tile { image: ui.ImageId.none() } }
 
 pub struct Photo { path: str, name: str, raw: bool, look: Look, marked: bool = false, tile: Tile }
 
 @derive(std.Json) pub struct SavedLook { path: str, look: Look }
-@derive(std.Json) pub struct SavedLab { folders: Vec<str> = [], looks: Vec<SavedLook> = [] }
+@derive(std.Json) pub struct SavedLab { folders: Vec<str> = [], looks: Vec<SavedLook> = [], sizes: Vec<u64> = [], border: u64 = 0, out: str = "" }
 
-pub struct Batch { path: str, name: str, look: Look, req: u32 = 0, running: bool = false }
+/// What a group of photos looked like before one edit.
+pub struct Undo { looks: Vec<SavedLook> }
+
+pub struct Batch { path: str, name: str, look: Look, size: u64, border: u64, req: u32 = 0, running: bool = false }
 
 pub struct Lab {
     ready: bool = false
@@ -51,9 +61,9 @@ pub struct Lab {
     looks: Map<str, Look>
     photos: Vec<Photo> = []
     focus: u64 = 0
-    page: u64 = 0
+    first: u64 = 0 // leftmost photo in the filmstrip
+    scroll: f32 = 0.0
     family: u64 = 0
-    last: Look
     main: Tile
     main_dirty: bool = false
     main_busy: bool = false
@@ -65,8 +75,19 @@ pub struct Lab {
     cy: f64 = 0.5
     from_x: f64 = 0.5
     from_y: f64 = 0.5
-    view_w: f64 = 900.0
-    view_h: f64 = 600.0
+    win_w: f32 = 1360.0
+    win_h: f32 = 880.0
+    scale: f32 = 2.0
+    full: bool = false
+    open: [bool; 4] = [true, true, true, true]
+    undo: Vec<Undo> = []
+    redo: Vec<Undo> = []
+    editing: u64 = 0 // which control is being dragged, so one drag is one undo
+    hist: ui.ImageId
+    info: str = ""
+    info_for: str = ""
+    photo_w: f64 = 6192.0
+    photo_h: f64 = 4128.0
     batch: Vec<Batch> = []
     done: u64 = 0
     failed: u64 = 0
@@ -76,13 +97,25 @@ pub struct Lab {
     stale: Vec<ui.ImageId> = []
     dropped: Vec<u32> = []
     out: str
+    cropping: bool = false
+    main_whole: bool = false // the picture on screen is the uncropped photo
+    asked_whole: bool = false
+    crop_from: Frame = Frame {}
+    crop_base: Frame = Frame {} // the frame before straightening shrank it
+    crop_part: u64 = 0
+    exporting: bool = false
+    shapes: Vec<Tile> = []
+    sizes: [bool; 6] = [true, false, false, false, false, false]
+    border: u64 = 0
+    anchor_x: f64 = 0.5
+    anchor_y: f64 = 0.5
 }
 
 const FAMILIES: [str; 4] = ["Colour negative", "Slide", "Cinema", "Black and white"]
 
 pub fn Lab.new(root: str, store: str, out: str) -> Lab {
     let pack = Pack { cmf: [], primaries: [], d55: [], tungsten: [], d50: [], projector: [], enlarger: [], films: [], papers: [] }
-    Lab { pack, root: root.clone(), store: store.clone(), looks: Map.new(), last: Look {}, main: Tile.empty(), out: out.clone() }
+    Lab { pack, root: root.clone(), store: store.clone(), looks: Map.new(), main: Tile.empty(), out: out.clone(), hist: ui.ImageId.none() }
 }
 
 /// Loads the film data and saved looks the first time the Lab is opened.
@@ -100,9 +133,13 @@ pub fn Lab.open(mut l: Lab) needs { Dark, std.sys.Fs } {
             .Err(_) => { l.problem = "The film data is missing. Reinstall GR Transfer."; return }
         }
         for _ in 0..l.pack.films.len() { l.films.push(Tile.empty()) }
+        for _ in 0..SIZES { l.shapes.push(Tile.empty()) }
         let store = l.store
         let saved = std.json.decode<SavedLab>(std.sys.Fs.read_text("$store/lab.json") ?? "{}") ?? SavedLab {}
         l.folders = saved.folders.clone()
+        if !saved.sizes.is_empty() { for i in 0..SIZES { l.sizes[i] = saved.sizes.contains(i) } }
+        l.border = saved.border
+        if !saved.out.is_empty() { l.out = saved.out.clone() }
         for s in saved.looks { l.looks.insert(s.path.clone(), s.look.clone()) }
         l.ready = true
     }
@@ -111,8 +148,9 @@ pub fn Lab.open(mut l: Lab) needs { Dark, std.sys.Fs } {
 
 pub fn Lab.save(mut l: Lab) needs { std.sys.Fs } {
     if !l.unsaved || !l.ready { return }
-    let out = SavedLab { folders: l.folders.clone() }
-    l.looks.for_each { path, look => if !look.film.is_empty() { out.looks.push(SavedLook { path: path.clone(), look: look.clone() }) } }
+    let out = SavedLab { folders: l.folders.clone(), border: l.border, out: l.out.clone() }
+    for i in 0..SIZES { if l.sizes[i] { out.sizes.push(i) } }
+    l.looks.for_each { path, look => if look != (Look {}) { out.looks.push(SavedLook { path: path.clone(), look: look.clone() }) } }
     let store = l.store
     std.sys.Fs.make_dir_all(store) ?? ()
     std.sys.write_text("$store/lab.json", std.json.encode(out)) ?? ()
@@ -166,16 +204,23 @@ fn Lab.scan(mut l: Lab) needs { std.sys.Fs } {
         l.photos.push(Photo { path: f.clone(), name: stem(f), raw: photo_kind(f) == 2, look: l.looks.lookup(f) ?? Look {}, marked, tile })
     }
     for p in old { if !reused.contains(p.path) && !p.tile.image.is_none() { l.stale.push(p.tile.image) } }
-    if l.page * STRIP >= l.photos.len() { l.page = 0 }
+    l.show_focus()
     if !l.photos.is_empty() && !(l.photos.any { p => p.marked }) { l.photos[l.focus].marked = true }
     l.refresh_focus()
 }
 
 fn Lab.refresh_focus(mut l: Lab) {
     l.main_dirty = true
-    if l.focus < l.photos.len() { if !l.photos[l.focus].look.film.is_empty() { l.last = l.photos[l.focus].look.clone() } }
     for i in 0..l.films.len() { l.outdate_film(i) }
+    l.outdate_shapes()
     l.settle = 0
+}
+
+fn Lab.outdate_shapes(mut l: Lab) {
+    for i in 0..l.shapes.len() {
+        if l.shapes[i].state == .Loading { l.dropped.push(l.shapes[i].req) }
+        l.shapes[i].state = .Stale
+    }
 }
 
 /// Marks a picture as needing another go, and drops any answer still on its way.
@@ -200,53 +245,144 @@ pub fn Lab.busy(l: Lab) -> bool {
         || l.tiles_due()
 }
 
+fn Lab.on_strip(l: Lab, i: u64) -> bool { i >= l.first && i < l.first + l.fit() + 2 }
+
 /// Small pictures still to come, counting only those on screen.
 fn Lab.tiles_due(l: Lab) -> bool {
+    if l.exporting && (l.shapes.any { t => t.state == .Stale || t.state == .Loading }) { return true }
     for i in 0..l.films.len() {
+        if l.exporting { break }
         let st = l.films[i].state
         if st == .Loading || (st == .Stale && !l.photos.is_empty() && l.pack.films[i].family == FAMILIES[l.family]) { return true }
     }
     for i in 0..l.photos.len() {
         let st = l.photos[i].tile.state
-        if st == .Loading || (st == .Stale && i / STRIP == l.page) { return true }
+        if st == .Loading || (st == .Stale && l.on_strip(i)) { return true }
     }
     false
 }
 
-/// Applies an edit to the photo on screen and every other marked photo.
-fn Lab.edit(mut l: Lab, change: |mut Look| -> ()) {
+/// Applies an edit to the photo on screen and every other selected photo. `part` names the control in use.
+fn Lab.edit(mut l: Lab, part: u64, change: |mut Look| -> ()) {
     if l.photos.is_empty() { return }
     let all = l.photos[l.focus].marked
+    if part == 0 || part != l.editing || l.settle == 0 {
+        let was: Vec<SavedLook> = []
+        for i in 0..l.photos.len() { if i == l.focus || (all && l.photos[i].marked) { was.push(SavedLook { path: l.photos[i].path.clone(), look: l.photos[i].look.clone() }) } }
+        l.undo.push(Undo { looks: move was })
+        l.redo.clear()
+    }
+    l.editing = part
     for i in 0..l.photos.len() {
         if i != l.focus && !(all && l.photos[i].marked) { continue }
         change(mut l.photos[i].look)
         l.outdate_photo(i)
         l.looks.insert(l.photos[i].path.clone(), l.photos[i].look.clone())
     }
-    l.last = l.photos[l.focus].look.clone()
+    l.edited()
+}
+
+fn Lab.edited(mut l: Lab) {
     l.unsaved = true
     l.before = false
     l.main_dirty = true
     l.settle = SETTLE
 }
 
+/// Cropping belongs to one photo, so it never spreads to the rest of a selection.
+fn Lab.recrop(mut l: Lab, change: |mut Look| -> ()) {
+    if l.focus >= l.photos.len() { return }
+    change(mut l.photos[l.focus].look)
+    l.looks.insert(l.photos[l.focus].path.clone(), l.photos[l.focus].look.clone())
+    l.unsaved = true
+}
+
+fn Lab.end_crop(mut l: Lab) {
+    l.cropping = false
+    l.outdate_photo(l.focus)
+    l.refresh_focus()
+}
+
+pub fn Lab.exports(l: Lab) -> u64 {
+    let n: u64 = 0
+    for on in l.sizes { if on { n += 1 } }
+    n * l.marked()
+}
+
+/// Puts a set of looks back and returns what they replaced, ready for the opposite stack.
+fn Lab.restore(mut l: Lab, step: Undo) -> Undo {
+    let was: Vec<SavedLook> = []
+    for s in step.looks {
+        for i in 0..l.photos.len() {
+            if l.photos[i].path != s.path { continue }
+            was.push(SavedLook { path: s.path.clone(), look: l.photos[i].look.clone() })
+            l.photos[i].look = s.look.clone()
+            l.outdate_photo(i)
+        }
+        l.looks.insert(s.path.clone(), s.look.clone())
+    }
+    l.editing = 0
+    l.edited()
+    Undo { looks: move was }
+}
+
+/// Room for the picture between the panels.
+fn Lab.viewer(l: Lab) -> (f32, f32) {
+    if l.full { return (l.win_w, l.win_h - TOOLBAR_H) }
+    (std.num.max(l.win_w - FILMS_W - ADJUST_W - 2.0, 200.0f32), std.num.max(l.win_h - TOOLBAR_H - STATUS_H - STRIP_H - 1.0, 160.0f32))
+}
+
+/// How many filmstrip photos fit across the window.
+fn Lab.fit(l: Lab) -> u64 { std.num.max(((l.win_w - 24.0) / CELL).to_f64().to_u64(), 1) }
+
+fn Lab.show_focus(mut l: Lab) {
+    let fit = l.fit()
+    if l.focus < l.first { l.first = l.focus }
+    if l.focus >= l.first + fit { l.first = l.focus + 1 - fit }
+    let last = if l.photos.len() > fit { l.photos.len() - fit } else { 0 }
+    if l.first > last { l.first = last }
+}
+
+pub fn Lab.resize(mut l: Lab, w: f32, h: f32, scale: f32) {
+    l.win_w = w
+    l.win_h = h
+    l.scale = scale
+    l.show_focus()
+    if l.zoom { l.main_dirty = true }
+}
+
+/// Shows another photo. Clicking inside a selection keeps it; clicking outside starts a new one.
 fn Lab.go(mut l: Lab, at: u64) {
-    if at >= l.photos.len() { return }
+    if at >= l.photos.len() || at == l.focus && l.photos[at].marked { return }
+    if l.cropping { l.end_crop() }
     if !l.photos[at].marked { for i in 0..l.photos.len() { l.photos[i].marked = i == at } }
     l.focus = at
-    l.page = at / STRIP
     l.zoom = false
     l.before = false
+    l.editing = 0
+    l.show_focus()
     l.refresh_focus()
+}
+
+/// Selects just these files, for photos that have only now been imported.
+pub fn Lab.pick(mut l: Lab, paths: Vec<str>) {
+    let hit = l.photos.find_index { p => paths.contains(p.path) }
+    if hit is .Some(at) {
+        for i in 0..l.photos.len() { l.photos[i].marked = paths.contains(l.photos[i].path) }
+        l.go(at)
+    }
 }
 
 fn Lab.start_batch(mut l: Lab) {
     l.batch.clear()
     l.done = 0
     l.failed = 0
-    for p in l.photos { if p.marked && !p.look.film.is_empty() { l.batch.push(Batch { path: p.path.clone(), name: p.name.clone(), look: p.look.clone() }) } }
+    for p in l.photos {
+        if !p.marked { continue }
+        for i in 0..SIZES { if l.sizes[i] { l.batch.push(Batch { path: p.path.clone(), name: p.name.clone(), look: p.look.clone(), size: i, border: l.border }) } }
+    }
     l.total = l.batch.len()
-    l.note = if l.total == 0 { "Pick a film first" } else { "" }
+    l.note = ""
 }
 
 /// Finishes whatever was asked for before the app closes.
@@ -270,25 +406,35 @@ pub fn Lab.step_batch(mut l: Lab) needs { Dark } {
         if l.batch.is_empty() {
             let d = l.done
             let f = l.failed
-            let word = if d == 1 { "photo" } else { "photos" }
-            l.note = if f == 0 { "Developed $d $word" } else { "Developed $d $word, $f failed" }
+            let word = if d == 1 { "file" } else { "files" }
+            l.note = if f == 0 { "Exported $d $word" } else { "Exported $d $word, $f failed" }
             return
         }
     }
-    let b = l.batch[0].look.clone()
-    let ix = l.pack.film(b.film) ?? 0
-    let film = l.pack.films[ix].name.clone()
+    let look = l.batch[0].look.clone()
+    let film = if l.pack.film(look.film) is .Some(ix) { l.pack.films[ix].name.clone() } else { "" }
+    let p = if film.is_empty() { blank() } else { l.pack.params(look, photo_kind(l.batch[0].path) == 1) }
     let out = l.out
     let name = l.batch[0].name.clone()
-    let dest = "$out/$film/$name $film.jpg"
-    l.batch[0].req = Dark.export(l.batch[0].path, dest, film, l.pack.params(b, photo_kind(l.batch[0].path) == 1))
+    let title = if film.is_empty() { name } else { "$name $film" }
+    let tag = export_size(l.batch[0].size).tag
+    let dest = if !tag.is_empty() { "$out/Instagram/$title $tag.jpg" } else if film.is_empty() { "$out/As shot/$title.jpg" } else { "$out/$film/$title.jpg" }
+    l.batch[0].req = Dark.export(l.batch[0].path, dest, film, p, export_geometry(look, l.batch[0].size, l.batch[0].border))
     l.batch[0].running = true
 }
 
 pub fn Lab.on(mut l: Lab, m: LabMsg) needs { Dark, std.sys.Fs } {
     match m {
-        .Focus { at } => l.go(at)
-        .Mark { at } => { if at != l.focus { l.photos[at].marked = !l.photos[at].marked; if l.photos[at].marked { l.photos[l.focus].marked = true } } }
+        .Click { at, cmd, shift } => {
+            if at >= l.photos.len() { return }
+            if shift {
+                let lo = std.num.min(at, l.focus)
+                let hi = std.num.max(at, l.focus)
+                for i in lo..hi + 1 { l.photos[i].marked = true }
+            } else if cmd {
+                if at != l.focus { l.photos[at].marked = !l.photos[at].marked; if l.photos[at].marked { l.photos[l.focus].marked = true } }
+            } else { l.go(at) }
+        }
         .MarkAll => {
             let all = l.marked() == l.photos.len()
             for i in 0..l.photos.len() { l.photos[i].marked = !all || i == l.focus }
@@ -300,35 +446,38 @@ pub fn Lab.on(mut l: Lab, m: LabMsg) needs { Dark, std.sys.Fs } {
         .Family { ix } => { l.family = ix; for i in 0..l.films.len() { if l.films[i].state == .Failed { l.films[i].state = .Stale } } }
         .Film { ix } => {
             let id = l.pack.films[ix].id.clone()
-            l.edit { mut k => k.film = id.clone(); k.paper = "" }
+            l.edit(0) { mut k => k.film = id.clone(); k.paper = "" }
         }
-        .NoFilm => l.edit { mut k => k.film = "" }
-        .Set { knob, value } => {
-            let x = value.to_f64()
-            l.edit { mut k => match knob {
-                .Exposure => k.exposure = x
-                .Warmth => k.warmth = x
-                .Tint => k.tint = x
-                .Bright => k.bright = x
-                .Contrast => k.contrast = x
-                .Colour => k.colour = x
-                .Grain => k.grain = x
-                .Halation => k.halation = x
-                .Tone => k.tone = x
-            } }
-        }
+        .NoFilm => l.edit(0) { mut k => k.film = "" }
+        .Set { knob, value } => { let x = value.to_f64(); l.edit(knob_id(knob)) { mut k => set_knob(mut k, knob, x) } }
+        .Home { knob } => l.edit(0) { mut k => set_knob(mut k, knob, knob_home(knob)) }
         .Paper { ix } => {
             let id = l.pack.papers[ix].id.clone()
-            l.edit { mut k => k.paper = id.clone() }
+            l.edit(0) { mut k => k.paper = id.clone() }
         }
-        .Format { ix } => l.edit { mut k => k.format = ix }
-        .Reset => l.edit { mut k => k = Look { film: k.film.clone() } }
+        .Format { ix } => l.edit(0) { mut k => k.format = ix }
+        .ResetPart { ix } => l.edit(0) { mut k => reset_part(mut k, ix) }
+        .Fold { ix } => l.open[ix] = !l.open[ix]
+        .Zoom => { l.zoom = !l.zoom; l.cx = 0.5; l.cy = 0.5; l.main_dirty = true }
+        .Full => { l.full = !l.full; if l.zoom { l.main_dirty = true } }
+        .Undo => { let step = try l.undo.pop(); if move step is .Ok(u) { l.redo.push(l.restore(u)) } }
+        .Redo => { let step = try l.redo.pop(); if move step is .Ok(u) { l.undo.push(l.restore(u)) } }
+        .Scroll { by } => {
+            l.scroll += by
+            let cells = l.scroll / CELL
+            let n = std.f32.abs(cells).to_f64().to_u64()
+            if n == 0 { return }
+            let fit = l.fit()
+            let last = if l.photos.len() > fit { l.photos.len() - fit } else { 0 }
+            l.first = if cells > 0.0 { std.num.min(l.first + n, last) } else if l.first > n { l.first - n } else { 0 }
+            l.scroll = 0.0
+        }
         .Before => { l.before = !l.before; l.main_dirty = true }
         .Drag { kind, x, y, dx, dy } => {
             if kind == .Start { l.from_x = l.cx; l.from_y = l.cy }
             if kind == .Move && l.zoom && l.main.w > 0 {
-                l.cx = std.f64.clamp(l.from_x - dx.to_f64() / 6192.0 * 2.0, 0.0, 1.0)
-                l.cy = std.f64.clamp(l.from_y - dy.to_f64() / 4128.0 * 2.0, 0.0, 1.0)
+                l.cx = std.f64.clamp(l.from_x - (dx * l.scale).to_f64() / (l.photo_w * l.photos[l.focus].look.crop_w), 0.0, 1.0)
+                l.cy = std.f64.clamp(l.from_y - (dy * l.scale).to_f64() / (l.photo_h * l.photos[l.focus].look.crop_h), 0.0, 1.0)
                 l.main_dirty = true
             }
             if kind == .End && std.f32.abs(dx) + std.f32.abs(dy) < 5.0 {
@@ -338,7 +487,72 @@ pub fn Lab.on(mut l: Lab, m: LabMsg) needs { Dark, std.sys.Fs } {
                 l.main_dirty = true
             }
         }
-        .Develop => l.start_batch()
+        .Crop => {
+            if l.cropping { l.end_crop(); return }
+            if l.photos.is_empty() { return }
+            let p = l.photos[l.focus].look.clone()
+            l.undo.push(Undo { looks: [SavedLook { path: l.photos[l.focus].path.clone(), look: p.clone() }] })
+            l.redo.clear()
+            l.crop_base = p.frame()
+            l.cropping = true
+            l.exporting = false
+            l.zoom = false
+            l.before = false
+            l.main_dirty = true
+        }
+        .CropCancel => {
+            if !l.cropping { return }
+            let step = try l.undo.pop()
+            if move step is .Ok(u) { let _ = l.restore(u) }
+            l.end_crop()
+        }
+        .CropReset => { l.crop_base = Frame {}; l.recrop { mut k => k.set_frame(Frame {}); k.angle = 0.0; k.ratio = 0; k.flip = false }; l.main_dirty = true }
+        .CropRatio { ix } => l.reshape(ix, false)
+        .CropFlip => { let k = l.photos[l.focus].look.clone(); l.reshape(k.ratio, !k.flip) }
+        .CropAngle { value } => {
+            let (w, h, base) = (l.photo_w, l.photo_h, l.crop_base)
+            let a = value.to_f64()
+            l.recrop { mut k => k.angle = a; k.set_frame(base.settled(a, w, h)) }
+            l.main_dirty = true
+        }
+        .CropDrag { kind, x, y, dx, dy, near_x, near_y } => {
+            let k = l.photos[l.focus].look.clone()
+            if kind == .Start {
+                l.crop_from = k.frame()
+                l.crop_part = k.frame().grab(x.to_f64(), y.to_f64(), near_x.to_f64(), near_y.to_f64())
+            }
+            if kind == .Move || kind == .End {
+                let r = ratio_value(k.ratio, l.photo_w / l.photo_h, k.flip)
+                let f = l.crop_from.dragged(l.crop_part, dx.to_f64(), dy.to_f64(), r, k.angle, l.photo_w, l.photo_h)
+                l.crop_base = f
+                l.recrop { mut k => k.set_frame(f) }
+            }
+        }
+        .Export => { if l.cropping { l.end_crop() }; l.exporting = true; l.zoom = false; l.full = false; l.note = ""; l.outdate_shapes() }
+        .ExportClose => { l.exporting = false; l.main_dirty = true }
+        .ExportGo => { l.start_batch(); l.exporting = false; l.main_dirty = true }
+        .ExportPick { ix } => { l.sizes[ix] = !l.sizes[ix]; l.unsaved = true }
+        .ExportBorder { ix } => { l.border = ix; l.unsaved = true; l.outdate_shapes() }
+        .ExportFolder => {
+            let buf: Vec<u8> = Vec.filled(4096, 0u8)
+            let n = Dark.pick_folder(mut buf)
+            if n > 0 { l.out = std.text.from_utf8_slice(buf.view_of()[0..n]) ?? l.out.clone(); l.unsaved = true }
+        }
+        .Anchor { ix, kind, dx, dy, w, h } => {
+            let k = l.photos[l.focus].look.clone()
+            let still = std.f32.abs(dx) + std.f32.abs(dy) < 4.0
+            if kind == .Start { l.anchor_x = k.ax; l.anchor_y = k.ay }
+            if kind == .End && still { l.sizes[ix] = !l.sizes[ix]; l.unsaved = true; return }
+            let s = export_size(ix)
+            if (kind != .Move && kind != .End) || s.w == 0 || l.border > 0 || still { return }
+            // The distance to travel is whatever the shape trims off, at the size shown.
+            let have = l.photo_w * k.crop_w / (l.photo_h * k.crop_h)
+            let want = s.w.to_f64() / s.h.to_f64()
+            let ax = if have > want { std.f64.clamp(l.anchor_x - dx.to_f64() / std.f64.max(h.to_f64() * have - w.to_f64(), 1.0), 0.0, 1.0) } else { k.ax }
+            let ay = if have < want { std.f64.clamp(l.anchor_y - dy.to_f64() / std.f64.max(w.to_f64() / have - h.to_f64(), 1.0), 0.0, 1.0) } else { k.ay }
+            l.recrop { mut k => k.ax = ax; k.ay = ay }
+            for i in 1..SIZES { if l.shapes[i].state != .Loading { l.shapes[i].state = .Stale } else { l.shapes[i].again = true } }
+        }
         .Stop => { l.batch.truncate(1); l.total = l.done + l.failed + 1 }
         .AddFolder => {
             let buf: Vec<u8> = Vec.filled(4096, 0u8)
@@ -346,9 +560,50 @@ pub fn Lab.on(mut l: Lab, m: LabMsg) needs { Dark, std.sys.Fs } {
             let dir = std.text.from_utf8_slice(buf.view_of()[0..n]) ?? ""
             if n > 0 && !l.folders.contains(dir) { l.folders.push(dir); l.unsaved = true; l.scan() }
         }
-        .Older => { if (l.page + 1) * STRIP < l.photos.len() { l.page += 1 } }
-        .Newer => { if l.page > 0 { l.page -= 1 } }
     }
+}
+
+fn Lab.reshape(mut l: Lab, ix: u64, flip: bool) {
+    let (w, h) = (l.photo_w, l.photo_h)
+    let k = l.photos[l.focus].look.clone()
+    let f = k.frame().shaped(ratio_value(ix, w / h, flip), k.angle, w, h)
+    l.crop_base = f
+    l.recrop { mut k => k.ratio = ix; k.flip = flip; k.set_frame(f) }
+}
+
+fn knob_id(k: Knob) -> u64 {
+    match k { .Exposure => 1, .Warmth => 2, .Tint => 3, .Bright => 4, .Contrast => 5, .Colour => 6, .Grain => 7, .Halation => 8, .Tone => 9 }
+}
+
+fn knob_home(k: Knob) -> f64 { match k { .Contrast | .Colour | .Grain | .Halation => 1.0, _ => 0.0 } }
+
+fn set_knob(mut k: Look, knob: Knob, x: f64) {
+    match knob {
+        .Exposure => k.exposure = x
+        .Warmth => k.warmth = x
+        .Tint => k.tint = x
+        .Bright => k.bright = x
+        .Contrast => k.contrast = x
+        .Colour => k.colour = x
+        .Grain => k.grain = x
+        .Halation => k.halation = x
+        .Tone => k.tone = x
+    }
+}
+
+/// Inspector sections: 0 exposure, 1 film, 2 print, 3 paper.
+fn reset_part(mut k: Look, part: u64) {
+    let d = Look {}
+    if part == 0 { k.exposure = d.exposure; k.warmth = d.warmth; k.tint = d.tint }
+    if part == 1 { k.colour = d.colour; k.grain = d.grain; k.halation = d.halation; k.format = d.format }
+    if part == 2 { k.bright = d.bright; k.contrast = d.contrast; k.tone = d.tone }
+    if part == 3 { k.paper = "" }
+}
+
+fn part_changed(k: Look, part: u64) -> bool {
+    let d = k.clone()
+    reset_part(mut d, part)
+    d != k
 }
 
 fn blank() -> Vec<f32> { [] }
@@ -378,6 +633,18 @@ fn collect_tile(mut t: Tile, mut sh: ui.Window, mut pixels: Vec<u8>) -> bool nee
     true
 }
 
+/// Shooting data for the photo on screen: "6192x4128|ISO 500  f/2.8 ...".
+fn Lab.read_info(mut l: Lab) needs { Dark } {
+    let buf: Vec<u8> = Vec.filled(512, 0u8)
+    let n = Dark.info(l.photos[l.focus].path, mut buf)
+    let parts = (std.text.from_utf8_slice(buf.view_of()[0..n]) ?? "").split("|")
+    l.info_for = l.photos[l.focus].path.clone()
+    if parts.len() != 3 { l.info = ""; return }
+    l.photo_w = std.f64.max(std.num.parse_f64(parts[0]) ?? 6192.0, 1.0)
+    l.photo_h = std.f64.max(std.num.parse_f64(parts[1]) ?? 4128.0, 1.0)
+    l.info = parts[2].clone()
+}
+
 /// Runs between frames: collects finished pictures and asks for the next ones.
 pub fn Lab.pump(mut l: Lab, mut sh: ui.Window, mut pixels: Vec<u8>) -> bool needs { Dark, ui.WindowHost, std.sys.Fs } {
     if !l.ready { return false }
@@ -390,40 +657,63 @@ pub fn Lab.pump(mut l: Lab, mut sh: ui.Window, mut pixels: Vec<u8>) -> bool need
 
     if l.main_busy {
         l.main.state = .Loading
-        if collect_tile(mut l.main, mut sh, mut pixels) { l.main_busy = false; changed = true }
+        if collect_tile(mut l.main, mut sh, mut pixels) {
+            l.main_busy = false
+            if l.main.state == .Ready { l.main_whole = l.asked_whole }
+            changed = true
+            if Dark.histogram(mut pixels, HIST_W.to_u32(), HIST_H.to_u32()) == 1 { l.hist = sh.replace_image(l.hist, pixels.view_of()[0..HIST_W * HIST_H * 4], HIST_W, HIST_H) }
+        }
     }
     if l.main_dirty && !l.main_busy && l.focus < l.photos.len() {
         let film = if l.before { "" } else { l.photos[l.focus].look.film.clone() }
         let p = l.recipe(l.photos[l.focus], film)
-        let w = if l.zoom { (std.f64.min(l.view_w * 2.0, 2600.0)).to_u64().to_u32() } else { 0u32 }
-        let h = if l.zoom { (std.f64.min(l.view_h * 2.0, 2600.0)).to_u64().to_u32() } else { 0u32 }
-        l.main.req = Dark.render(0, l.photos[l.focus].path, p, PREVIEW_EDGE.to_u32(), w, h, l.cx.to_f32(), l.cy.to_f32())
+        let (vw, vh) = l.viewer()
+        l.asked_whole = l.cropping
+        let shape = geometry(l.photos[l.focus].look, 0.0, 0, 0, 0, false, l.cropping)
+        let w = if l.zoom { std.num.min(vw * l.scale, 2600.0f32).to_f64().to_u64().to_u32() } else { 0u32 }
+        let h = if l.zoom { std.num.min(vh * l.scale, 2600.0f32).to_f64().to_u64().to_u32() } else { 0u32 }
+        if l.info_for != l.photos[l.focus].path { l.read_info() }
+        l.main.req = Dark.render(0, l.photos[l.focus].path, p, shape, PREVIEW_EDGE.to_u32(), w, h, l.cx.to_f32(), l.cy.to_f32())
         l.main_busy = true
         l.main_dirty = false
     }
 
     let flying: u64 = 0
+    for i in 0..l.shapes.len() { if l.shapes[i].state == .Loading {
+        if collect_tile(mut l.shapes[i], mut sh, mut pixels) { changed = true; if l.shapes[i].again { l.shapes[i].again = false; l.shapes[i].state = .Stale } } else { flying += 1 }
+    } }
     for i in 0..l.films.len() { if l.films[i].state == .Loading { if collect_tile(mut l.films[i], mut sh, mut pixels) { changed = true } else { flying += 1 } } }
     for i in 0..l.photos.len() { if l.photos[i].tile.state == .Loading { if collect_tile(mut l.photos[i].tile, mut sh, mut pixels) { changed = true } else { flying += 1 } } }
     if l.settle == 0 && l.focus < l.photos.len() {
+        if l.exporting {
+            for i in 0..SIZES {
+                if flying >= 3 { break }
+                if l.shapes[i].state != .Stale { continue }
+                let s = export_size(i)
+                let k = l.photos[l.focus].look.clone()
+                let shape = geometry(k, if s.w == 0 { 0.0 } else { s.w.to_f64() / s.h.to_f64() }, if s.w == 0 { 0 } else { l.border }, 0, 0, false, false)
+                l.shapes[i].req = Dark.render(1, l.photos[l.focus].path, l.recipe(l.photos[l.focus], k.film), shape, 640u32, 0u32, 0u32, 0.5f32, 0.5f32)
+                l.shapes[i].state = .Loading
+                flying += 1
+            }
+        }
         for i in 0..l.films.len() {
-            if flying >= 3 { break }
+            if flying >= 3 || l.exporting { break }
             if l.films[i].state != .Stale || l.pack.films[i].family != FAMILIES[l.family] { continue }
-            l.films[i].req = Dark.render(1, l.photos[l.focus].path, l.recipe(l.photos[l.focus], l.pack.films[i].id), 420u32, 3u32, 2u32, 0.5f32, 0.5f32)
+            l.films[i].req = Dark.render(1, l.photos[l.focus].path, l.recipe(l.photos[l.focus], l.pack.films[i].id), geometry(l.photos[l.focus].look, 1.5, 0, 0, 0, false, false), 420u32, 0u32, 0u32, 0.5f32, 0.5f32)
             l.films[i].state = .Loading
             flying += 1
         }
-        let first = l.page * STRIP
-        for i in first..std.num.min(first + STRIP, l.photos.len()) {
+        for i in l.first..std.num.min(l.first + l.fit() + 2, l.photos.len()) {
             if flying >= 3 { break }
             if l.photos[i].tile.state != .Stale { continue }
-            l.photos[i].tile.req = Dark.render(1, l.photos[i].path, l.recipe(l.photos[i], l.photos[i].look.film), 420u32, 3u32, 2u32, 0.5f32, 0.5f32)
+            l.photos[i].tile.req = Dark.render(1, l.photos[i].path, l.recipe(l.photos[i], l.photos[i].look.film), geometry(l.photos[i].look, 1.5, 0, 0, 0, false, false), 420u32, 0u32, 0u32, 0.5f32, 0.5f32)
             l.photos[i].tile.state = .Loading
             flying += 1
         }
         // Keep video memory for what is on screen.
         for i in 0..l.photos.len() {
-            if i >= first && i < first + STRIP { continue }
+            if i + 20 >= l.first && i < l.first + l.fit() + 20 { continue }
             if l.photos[i].tile.state == .Ready { l.stale.push(l.photos[i].tile.image); l.photos[i].tile = Tile.empty() }
         }
     }
@@ -438,205 +728,444 @@ fn lab_msg(m: LabMsg) -> Msg { Msg.Lab { m } }
 
 fn signed(x: f64) -> str {
     let s = if x > 0.004 { "+" } else { "" }
-    std.text.push_f64(mut s, x, 2)
+    std.text.push_f64(mut s, if std.f64.abs(x) < 0.005 { 0.0 } else { x }, 2)
     s
 }
 
 fn percent(x: f64) -> str { let n = std.f64.round(x * 100.0).to_u64(); "$n%" }
 
-fn knob(mut v: ui.View<Msg>, name: str, k: Knob, value: f64, shown: str, lo: f32, hi: f32, off: bool) {
-    let left = v.style(type_style(12.0, ui.FACE_REGULAR, if off { 0x5a5a5au32 } else { 0xb8b2aau32 }))
-    let right = v.style(type_style(12.0, ui.FACE_TABULAR_MONO, if off { 0x5a5a5au32 } else { 0x8d877fu32 }))
-    v.col(name, ui.Box { gap: 1.0 }) { mut v =>
-        v.row("t", ui.Box { justify: .SpaceBetween }) { mut v =>
-            v.text_box("n", name, .Hug, .Hug, left)
-            v.text_box("v", shown, .Hug, .Hug, right)
-        }
-        ui.kit.slider(mut v, "s", name, value.to_f32(), ui.kit.SliderSpec { min: lo, max: hi, step: (hi - lo) / 200.0, width: 224.0, disabled: off }, THEME,
-            |x| lab_msg(LabMsg.Set { knob: k, value: x }))
+fn knob(mut v: ui.View<Msg>, name: str, k: Knob, value: f64, shown: str, lo: f64, hi: f64, off: bool) {
+    adjust(mut v, name, value, shown, lo, hi, knob_home(k), off, |x| lab_msg(LabMsg.Set { knob: k, value: x }), lab_msg(LabMsg.Home { knob: k }))
+}
+
+/// A picture in a frame. White marks the photo or film in use, grey the rest of a selection.
+fn framed(mut v: ui.View<Msg>, t: Tile, w: f32, h: f32, ring: u32) {
+    let frame = v.style(ui.Style { radius: 3.0, clip_children: true, bg: .Some(rgb(0x202020)), border_w: 2.0, border: .Some(rgb(ring)) })
+    v.stack("frame", ui.Box { w: .Fixed(w), h: .Fixed(h), style: frame }) { mut v =>
+        if !t.image.is_none() { v.image("i", ui.Size { w, h }, t.image) }
     }
 }
 
-fn heading(mut v: ui.View<Msg>, text: str) {
-    let st = v.style(type_style(11.0, ui.FACE_SEMIBOLD, 0x6f6962u32))
-    v.text(text, text, st)
-}
-
-fn draw_strip(l: Lab, mut v: ui.View<Msg>) {
-    let name = v.style(type_style(11.0, ui.FACE_REGULAR, 0x9a948cu32))
-    let film = v.style(type_style(11.0, ui.FACE_REGULAR, 0xe0785au32))
-    let first = l.page * STRIP
-    let last = std.num.min(first + STRIP, l.photos.len())
-    v.col("strip", ui.Box { w: .Fixed(188.0), h: .Fill }) { mut v =>
-        v.row("tools", ui.Box { gap: 6.0, pad: ui.Insets.xy(14.0, 8.0), align: .Center }) { mut v =>
-            let all = l.marked() == l.photos.len()
-            ui.kit.button(mut v, "all", if all { "Clear" } else { "Select all" }, ui.kit.ButtonStyle { size: .Sm }, THEME, lab_msg(LabMsg.MarkAll))
-            ui.kit.button(mut v, "add", "Add folder", ui.kit.ButtonStyle { size: .Sm, kind: .Ghost }, THEME, lab_msg(LabMsg.AddFolder))
-        }
-        v.scroll("photos", ui.Box { h: .Fill, pad: ui.Insets.xy(14.0, 2.0) }) { mut v =>
-            v.col("list", ui.Box { gap: 10.0 }) { mut v =>
-                for i in first..last {
-                    let p = l.photos[i]
-                    let edge = if i == l.focus { 0xf2ede6u32 } else if p.marked { 0xd0492eu32 } else { 0x26231fu32 }
-                    let frame = v.style(ui.Style { radius: 5.0, clip_children: true, bg: .Some(rgb(0x1b1917u32)), border_w: 2.0, border: .Some(rgb(edge)) })
-                    v.col_ix(i, ui.Box { gap: 3.0 }) { mut v =>
-                        v.stack("pic", ui.Box { w: .Fixed(160.0), h: .Fixed(107.0), style: frame }) { mut v =>
-                            if !p.tile.image.is_none() { v.image("i", ui.Size { w: 160.0, h: 107.0 }, p.tile.image) }
-                        }
-                        v.on_click(lab_msg(LabMsg.Focus { at: i }))
-                        v.row("cap", ui.Box { align: .Center, gap: 4.0 }) { mut v =>
-                            v.col("names", ui.Box { w: .Fill }) { mut v =>
-                                v.text("n", if p.raw { "${p.name} RAW" } else { p.name }, name)
-                                if !p.look.film.is_empty() { if l.pack.film(p.look.film) is .Some(ix) { v.text("f", l.pack.films[ix].name, film) } }
+fn draw_films(l: Lab, mut v: ui.View<Msg>) {
+    let bg = fill(mut v, PANEL)
+    let k = l.photos[l.focus].look
+    let w: f32 = 100.0
+    let h: f32 = 67.0
+    v.col("films", ui.Box { w: .Fixed(FILMS_W), h: .Fill, style: bg }) { mut v =>
+        v.row("fam", ui.Box { pad: ui.Insets.xy(12.0, 10.0) }) { mut v => choices(mut v, "family", ["Negative", "Slide", "Cinema", "B&W"], l.family, 212.0, |ix| lab_msg(LabMsg.Family { ix })) }
+        v.scroll("shelf", ui.Box { h: .Fill, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+            v.col("rows", ui.Box { gap: 10.0 }) { mut v =>
+                let shown: Vec<u64> = [999]
+                for i in 0..l.pack.films.len() { if l.pack.films[i].family == FAMILIES[l.family] { shown.push(i) } }
+                for r in 0..(shown.len() + 1) / 2 {
+                    v.row_ix(r, ui.Box { gap: 12.0 }) { mut v =>
+                        for c in r * 2..std.num.min(r * 2 + 2, shown.len()) {
+                            let i = shown[c]
+                            let none = i == 999
+                            let on = if none { k.film.is_empty() } else { l.pack.films[i].id == k.film }
+                            let label = if none { "No film" } else { l.pack.films[i].name.clone() }
+                            let name = v.style(ui.Style { font: ui.Font.aligned(11.0, if on { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }, .Center), color: .Some(rgb(if on { WHITE } else { SOFT })) })
+                            v.stack(label, ui.Box { w: .Fixed(w), h: .Fixed(h + 18.0) }) { mut v =>
+                                v.col("c", ui.Box { gap: 4.0, align: .Center }) { mut v =>
+                                    if none {
+                                        let frame = v.style(ui.Style { radius: 3.0, bg: .Some(rgb(0x202020)), border_w: 2.0, border: .Some(rgb(if on { WHITE } else { 0x202020 })) })
+                                        v.col("frame", ui.Box { w: .Fixed(w), h: .Fixed(h), align: .Center, justify: .Center, style: frame }) { mut v => v.system_symbol("s", "circle.slash", 24.0, 18.0, 0u8, .Color { color: rgb(0x5a5a5a) }) }
+                                    } else { framed(mut v, l.films[i], w, h, if on { WHITE } else { 0x202020 }) }
+                                    v.text_box("n", ui.tokens.fit(label, 17, .Right), .Fill, .Hug, name)
+                                }
+                                hit(mut v, label, 3.0, false, if none { lab_msg(LabMsg.NoFilm) } else { lab_msg(LabMsg.Film { ix: i }) })
                             }
-                            if i != l.focus { ui.kit.icon_button(mut v, "mark", if p.marked { "Remove from selection" } else { "Add to selection" }, if p.marked { "checkmark.circle.fill" } else { "circle" }, .Sm, .Ghost, THEME, lab_msg(LabMsg.Mark { at: i })) }
                         }
                     }
                 }
+                v.spacer("end", .Fill, .Fixed(6.0))
             }
         }
-        if l.photos.len() > STRIP {
-            v.row("pages", ui.Box { gap: 6.0, pad: ui.Insets.xy(14.0, 8.0) }) { mut v =>
-                ui.kit.button(mut v, "newer", "Newer", ui.kit.ButtonStyle { size: .Sm, disabled: l.page == 0 }, THEME, lab_msg(LabMsg.Newer))
-                ui.kit.button(mut v, "older", "Older", ui.kit.ButtonStyle { size: .Sm, disabled: last == l.photos.len() }, THEME, lab_msg(LabMsg.Older))
-            }
-        }
-    }
-}
-
-fn draw_shelf(l: Lab, mut v: ui.View<Msg>, width: f32) {
-    let name = v.style(type_style(12.0, ui.FACE_MEDIUM, 0xe8e2dau32))
-    let note = v.style(type_style(11.0, ui.FACE_REGULAR, 0x7d776fu32))
-    let now = l.photos[l.focus].look.film
-    let n: u64 = 1
-    for f in l.pack.films { if f.family == FAMILIES[l.family] { n += 1 } }
-    let gap: f32 = 8.0
-    let w = std.num.min((width - 36.0 - gap * (n - 1).to_f64().to_f32()) / n.to_f64().to_f32(), 150.0f32)
-    v.col("shelf", ui.Box { gap: 10.0, pad: ui.Insets.xy(18.0, 12.0) }) { mut v =>
-        v.row("fam", ui.Box { justify: .SpaceBetween, align: .Center }) { mut v =>
-            ui.kit.segments(mut v, "family", FAMILIES, l.family, 460.0, THEME, |ix| lab_msg(LabMsg.Family { ix }))
-            if l.pack.film(now) is .Some(ix) { let f = l.pack.films[ix]; v.text_box("say", "${f.name}: ${f.note}", .Hug, .Hug, note) }
-        }
-        v.row("films", ui.Box { gap }) { mut v =>
-            let off = v.style(ui.Style { radius: 5.0, clip_children: true, bg: .Some(rgb(0x1b1917u32)), border_w: 2.0, border: .Some(rgb(if now.is_empty() { 0xf2ede6u32 } else { 0x26231fu32 })) })
-            v.col("none", ui.Box { w: .Fixed(w), gap: 4.0 }) { mut v =>
-                v.col("pic", ui.Box { w: .Fixed(w), h: .Fixed(w * 2.0 / 3.0), style: off, align: .Center, justify: .Center }) { mut v => v.text_box("x", "As shot", .Hug, .Hug, note) }
-                v.on_click(lab_msg(LabMsg.NoFilm))
-                v.text("n", "No film", name)
-            }
-            for i in 0..l.pack.films.len() {
-                let f = l.pack.films[i]
-                if f.family != FAMILIES[l.family] { continue }
-                let on = f.id == now
-                let st = v.style(ui.Style { radius: 5.0, clip_children: true, bg: .Some(rgb(0x1b1917u32)), border_w: 2.0, border: .Some(rgb(if on { 0xf2ede6u32 } else { 0x26231fu32 })), hover_border: .Some(rgb(0x6f6962u32)) })
-                v.col(f.id, ui.Box { w: .Fixed(w), gap: 4.0 }) { mut v =>
-                    v.stack("pic", ui.Box { w: .Fixed(w), h: .Fixed(w * 2.0 / 3.0), style: st }) { mut v =>
-                        if !l.films[i].image.is_none() { v.image("i", ui.Size { w, h: w * 2.0 / 3.0 }, l.films[i].image) }
-                    }
-                    v.on_click(lab_msg(LabMsg.Film { ix: i }))
-                    v.text("n", ui.tokens.fit(f.name, (w / 6.6).to_f64().to_u64(), .Right), name)
-                }
+        hairline_h(mut v, "about line")
+        let title = text_style(mut v, 12.5, ui.FACE_SEMIBOLD, TEXT)
+        let body = text_style(mut v, 11.0, ui.FACE_REGULAR, SOFT)
+        v.col("about", ui.Box { h: .Fixed(58.0), gap: 3.0, justify: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+            if l.pack.film(k.film) is .Some(ix) {
+                let f = l.pack.films[ix]
+                v.text("t", "${f.name}, ISO ${f.iso}", title)
+                v.text("n", f.note, body)
+            } else {
+                v.text("t", "As shot", title)
+                v.text("n", "Pick a film to begin", body)
             }
         }
     }
 }
 
-fn draw_controls(l: Lab, mut v: ui.View<Msg>) {
+fn draw_adjust(l: Lab, mut v: ui.View<Msg>) {
+    let bg = fill(mut v, PANEL)
     let k = l.photos[l.focus].look
     let off = k.film.is_empty()
     let ix = l.pack.film(k.film) ?? 0
     let f = l.pack.films[ix]
-    let dim = v.style(type_style(12.0, ui.FACE_REGULAR, 0x8d877fu32))
-    v.scroll("controls", ui.Box { w: .Fixed(262.0), h: .Fill, pad: ui.Insets.xy(18.0, 10.0) }) { mut v =>
-        v.col("c", ui.Box { gap: 9.0 }) { mut v =>
-            heading(mut v, "Exposure")
-            knob(mut v, "Film exposure", .Exposure, k.exposure, signed(k.exposure), -3.0, 3.0, off)
-            knob(mut v, "Warmth", .Warmth, k.warmth, signed(k.warmth), -1.0, 1.0, off)
-            knob(mut v, "Green to magenta", .Tint, k.tint, signed(k.tint), -1.0, 1.0, off)
-            v.spacer("s1", .Fill, .Fixed(4.0))
-            heading(mut v, "Film")
-            if !f.mono { knob(mut v, "Colour depth", .Colour, k.colour, percent(k.colour), 0.0, 2.0, off) }
-            knob(mut v, "Grain", .Grain, k.grain, percent(k.grain), 0.0, 2.5, off)
-            knob(mut v, "Halation", .Halation, k.halation, percent(k.halation), 0.0, 4.0, off)
-            ui.kit.segments(mut v, "format", ["35mm", "Half", "6x7"], k.format, 224.0, THEME, |ix| lab_msg(LabMsg.Format { ix }))
-            v.spacer("s2", .Fill, .Fixed(4.0))
-            heading(mut v, if f.slide { "Slide" } else { "Print" })
-            knob(mut v, "Brightness", .Bright, k.bright, signed(k.bright), -1.5, 1.5, off)
-            knob(mut v, "Contrast", .Contrast, k.contrast, percent(k.contrast), 0.5, 1.6, off)
-            if f.mono { knob(mut v, "Tone", .Tone, k.tone, signed(k.tone), -1.0, 1.0, off) }
-            if !f.slide && !off {
-                let now = l.pack.paper_for(f, k)
-                v.text("pt", "Paper: ${l.pack.papers[now].note}", dim)
-                for i in 0..l.pack.papers.len() {
-                    if l.pack.papers[i].mono != f.mono { continue }
-                    ui.kit.radio_row(mut v, l.pack.papers[i].id, l.pack.papers[i].name, i == now, lab_msg(LabMsg.Paper { ix: i }), THEME)
+    let body = ui.Insets { left: 14.0, top: 7.0, right: 14.0, bottom: 9.0 }
+    v.col("adjust", ui.Box { w: .Fixed(ADJUST_W), h: .Fill, style: bg }) { mut v =>
+        let info = v.style(ui.Style { font: ui.Font.aligned(11.0, ui.FACE_REGULAR, .Center), color: .Some(rgb(SOFT)) })
+        let well = v.style(ui.Style { radius: 3.0, bg: .Some(rgb(0x161616)), clip_children: true })
+        v.col("scope", ui.Box { gap: 7.0, align: .Center, pad: ui.Insets { left: 14.0, top: 12.0, right: 14.0, bottom: 10.0 } }) { mut v =>
+            v.stack("hist", ui.Box { w: .Fixed(248.0), h: .Fixed(80.0), style: well }) { mut v => if !l.hist.is_none() { v.image("h", ui.Size { w: 248.0, h: 80.0 }, l.hist) } }
+            v.text_box("info", l.info, .Fill, .Hug, info)
+        }
+        hairline_h(mut v, "scope line")
+        v.scroll("parts", ui.Box { h: .Fill }) { mut v =>
+            v.col("list", ui.Box {}) { mut v =>
+                section(mut v, "Exposure", l.open[0], lab_msg(LabMsg.Fold { ix: 0 }), !off && part_changed(k, 0), lab_msg(LabMsg.ResetPart { ix: 0 }))
+                if l.open[0] {
+                    v.col("p0", ui.Box { pad: body }) { mut v =>
+                        knob(mut v, "Exposure", .Exposure, k.exposure, signed(k.exposure), -3.0, 3.0, off)
+                        knob(mut v, "Warmth", .Warmth, k.warmth, signed(k.warmth), -1.0, 1.0, off)
+                        knob(mut v, "Tint", .Tint, k.tint, signed(k.tint), -1.0, 1.0, off)
+                    }
+                }
+                section(mut v, "Film", l.open[1], lab_msg(LabMsg.Fold { ix: 1 }), !off && part_changed(k, 1), lab_msg(LabMsg.ResetPart { ix: 1 }))
+                if l.open[1] {
+                    v.col("p1", ui.Box { pad: body }) { mut v =>
+                        if !f.mono || off { knob(mut v, "Colour depth", .Colour, k.colour, percent(k.colour), 0.0, 2.0, off) }
+                        knob(mut v, "Grain", .Grain, k.grain, percent(k.grain), 0.0, 2.5, off)
+                        knob(mut v, "Halation", .Halation, k.halation, percent(k.halation), 0.0, 4.0, off)
+                        v.spacer("s", .Fill, .Fixed(6.0))
+                        choices(mut v, "format", ["Half frame", "35mm", "6x7"], if k.format == 1 { 0 } else if k.format == 0 { 1 } else { 2 }, 248.0, |i| lab_msg(LabMsg.Format { ix: if i == 0 { 1 } else if i == 1 { 0 } else { 2 } }))
+                    }
+                }
+                section(mut v, if f.slide && !off { "Slide" } else { "Print" }, l.open[2], lab_msg(LabMsg.Fold { ix: 2 }), !off && part_changed(k, 2), lab_msg(LabMsg.ResetPart { ix: 2 }))
+                if l.open[2] {
+                    v.col("p2", ui.Box { pad: body }) { mut v =>
+                        knob(mut v, "Brightness", .Bright, k.bright, signed(k.bright), -1.5, 1.5, off)
+                        knob(mut v, "Contrast", .Contrast, k.contrast, percent(k.contrast), 0.5, 1.5, off)
+                        if f.mono && !off { knob(mut v, "Tone", .Tone, k.tone, signed(k.tone), -1.0, 1.0, off) }
+                    }
+                }
+                if !f.slide && !off {
+                    let now = l.pack.paper_for(f, k)
+                    section(mut v, "Paper", l.open[3], lab_msg(LabMsg.Fold { ix: 3 }), part_changed(k, 3), lab_msg(LabMsg.ResetPart { ix: 3 }))
+                    if l.open[3] { v.col("p3", ui.Box { pad: ui.Insets.xy(8.0, 6.0) }) { mut v =>
+                        for i in 0..l.pack.papers.len() {
+                            let q = l.pack.papers[i]
+                            if q.mono != f.mono { continue }
+                            let on = i == now
+                            let row = v.style(ui.Style { radius: 4.0, bg: .Some(if on { rgb(0x434343) } else { ui.Color.clear() }) })
+                            let name = text_style(mut v, 11.5, if on { ui.FACE_MEDIUM } else { ui.FACE_REGULAR }, if on { WHITE } else { 0xbdbdbd })
+                            let note = text_style(mut v, 11.0, ui.FACE_REGULAR, if on { SOFT } else { FAINT })
+                            v.stack(q.id, ui.Box { h: .Fixed(22.0), style: row }) { mut v =>
+                                v.row("r", ui.Box { h: .Fill, align: .Center, justify: .SpaceBetween, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+                                    v.text_box("n", q.name, .Hug, .Hug, name)
+                                    v.text_box("d", if q.mono { if i == now { "Ilford" } else { "" } } else { q.note }, .Hug, .Hug, note)
+                                }
+                                hit(mut v, q.name, 4.0, false, lab_msg(LabMsg.Paper { ix: i }))
+                            }
+                        }
+                    } }
+                }
+                let fine = text_style(mut v, 10.0, ui.FACE_REGULAR, 0x606060)
+                v.col("credit", ui.Box { gap: 1.0, pad: ui.Insets.xy(14.0, 14.0) }) { mut v =>
+                    v.text("cr1", "Colour film data: spektrafilm by", fine)
+                    v.text("cr2", "Andrea Volpato, CC BY-SA 4.0, modified", fine)
+                    v.text("cr3", "github.com/andreavolpato/spektrafilm", fine)
                 }
             }
-            v.spacer("s3", .Fill, .Fixed(4.0))
-            ui.kit.button(mut v, "reset", "Reset look", ui.kit.ButtonStyle { size: .Sm, disabled: off }, THEME, lab_msg(LabMsg.Reset))
-            v.spacer("s4", .Fill, .Fixed(8.0))
-            let fine = v.style(type_style(10.5, ui.FACE_REGULAR, 0x5f5a54u32))
-            v.text("cr1", "Colour film data: spektrafilm by", fine)
-            v.text("cr2", "Andrea Volpato, CC BY-SA 4.0, modified", fine)
-            v.text("cr3", "github.com/andreavolpato/spektrafilm", fine)
         }
     }
 }
 
-fn draw_picture(l: Lab, mut v: ui.View<Msg>, width: f32, height: f32) {
+/// The crop frame over the whole photo: everything outside is dimmed, thirds inside, corners to pull.
+fn draw_frame(l: Lab, mut v: ui.View<Msg>, w: f32, h: f32) {
+    let f = l.photos[l.focus].look.frame()
+    let x = f.x.to_f32() * w
+    let y = f.y.to_f32() * h
+    let fw = f.w.to_f32() * w
+    let fh = f.h.to_f32() * h
+    let dim = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x000000, 0.62)) })
+    let edge = v.style(ui.Style { border_w: 1.0, border: .Some(ui.Color.from_rgb(0xffffff, 0.9)) })
+    let thin = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0xffffff, 0.3)) })
+    let grip = v.style(ui.Style { bg: .Some(rgb(0xffffff)) })
+    v.col("mask", ui.Box { w: .Fixed(w), h: .Fixed(h) }) { mut v =>
+        v.rect("above", ui.Box { h: .Fixed(y), style: dim })
+        v.row("across", ui.Box { h: .Fixed(fh) }) { mut v =>
+            v.rect("before", ui.Box { w: .Fixed(x), h: .Fill, style: dim })
+            v.stack("frame", ui.Box { w: .Fixed(fw), h: .Fill, style: edge }) { mut v =>
+                v.col("h", ui.Box { h: .Fill, justify: .SpaceEvenly }) { mut v => v.rect("1", ui.Box { h: .Fixed(1.0), style: thin }); v.rect("2", ui.Box { h: .Fixed(1.0), style: thin }) }
+                v.row("v", ui.Box { h: .Fill, justify: .SpaceEvenly }) { mut v => v.rect("1", ui.Box { w: .Fixed(1.0), h: .Fill, style: thin }); v.rect("2", ui.Box { w: .Fixed(1.0), h: .Fill, style: thin }) }
+                for side in 0..2u64 {
+                    // Horizontal then vertical arms of the four corner grips.
+                    v.col_ix(side, ui.Box { h: .Fill, justify: .SpaceBetween }) { mut v =>
+                        for r in 0..2u64 {
+                            v.row_ix(r, ui.Box { justify: .SpaceBetween, align: if r == 0 { .Start } else { .End } }) { mut v =>
+                                for c in 0..2u64 { v.rect(if c == 0 { "a" } else { "b" }, ui.Box { w: .Fixed(if side == 0 { 18.0 } else { 3.0 }), h: .Fixed(if side == 0 { 3.0 } else { 18.0 }), style: grip }) }
+                            }
+                        }
+                    }
+                }
+            }
+            v.rect("after", ui.Box { w: .Fixed(std.num.max(w - x - fw, 0.0f32)), h: .Fill, style: dim })
+        }
+        v.rect("below", ui.Box { h: .Fixed(std.num.max(h - y - fh, 0.0f32)), style: dim })
+    }
+    v.rect("pull", ui.Box { w: .Fixed(w), h: .Fixed(h) })
+    v.on_drag(|e| {
+        let kind = e.kind
+        .Some(lab_msg(LabMsg.CropDrag { kind, x: (e.start_x - e.rect.x) / e.rect.w, y: (e.start_y - e.rect.y) / e.rect.h
+            dx: (e.x - e.start_x) / e.rect.w, dy: (e.y - e.start_y) / e.rect.h, near_x: 14.0 / e.rect.w, near_y: 14.0 / e.rect.h }))
+    })
+}
+
+const CROP_BAR: f32 = 92.0
+
+fn draw_crop_bar(l: Lab, mut v: ui.View<Msg>, width: f32) {
+    let k = l.photos[l.focus].look
+    let panel = v.style(ui.Style { radius: 9.0, bg: .Some(rgb(0x303030)), border_w: 1.0, border: .Some(rgb(0x111111)), shadow_blur: 14.0, shadow_dy: 3.0, shadow_alpha: 0.4 })
+    let w = std.num.min(width - 24.0, 600.0f32)
+    v.col("cropbar", ui.Box { w: .Fixed(w), h: .Fixed(76.0), gap: 6.0, justify: .Center, pad: ui.Insets.xy(12.0, 6.0), style: panel }) { mut v =>
+        choices(mut v, "ratio", RATIOS, k.ratio, w - 24.0, |ix| lab_msg(LabMsg.CropRatio { ix }))
+        v.row("more", ui.Box { align: .Center, gap: 8.0, justify: .SpaceBetween }) { mut v =>
+            v.col("turn", ui.Box { w: .Fixed(262.0) }) { mut v =>
+                let shown = signed(k.angle)
+                adjust(mut v, "Straighten", k.angle, "$shown°", -15.0, 15.0, 0.0, false, |x| lab_msg(LabMsg.CropAngle { value: x }), lab_msg(LabMsg.CropAngle { value: 0.0 }))
+            }
+            v.row("act", ui.Box { w: .Hug, gap: 6.0 }) { mut v =>
+                small_button(mut v, "Flip shape", k.ratio == 1 || k.ratio == 2, lab_msg(LabMsg.CropFlip))
+                small_button(mut v, "Reset", !k.cropped(), lab_msg(LabMsg.CropReset))
+            }
+        }
+    }
+}
+
+fn draw_picture(l: Lab, mut v: ui.View<Msg>) {
+    let (width, height) = l.viewer()
+    let bg = fill(mut v, VIEWER)
+    let room = if l.cropping { height - CROP_BAR } else { height }
     let iw = l.main.w.to_f64().to_f32()
     let ih = l.main.h.to_f64().to_f32()
-    let k = std.num.min((width - 36.0) / iw, (height - 8.0) / ih)
-    let w = iw * k
-    let h = ih * k
-    v.col("picture", ui.Box { w: .Fixed(width), h: .Fixed(height), align: .Center, justify: .Center }) { mut v =>
-        if l.main.state == .Failed { v.text_box("bad", "This photo couldn't be opened.", .Hug, .Hug, v.style(type_style(13.0, ui.FACE_REGULAR, 0xe0785au32))) }
-        else if l.main.image.is_none() { ui.kit.spinner(mut v, "spin", 26.0, rgb(0xf2ede6u32)) } else {
-            v.image("main", ui.Size { w, h }, l.main.image)
-            v.on_drag(|e| {
-                let kind = e.kind
-                .Some(lab_msg(LabMsg.Drag { kind, x: (e.x - e.rect.x) / e.rect.w, y: (e.y - e.rect.y) / e.rect.h, dx: e.x - e.start_x, dy: e.y - e.start_y }))
+    let margin: f32 = if l.zoom { 0.0 } else if l.full { 24.0 } else { 40.0 }
+    // At actual size one photo pixel is one screen pixel.
+    let fit = std.num.min((width - margin) / iw, (room - margin) / ih)
+    let k = if l.zoom && iw > 400.0 { std.num.min(1.0f32 / l.scale, fit) } else { fit }
+    let bad = text_style(mut v, 13.0, ui.FACE_REGULAR, SOFT)
+    v.stack("viewer", ui.Box { w: .Fixed(width), h: .Fixed(height), style: bg }) { mut v =>
+        v.col("mid", ui.Box { h: .Fixed(room), align: .Center, justify: .Center }) { mut v =>
+            if l.main.state == .Failed { v.text_box("bad", "This photo couldn't be opened.", .Hug, .Hug, bad) }
+            else if l.main.image.is_none() { ui.kit.spinner(mut v, "spin", 24.0, rgb(0x9a9a9a)) } else {
+                let shade = v.style(ui.Style { shadow_blur: if l.zoom { 0.0 } else { 18.0 }, shadow_dy: 4.0, shadow_alpha: if l.zoom { 0.0 } else { 0.45 }, bg: .Some(rgb(0x101010)) })
+                v.stack("print", ui.Box { w: .Fixed(iw * k), h: .Fixed(ih * k), style: shade }) { mut v =>
+                    v.image("main", ui.Size { w: iw * k, h: ih * k }, l.main.image)
+                    if l.cropping { if l.main_whole { draw_frame(l, mut v, iw * k, ih * k) } } else {
+                        v.on_drag(|e| {
+                            let kind = e.kind
+                            .Some(lab_msg(LabMsg.Drag { kind, x: (e.x - e.rect.x) / e.rect.w, y: (e.y - e.rect.y) / e.rect.h, dx: e.x - e.start_x, dy: e.y - e.start_y }))
+                        })
+                    }
+                }
+            }
+        }
+        if l.cropping {
+            v.col("bar", ui.Box { h: .Fill, align: .Center, justify: .End, pad: ui.Insets { bottom: 14.0 } }) { mut v => draw_crop_bar(l, mut v, width) }
+        }
+        if l.before || l.zoom {
+            let tag = v.style(ui.Style { radius: 4.0, pad: ui.Insets.xy(9.0, 4.0), bg: .Some(ui.Color.from_rgb(0x161616, 0.82)) })
+            let ink = text_style(mut v, 11.0, ui.FACE_MEDIUM, WHITE)
+            v.row("tag", ui.Box { pad: ui.Insets.xy(12.0, 12.0) }) { mut v =>
+                v.row("bg", ui.Box { w: .Hug, style: tag }) { mut v => v.text_box("t", if l.before && l.zoom { "Original, actual size" } else if l.before { "Original" } else { "Actual size" }, .Hug, .Hug, ink) }
+            }
+        }
+    }
+}
+
+// ------------------------------------------------------------------ Export
+
+fn draw_export(l: Lab, mut v: ui.View<Msg>) {
+    let bg = fill(mut v, VIEWER)
+    let side = fill(mut v, PANEL)
+    let wide = l.win_w - ADJUST_W - 1.0
+    let high = l.win_h - TOOLBAR_H - STATUS_H - STRIP_H - 1.0
+    let cell_w = (wide - 48.0 - 40.0) / 3.0
+    let cell_h = (high - 40.0 - 20.0) / 2.0
+    let photos = l.marked()
+    v.row("export", ui.Box { h: .Fixed(high) }) { mut v =>
+        v.col("sizes", ui.Box { w: .Fixed(wide), h: .Fill, gap: 20.0, pad: ui.Insets.xy(24.0, 20.0), style: bg }) { mut v =>
+            for r in 0..2u64 {
+                v.row_ix(r, ui.Box { gap: 20.0, h: .Fixed(cell_h) }) { mut v =>
+                    for i in r * 3..r * 3 + 3 {
+                        let s = export_size(i)
+                        let on = l.sizes[i]
+                        let t = l.shapes[i]
+                        let tw = t.w.to_f64().to_f32()
+                        let th = t.h.to_f64().to_f32()
+                        let k = std.num.min((cell_w - 32.0) / tw, (cell_h - 74.0) / th)
+                        let card = v.style(ui.Style { radius: 8.0, bg: .Some(rgb(if on { 0x2f2f2f } else { 0x212121 })), border_w: 1.5, border: .Some(rgb(if on { 0xe8e8e8 } else { 0x2b2b2b })) })
+                        let name = text_style(mut v, 12.5, ui.FACE_SEMIBOLD, if on { WHITE } else { 0xb4b4b4 })
+                        let note = text_style(mut v, 11.0, ui.FACE_REGULAR, if on { SOFT } else { FAINT })
+                        v.stack(s.name, ui.Box { w: .Fixed(cell_w), h: .Fill, style: card }) { mut v =>
+                            v.col("c", ui.Box { h: .Fill, gap: 3.0, align: .Center, pad: ui.Insets { left: 12.0, top: 14.0, right: 12.0, bottom: 10.0 } }) { mut v =>
+                                v.col("pic", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                                    if !t.image.is_none() { v.image("i", ui.Size { w: tw * k, h: th * k }, t.image) }
+                                }
+                                v.row("t", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                                    v.system_symbol("on", if on { "checkmark.circle.fill" } else { "circle" }, 14.0, 12.5, 1u8, .Color { color: rgb(if on { WHITE } else { 0x6a6a6a }) })
+                                    v.text_box("n", s.name, .Hug, .Hug, name)
+                                }
+                                v.text_box("d", s.note, .Hug, .Hug, note)
+                            }
+                            v.rect("pull", ui.Box { h: .Fill })
+                            v.on_drag(|e| { let kind = e.kind; .Some(lab_msg(LabMsg.Anchor { ix: i, kind, dx: e.x - e.start_x, dy: e.y - e.start_y, w: tw * k, h: th * k })) })
+                        }
+                    }
+                }
+            }
+        }
+        hairline_v(mut v, "e")
+        v.col("options", ui.Box { w: .Fixed(ADJUST_W), h: .Fill, style: side }) { mut v =>
+            let head = text_style(mut v, 11.5, ui.FACE_SEMIBOLD, 0xd2d2d2)
+            let body = text_style(mut v, 11.5, ui.FACE_REGULAR, SOFT)
+            let faint = text_style(mut v, 11.0, ui.FACE_REGULAR, FAINT)
+            v.col("o", ui.Box { gap: 8.0, pad: ui.Insets.xy(14.0, 18.0) }) { mut v =>
+                v.text("h1", "Instagram shapes", head)
+                choices(mut v, "border", ["Crop to fill", "White border", "Black border"], l.border, 248.0, |ix| lab_msg(LabMsg.ExportBorder { ix }))
+                if l.border == 0 {
+                    v.col("help", ui.Box { gap: 2.0 }) { mut v =>
+                        v.text("b1", "Drag a picture to choose what stays", body)
+                        v.text("b2", "in the frame, for this photo only.", body)
+                    }
+                } else { v.text("b1", "The whole photo, with a border.", body) }
+                v.spacer("s1", .Fill, .Fixed(12.0))
+                v.text("h2", "Save to", head)
+                let parts = l.out.split("/")
+                v.text("where", parts[parts.len() - 1], body)
+                v.row("ch", ui.Box {}) { mut v => small_button(mut v, "Choose folder", false, lab_msg(LabMsg.ExportFolder)) }
+                v.spacer("s2", .Fill, .Fixed(12.0))
+                v.text("h3", "Ready", head)
+                let files = l.exports()
+                v.text("sum", if files == 0 { "Pick at least one size" } else if files == 1 { "1 file" } else if photos == 1 { "$files files from 1 photo" } else { "$files files from $photos photos" }, body)
+                v.text("q", "JPEG. Originals are never changed.", faint)
+            }
+        }
+    }
+}
+
+fn draw_status(l: Lab, mut v: ui.View<Msg>) {
+    let bg = fill(mut v, 0x2c2c2c)
+    let dim = text_style(mut v, 11.0, ui.FACE_REGULAR, SOFT)
+    let n = l.marked()
+    let all = l.photos.len()
+    v.row("status", ui.Box { h: .Fixed(STATUS_H), align: .Center, gap: 8.0, pad: ui.Insets.xy(12.0, 0.0), style: bg }) { mut v =>
+        small_button(mut v, if n == all && all > 1 { "Only this one" } else { "Select all" }, all < 2, lab_msg(LabMsg.MarkAll))
+        v.text_box("count", if l.exporting { "$n of $all selected for export" } else if n > 1 { "$n of $all selected. Changes apply to all $n." } else { "$all photos" }, .Fill, .Hug, dim)
+        if !l.batch.is_empty() {
+            let at = l.done + l.failed + 1
+            let total = l.total
+            v.text_box("prog", "Exporting $at of $total", .Hug, .Hug, dim)
+            let groove = v.style(ui.Style { radius: 2.0, bg: .Some(rgb(0x161616)), clip_children: true })
+            let bar = v.style(ui.Style { radius: 2.0, bg: .Some(rgb(SAFELIGHT)) })
+            let done: f32 = 140.0f32 * (l.done + l.failed).to_f64().to_f32() / total.to_f64().to_f32()
+            v.row("bar", ui.Box { w: .Fixed(140.0), h: .Fixed(4.0), style: groove }) { mut v => v.rect("b", ui.Box { w: .Fixed(done), h: .Fill, style: bar }) }
+            small_button(mut v, "Stop", false, lab_msg(LabMsg.Stop))
+        } else if !l.note.is_empty() {
+            v.text_box("note", l.note, .Hug, .Hug, text_style(mut v, 11.0, ui.FACE_MEDIUM, AMBER))
+        }
+        small_button(mut v, "Show in Finder", false, Msg.RevealLab)
+        small_button(mut v, "Add folder", false, lab_msg(LabMsg.AddFolder))
+    }
+}
+
+fn draw_filmstrip(l: Lab, mut v: ui.View<Msg>) {
+    let bg = fill(mut v, 0x202020)
+    let w: f32 = 100.0
+    v.row("strip", ui.Box { h: .Fixed(STRIP_H - 1.0), pad: ui.Insets.xy(12.0, 10.0), gap: 12.0, style: bg }) { mut v =>
+        for i in l.first..std.num.min(l.first + l.fit(), l.photos.len()) {
+            let p = l.photos[i]
+            let on = i == l.focus
+            let name = v.style(ui.Style { font: ui.Font.aligned(10.5, ui.FACE_REGULAR, .Center), color: .Some(rgb(if on { WHITE } else { SOFT })) })
+            let film = v.style(ui.Style { font: ui.Font.aligned(10.5, ui.FACE_REGULAR, .Center), color: .Some(rgb(AMBER)) })
+            v.col_ix(i, ui.Box { w: .Fixed(w), gap: 3.0 }) { mut v =>
+                framed(mut v, p.tile, w, 67.0, if on { WHITE } else if p.marked { 0x8e8e8e } else { 0x202020 })
+                v.text_box("n", if p.raw { "${p.name} RAW" } else { p.name }, .Fill, .Hug, name)
+                if l.pack.film(p.look.film) is .Some(ix) { v.text_box("f", ui.tokens.fit(l.pack.films[ix].name, 18, .Right), .Fill, .Hug, film) }
+            }
+            v.on_input(|move e| match e.kind {
+                .Wheel { dx, dy, .. } => .Send(lab_msg(LabMsg.Scroll { by: if std.f32.abs(dx) > std.f32.abs(dy) { dx } else { dy } }))
+                .Down { button, .. } => if button == .Left { .Send(lab_msg(LabMsg.Click { at: i, cmd: e.mods.cmd, shift: e.mods.shift })) } else { .Pass }
+                _ => .Pass
             })
         }
     }
+    v.on_input(|move e| match e.kind {
+        .Wheel { dx, dy, .. } => .Send(lab_msg(LabMsg.Scroll { by: if std.f32.abs(dx) > std.f32.abs(dy) { dx } else { dy } }))
+        _ => .Pass
+    })
 }
 
 pub fn draw_lab(l: Lab, mut v: ui.View<Msg>) {
-    let dim = v.style(type_style(12.0, ui.FACE_REGULAR, 0x8d877fu32))
     if !l.problem.is_empty() || l.photos.is_empty() {
-        v.col("empty", ui.Box { h: .Fill, gap: 14.0, align: .Center, justify: .Center }) { mut v =>
-            v.text_box("t", if l.problem.is_empty() { "No photos yet. Import some from the camera, or add a folder." } else { l.problem }, .Hug, .Hug, dim)
-            ui.kit.button(mut v, "add", "Add folder", ui.kit.ButtonStyle {}, THEME, lab_msg(LabMsg.AddFolder))
+        toolbar(mut v, true, "", "") { mut _v => () }
+        let bg = fill(mut v, VIEWER)
+        let title = text_style(mut v, 17.0, ui.FACE_SEMIBOLD, TEXT)
+        let body = text_style(mut v, 12.5, ui.FACE_REGULAR, SOFT)
+        v.col("empty", ui.Box { h: .Fill, gap: 10.0, align: .Center, justify: .Center, style: bg }) { mut v =>
+            v.system_symbol("s", "film", 56.0, 42.0, 0u8, .Color { color: rgb(0x5a5a5a) })
+            v.text_box("t", if l.problem.is_empty() { "No photos to develop yet" } else { "The Film Lab couldn't start" }, .Hug, .Hug, title)
+            v.text_box("d", if l.problem.is_empty() { "Import some from the camera, or add a folder." } else { l.problem }, .Hug, .Hug, body)
+            v.spacer("s1", .Fill, .Fixed(4.0))
+            small_button(mut v, "Add folder", false, lab_msg(LabMsg.AddFolder))
         }
         return
     }
     v.key(.Left, ui.Mods {}, lab_msg(LabMsg.Step { by: -1 }))
     v.key(.Right, ui.Mods {}, lab_msg(LabMsg.Step { by: 1 }))
     v.key(.Char { ch: 'b' }, ui.Mods {}, lab_msg(LabMsg.Before))
+    v.key(.Char { ch: 'z' }, ui.Mods {}, lab_msg(LabMsg.Zoom))
+    v.key(.Char { ch: 'f' }, ui.Mods {}, lab_msg(LabMsg.Full))
     v.key(.Char { ch: 'a' }, ui.Mods { cmd: true }, lab_msg(LabMsg.MarkAll))
-    let n = l.marked()
-    let vp = v.vp()
-    let middle = vp.w - 188.0 - 262.0
-    v.row("lab", ui.Box { h: .Fill }) { mut v =>
-        draw_strip(l, mut v)
-        v.col("middle", ui.Box { w: .Fixed(middle), h: .Fill }) { mut v =>
-            draw_picture(l, mut v, middle, vp.h - 52.0 - 48.0 - 190.0)
-            v.row("under", ui.Box { h: .Fixed(48.0), gap: 10.0, align: .Center, pad: ui.Insets.xy(18.0, 6.0) }) { mut v =>
-                ui.kit.button(mut v, "before", if l.before { "Show film" } else { "Show original" }, ui.kit.ButtonStyle { size: .Sm }, THEME, lab_msg(LabMsg.Before))
-                v.text_box("hint", if l.zoom { "Actual size. Drag to move, click to zoom out." } else { "Click the photo to check the grain" }, .Fill, .Hug, dim)
-                if !l.batch.is_empty() {
-                    let at = l.done + l.failed + 1
-                    let all = l.total
-                    v.text_box("prog", "Developing $at of $all", .Hug, .Hug, dim)
-                    ui.kit.button(mut v, "stop", "Stop", ui.kit.ButtonStyle { size: .Sm }, THEME, lab_msg(LabMsg.Stop))
-                } else {
-                    v.text_box("note", l.note, .Hug, .Hug, dim)
-                    ui.kit.button(mut v, "show", "Show in Finder", ui.kit.ButtonStyle { size: .Sm }, THEME, Msg.RevealLab)
-                    ui.kit.button(mut v, "develop", if n == 1 { "Develop photo" } else { "Develop $n photos" }, ui.kit.ButtonStyle { size: .Sm, kind: .Primary }, THEME, lab_msg(LabMsg.Develop))
-                }
-            }
-            draw_shelf(l, mut v, middle)
+    v.key(.Char { ch: 'z' }, ui.Mods { cmd: true }, lab_msg(LabMsg.Undo))
+    v.key(.Char { ch: 'z' }, ui.Mods { cmd: true, shift: true }, lab_msg(LabMsg.Redo))
+    v.key(.Char { ch: 'Z' }, ui.Mods { cmd: true, shift: true }, lab_msg(LabMsg.Redo))
+    v.key(.Char { ch: 'c' }, ui.Mods {}, lab_msg(LabMsg.Crop))
+    v.key(.Char { ch: 'e' }, ui.Mods { cmd: true }, lab_msg(LabMsg.Export))
+    if l.cropping {
+        v.key(.Enter, ui.Mods {}, lab_msg(LabMsg.Crop))
+        v.key(.Escape, ui.Mods {}, lab_msg(LabMsg.CropCancel))
+    } else if l.exporting { v.key(.Escape, ui.Mods {}, lab_msg(LabMsg.ExportClose)) }
+    else if l.full { v.key(.Escape, ui.Mods {}, lab_msg(LabMsg.Full)) }
+    let at = l.focus + 1
+    let all = l.photos.len()
+    let place = "$at of $all"
+    let files = l.exports()
+    toolbar(mut v, true, l.photos[l.focus].name, if l.cropping { "Cropping" } else if l.exporting { "Export" } else { place }) { mut v =>
+        if l.cropping {
+            small_button(mut v, "Cancel", false, lab_msg(LabMsg.CropCancel))
+            v.spacer("gap", .Fixed(8.0), .Fixed(1.0))
+            main_button(mut v, "Done", false, lab_msg(LabMsg.Crop))
+            return
         }
-        draw_controls(l, mut v)
+        if l.exporting {
+            small_button(mut v, "Cancel", false, lab_msg(LabMsg.ExportClose))
+            v.spacer("gap", .Fixed(8.0), .Fixed(1.0))
+            main_button(mut v, if files == 1 { "Export 1 file" } else { "Export $files files" }, files == 0 || !l.batch.is_empty(), lab_msg(LabMsg.ExportGo))
+            return
+        }
+        tool(mut v, "arrow.uturn.backward", "Undo", false, l.undo.is_empty(), lab_msg(LabMsg.Undo))
+        tool(mut v, "arrow.uturn.forward", "Redo", false, l.redo.is_empty(), lab_msg(LabMsg.Redo))
+        tool(mut v, "crop", "Crop", l.photos[l.focus].look.cropped(), false, lab_msg(LabMsg.Crop))
+        tool(mut v, "square.split.2x1", "Original", l.before, false, lab_msg(LabMsg.Before))
+        tool(mut v, "plus.magnifyingglass", "Zoom", l.zoom, false, lab_msg(LabMsg.Zoom))
+        tool(mut v, "arrow.up.left.and.arrow.down.right", "Full view", l.full, false, lab_msg(LabMsg.Full))
+        v.spacer("gap", .Fixed(8.0), .Fixed(1.0))
+        main_button(mut v, "Export", false, lab_msg(LabMsg.Export))
     }
+    if l.full { draw_picture(l, mut v); return }
+    if l.exporting { draw_export(l, mut v) } else {
+        v.row("lab", ui.Box { h: .Fill }) { mut v =>
+            draw_films(l, mut v)
+            hairline_v(mut v, "e1")
+            draw_picture(l, mut v)
+            hairline_v(mut v, "e2")
+            draw_adjust(l, mut v)
+        }
+    }
+    hairline_h(mut v, "e3")
+    draw_status(l, mut v)
+    hairline_h(mut v, "e4")
+    draw_filmstrip(l, mut v)
 }

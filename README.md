@@ -20,6 +20,12 @@ enlarger, and the print is viewed. Halation, dye-cloud grain and development edg
 | Grain | published RMS, Kodak Vision3 granularity curves, Print Grain Index ratios; each stock's basis is in `data/grain.json` |
 | Halation distance and strength, inhibitor strengths, Ilford grain | not published anywhere: estimates or conventions |
 
+Cropping and straightening happen before the film stage, so a tight crop enlarges the grain as it would on a real negative.
+Exports: full size in Display P3, and Instagram shapes at 1080 px wide in sRGB, cropped to fill or with a border.
+
+Keys: arrows change photo, C crop, B original, Z actual size, F full view, Cmd-A select all, Cmd-Z undo, Cmd-E export,
+Cmd-1 and Cmd-2 switch halves. Double-click a control's name to reset it.
+
 `resources/films.json` is built by `tools/build_films.py`.
 
 Colour film profiles: copyright (c) 2026 Andrea Volpato, <https://github.com/andreavolpato/spektrafilm>, CC BY-SA 4.0

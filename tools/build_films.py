@@ -44,7 +44,7 @@ FILMS = [ # id, name, family, ISO, note, default paper, builder
  ('kodak_gold_200','Gold 200','Colour negative',200,'Golden holiday snapshots','kodak_ektacolor_edge'),
  ('kodak_ultramax_400','UltraMax 400','Colour negative',400,'Punchy, everyday, a little rough','kodak_ektacolor_edge'),
  ('fujifilm_pro_400h','Pro 400H','Colour negative',400,'Cool, airy, minty greens','fujifilm_crystal_archive_typeii'),
- ('fujifilm_xtra_400','Superia X-TRA 400','Colour negative',400,'Cool shadows, vivid greens','fujifilm_crystal_archive_typeii'),
+ ('fujifilm_xtra_400','X-TRA 400','Colour negative',400,'Superia: cool shadows, vivid greens','fujifilm_crystal_archive_typeii'),
  ('fujifilm_c200','C200','Colour negative',200,'Budget Fuji, gentle and green','fujifilm_crystal_archive_typeii'),
  ('kodak_kodachrome_64','Kodachrome 64','Slide',64,'Deep reds, the look of the magazines',''),
  ('kodak_ektachrome_100','Ektachrome E100','Slide',100,'Clean, neutral, slightly cool',''),

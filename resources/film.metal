@@ -18,6 +18,27 @@ static float curve(constant float *p, int table, int layer, float x, float x0, f
     return mix(c[i], c[i + 1], t - float(i));
 }
 
+struct Place { float2 centre, first; float2 turn; float outside; }; // turn = (cos, sin); first = canvas position of pixel (0,0)
+
+static float4 cubic(float t) { // Catmull-Rom weights
+    float t2 = t * t, t3 = t2 * t;
+    return float4(-0.5f * t3 + t2 - 0.5f * t, 1.5f * t3 - 2.5f * t2 + 1.0f, -1.5f * t3 + 2.0f * t2 + 0.5f * t, 0.5f * t3 - 0.5f * t2);
+}
+
+// 0. Lay the photo in the frame: straightened about its centre, then cropped. Beyond the photo, edge pixels repeat.
+kernel void place(texture2d<float, access::read> src [[texture(0)]], texture2d<float, access::write> dst [[texture(1)]],
+                  constant Place &m [[buffer(0)]], uint2 g [[thread_position_in_grid]]) {
+    float2 size = float2(src.get_width(), src.get_height()), d = m.first + float2(g) + 0.5f - m.centre;
+    float2 q = m.centre + float2(m.turn.x * d.x - m.turn.y * d.y, m.turn.y * d.x + m.turn.x * d.y);
+    if (m.outside > 0.5f && (any(q < 0.0f) || any(q >= size))) { dst.write(float4(0, 0, 0, 1), g); return; }
+    int2 top = int2(size) - 1;
+    if (m.turn.y == 0.0f) { dst.write(float4(src.read(uint2(clamp(int2(floor(q)), int2(0), top))).rgb, 1.0f), g); return; }
+    float2 at = q - 0.5f; int2 i = int2(floor(at)); float4 wx = cubic(at.x - i.x), wy = cubic(at.y - i.y);
+    float3 sum = 0.0f;
+    for (int y = 0; y < 4; y++) for (int x = 0; x < 4; x++) sum += wx[x] * wy[y] * src.read(uint2(clamp(i + int2(x - 1, y - 1), int2(0), top))).rgb;
+    dst.write(float4(max(sum, 0.0f), 1.0f), g);
+}
+
 // 1. Expose: undo the camera's display curve if there is one, then sum the light each layer absorbs.
 kernel void expose(texture2d<float, access::read> src [[texture(0)]], texture2d<float, access::write> dst [[texture(1)]],
                    constant float *p [[buffer(0)]], uint2 g [[thread_position_in_grid]]) {
@@ -120,11 +141,13 @@ kernel void develop(texture2d<float, access::read> e [[texture(0)]], texture2d<f
     dst.write(float4(out, 1.0f), g);
 }
 
-struct Finish { float4 r0, r1, r2; };
+struct Finish { float4 r0, r1, r2, paper; int2 at, size; }; // the picture sits at `at`, `size` big, on a border of `paper`
 // 6. To display: fit the colour into the output gamut by easing saturation instead of clipping hue, then encode.
 kernel void finish(texture2d<float, access::read> src [[texture(0)]], texture2d<float, access::write> dst [[texture(1)]],
-                   constant Finish &m [[buffer(0)]], constant int2 &off [[buffer(1)]], uint2 g [[thread_position_in_grid]]) {
-    float3 s = src.read(uint2(int2(g) + off)).rgb;
+                   constant Finish &m [[buffer(0)]], uint2 g [[thread_position_in_grid]]) {
+    int2 q = int2(g) - m.at;
+    if (any(q < 0) || any(q >= m.size)) { dst.write(m.paper, g); return; }
+    float3 s = src.read(uint2(q)).rgb;
     float3 c = float3(dot(m.r0.xyz, s), dot(m.r1.xyz, s), dot(m.r2.xyz, s));
     float y = clamp(dot(s, float3(0.2126f, 0.7152f, 0.0722f)), 0.0f, 1.0f); // s is linear sRGB whatever the output
     float lo = min3(c.x, c.y, c.z), hi = max3(c.x, c.y, c.z), k = 1.0f;

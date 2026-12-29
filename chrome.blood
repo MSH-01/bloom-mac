@@ -1,0 +1,177 @@
+/// The app's look. Every surface is a neutral grey so nothing tints how a photo is judged;
+/// the only colour is the safelight red on the button that does the work.
+namespace gr_transfer
+
+const BAR_HI: u32 = 0x3a3a3a
+const BAR_LO: u32 = 0x2e2e2e
+const PANEL: u32 = 0x272727
+const VIEWER: u32 = 0x1a1a1a
+const WELL: u32 = 0x1d1d1d
+const EDGE: u32 = 0x121212
+const RAISED: u32 = 0x404040
+const TEXT: u32 = 0xe6e6e6
+const SOFT: u32 = 0xa8a8a8
+const FAINT: u32 = 0x767676
+const WHITE: u32 = 0xf4f4f4
+const SAFELIGHT: u32 = 0xc9472b
+const AMBER: u32 = 0xd9a05b
+
+const TOOLBAR_H: f32 = 54.0
+const FILMS_W: f32 = 236.0
+const ADJUST_W: f32 = 276.0
+const STATUS_H: f32 = 30.0
+const STRIP_H: f32 = 118.0
+
+fn text_style(mut v: ui.View<Msg>, size: f32, face: u8, color: u32) -> ui.StyleId { v.style(type_style(size, face, color)) }
+
+fn fill(mut v: ui.View<Msg>, color: u32) -> ui.StyleId { v.style(ui.Style { bg: .Some(rgb(color)) }) }
+
+fn hairline_h(mut v: ui.View<Msg>, key: str) { let st = fill(mut v, EDGE); v.rect(key, ui.Box { h: .Fixed(1.0), style: st }) }
+fn hairline_v(mut v: ui.View<Msg>, key: str) { let st = fill(mut v, EDGE); v.rect(key, ui.Box { w: .Fixed(1.0), h: .Fill, style: st }) }
+
+/// An invisible button over whatever was drawn before it in the same stack: clicks, keyboard and VoiceOver.
+fn hit(mut v: ui.View<Msg>, label: str, radius: f32, off: bool, msg: Msg) {
+    if off { return }
+    let st = v.style(ui.Style {
+        font: ui.Font.sized(0.0, 0u8), color: .Some(ui.Color.clear()), bg: .Some(ui.Color.clear()), radius
+        hover_bg: .Some(ui.Color.from_rgb(0xffffff, 0.07)), pressed_bg: .Some(ui.Color.from_rgb(0x000000, 0.22))
+        focus_for: v.scope_id().child("hit")
+    })
+    v.button_box("hit", label, .Fill, .Fill, st, msg)
+}
+
+/// A toolbar tool: symbol above, name below, so nothing needs a tooltip.
+fn tool(mut v: ui.View<Msg>, symbol: str, label: str, on: bool, off: bool, msg: Msg) {
+    let ink = if off { 0x5c5c5cu32 } else if on { WHITE } else { 0xc4c4c4u32 }
+    let base = v.style(ui.Style { radius: 6.0, bg: .Some(if on { rgb(0x1f1f1f) } else { ui.Color.clear() }) })
+    let name = v.style(ui.Style { font: ui.Font.aligned(10.0, ui.FACE_REGULAR, .Center), color: .Some(rgb(ink)) })
+    v.stack(label, ui.Box { w: .Fixed(60.0), h: .Fixed(44.0), style: base }) { mut v =>
+        v.col("c", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 2.0 }) { mut v =>
+            v.system_symbol("s", symbol, 20.0, 15.0, 1u8, .Color { color: rgb(ink) })
+            v.text_box("n", label, .Hug, .Hug, name)
+        }
+        hit(mut v, label, 6.0, off, msg)
+    }
+}
+
+/// A quiet text button for panels and status bars.
+fn small_button(mut v: ui.View<Msg>, label: str, off: bool, msg: Msg) {
+    let st = v.style(ui.Style {
+        font: ui.Font.aligned(11.0, ui.FACE_MEDIUM, .Center), color: .Some(rgb(if off { FAINT } else { 0xd6d6d6 })), radius: 4.0, pad: ui.Insets.xy(9.0, 3.0)
+        bg: .Some(rgb(0x383838)), hover_bg: .Some(rgb(if off { 0x383838 } else { 0x464646 })), pressed_bg: .Some(rgb(0x2a2a2a)), border_w: 1.0, border: .Some(rgb(0x1c1c1c))
+        opacity: if off { 0.6 } else { 1.0 }, focus_for: v.scope_id().child(label)
+    })
+    if off { v.row(label, ui.Box { w: .Hug, h: .Fixed(21.0), align: .Center, style: st }) { mut v => v.text_box("t", label, .Hug, .Hug, text_style(mut v, 11.0, ui.FACE_MEDIUM, FAINT)) } } else { v.button_box(label, label, .Hug, .Fixed(21.0), st, msg) }
+}
+
+/// The one coloured button on screen.
+fn main_button(mut v: ui.View<Msg>, label: str, off: bool, msg: Msg) {
+    let st = v.style(ui.Style {
+        font: ui.Font.aligned(12.5, ui.FACE_SEMIBOLD, .Center), color: .Some(rgb(if off { 0x8a8a8a } else { 0xffffff })), radius: 6.0, pad: ui.Insets.xy(16.0, 6.0)
+        bg: .Some(rgb(if off { 0x3a3a3a } else { SAFELIGHT })), hover_bg: .Some(rgb(if off { 0x3a3a3a } else { 0xd95536 })), pressed_bg: .Some(rgb(if off { 0x3a3a3a } else { 0xa93a22 }))
+        border_w: 1.0, border: .Some(rgb(if off { 0x2a2a2a } else { 0x7d2a18 })), focus_for: v.scope_id().child("go")
+    })
+    if off { v.row("go", ui.Box { w: .Hug, h: .Fixed(30.0), align: .Center, style: st }) { mut v => v.text_box("t", label, .Hug, .Hug, text_style(mut v, 12.5, ui.FACE_SEMIBOLD, 0x8a8a8a)) } } else { v.button_box("go", label, .Hug, .Fixed(30.0), st, msg) }
+}
+
+/// A row of choices where exactly one is on.
+fn choices(mut v: ui.View<Msg>, key: str, labels: [str], now: u64, width: f32, pick: |u64| -> Msg) {
+    let well = v.style(ui.Style { radius: 6.0, bg: .Some(rgb(WELL)), border_w: 1.0, border: .Some(rgb(0x161616)) })
+    let w = (width - 4.0) / labels.len().to_f64().to_f32()
+    v.row(key, ui.Box { w: .Fixed(width), h: .Fixed(24.0), pad: ui.Insets.xy(2.0, 2.0), style: well }) { mut v =>
+        for i in 0..labels.len() {
+            let on = i == now
+            let st = v.style(ui.Style {
+                font: ui.Font.aligned(11.0, if on { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }, .Center), color: .Some(rgb(if on { WHITE } else { SOFT })), radius: 4.0, pad: ui.Insets.zero()
+                bg: .Some(if on { rgb(0x4c4c4c) } else { ui.Color.clear() }), hover_bg: .Some(rgb(if on { 0x4c4c4c } else { 0x2c2c2c })), focus_for: v.scope_id().child(labels[i])
+            })
+            v.button_box(labels[i], labels[i], .Fixed(w), .Fill, st, pick(i))
+            v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+        }
+    }
+}
+
+/// The title of a foldable inspector section, with a reset that appears once something in it has changed.
+fn section(mut v: ui.View<Msg>, title: str, open: bool, fold: Msg, changed: bool, reset: Msg) {
+    let bar = v.style(ui.Style { gradient: .Some(ui.Gradient { from: rgb(0x343434), to: rgb(0x2d2d2d), vertical: true }) })
+    let name = text_style(mut v, 11.5, ui.FACE_SEMIBOLD, 0xd2d2d2)
+    v.row(title, ui.Box { h: .Fixed(26.0), style: bar }) { mut v =>
+        v.stack("fold", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.row("r", ui.Box { h: .Fill, align: .Center, gap: 6.0, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+                v.system_symbol("tri", if open { "chevron.down" } else { "chevron.right" }, 12.0, 9.0, 2u8, .Color { color: rgb(SOFT) })
+                v.text_box("t", title, .Hug, .Hug, name)
+            }
+            hit(mut v, if open { "Hide $title" } else { "Show $title" }, 0.0, false, fold)
+        }
+        if changed {
+            v.stack("reset", ui.Box { w: .Fixed(32.0), h: .Fill }) { mut v =>
+                v.col("c", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => v.system_symbol("i", "arrow.counterclockwise", 14.0, 10.5, 2u8, .Color { color: rgb(SOFT) }) }
+                hit(mut v, "Reset $title", 0.0, false, reset)
+            }
+        }
+    }
+    hairline_h(mut v, "$title line")
+}
+
+/// One adjustment on one line: name, track, value. The bar grows from the neutral point, so any change shows.
+/// Double-click the name or the value to put it back.
+fn adjust(mut v: ui.View<Msg>, name: str, value: f64, shown: str, lo: f64, hi: f64, home: f64, off: bool, set: |f32| -> Msg, back: Msg) {
+    let moved = std.f64.abs(value - home) > 0.004
+    let left = text_style(mut v, 11.5, ui.FACE_REGULAR, if off { 0x5e5e5e } else if moved { TEXT } else { SOFT })
+    let right = v.style(ui.Style { font: ui.Font.aligned(11.0, ui.FACE_TABULAR_MONO, .Right), color: .Some(rgb(if off { 0x5e5e5e } else if moved { TEXT } else { FAINT })) })
+    let width: f32 = 112.0
+    let knob: f32 = 11.0
+    let travel = width - knob
+    let at = std.f64.clamp((value - lo) / (hi - lo), 0.0, 1.0).to_f32() * travel + knob / 2.0
+    let zero = std.f64.clamp((home - lo) / (hi - lo), 0.0, 1.0).to_f32() * travel + knob / 2.0
+    v.row(name, ui.Box { h: .Fixed(23.0), align: .Center }) { mut v =>
+        v.row("name", ui.Box { w: .Fixed(88.0), h: .Fill, align: .Center }) { mut v => v.text_box("t", name, .Fill, .Hug, left) }
+        v.on_input(|move e| match e.kind { .Down { clicks, .. } => if clicks >= 2 && !off { .Send(back) } else { .Pass }, _ => .Pass })
+        v.stack("track", ui.Box { w: .Fixed(width), h: .Fixed(20.0) }) { mut v =>
+            let groove = v.style(ui.Style { radius: 1.5, bg: .Some(rgb(0x161616)) })
+            let bar = v.style(ui.Style { radius: 1.5, bg: .Some(rgb(0x8c8c8c)) })
+            let dot = v.style(ui.Style { radius: 5.5, bg: .Some(rgb(if off { 0x555555 } else { 0xd8d8d8 })), border_w: 1.0, border: .Some(rgb(0x141414)) })
+            v.col("g", ui.Box { h: .Fill, justify: .Center }) { mut v => v.rect("line", ui.Box { h: .Fixed(3.0), style: groove }) }
+            if moved && !off {
+                v.row("b", ui.Box { h: .Fill, align: .Center }) { mut v =>
+                    v.spacer("s", .Fixed(std.num.min(at, zero)), .Fixed(3.0))
+                    v.rect("bar", ui.Box { w: .Fixed(std.f32.abs(at - zero)), h: .Fixed(3.0), style: bar })
+                }
+            }
+            v.row("k", ui.Box { h: .Fill, align: .Center }) { mut v =>
+                v.spacer("s", .Fixed(at - knob / 2.0), .Fixed(3.0))
+                v.rect("dot", ui.Box { w: .Fixed(knob), h: .Fixed(knob), style: dot })
+            }
+            v.rect("hit", ui.Box { h: .Fill })
+            if !off {
+                v.on_drag(|e| {
+                    if e.kind == .End || e.kind == .Cancel { return .None }
+                    let r = std.f32.clamp((e.x - e.rect.x - knob / 2.0) / travel, 0.0, 1.0)
+                    let x = lo.to_f32() + r * (hi - lo).to_f32()
+                    // A small catch at the neutral point makes it easy to come home.
+                    .Some(set(if std.f32.abs(x - home.to_f32()) < (hi - lo).to_f32() * 0.012 { home.to_f32() } else { x }))
+                })
+            }
+        }
+        v.row("value", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v => v.text_box("t", shown, .Fill, .Hug, right) }
+        v.on_input(|move e| match e.kind { .Down { clicks, .. } => if clicks >= 2 && !off { .Send(back) } else { .Pass }, _ => .Pass })
+    }
+}
+
+/// Top bar shared by both halves of the app. The gap on the left is for the window's own buttons.
+fn toolbar(mut v: ui.View<Msg>, in_lab: bool, title: str, note: str, tools: |mut ui.View<Msg>| -> ()) {
+    let bar = v.style(ui.Style { gradient: .Some(ui.Gradient { from: rgb(BAR_HI), to: rgb(BAR_LO), vertical: true }) })
+    let name = v.style(ui.Style { font: ui.Font.aligned(13.0, ui.FACE_SEMIBOLD, .Center), color: .Some(rgb(TEXT)) })
+    let sub = v.style(ui.Style { font: ui.Font.aligned(11.0, ui.FACE_REGULAR, .Center), color: .Some(rgb(0x969696)) })
+    v.row("toolbar", ui.Box { h: .Fixed(TOOLBAR_H - 1.0), align: .Center, style: bar }) { mut v =>
+        v.row("left", ui.Box { w: .Fill, align: .Center, pad: ui.Insets { left: 88.0 } }) { mut v =>
+            choices(mut v, "tab", ["Import", "Film Lab"], if in_lab { 1 } else { 0 }, 168.0, |ix| Msg.Tab { ix })
+        }
+        v.col("middle", ui.Box { w: .Hug, align: .Center, gap: 1.0 }) { mut v =>
+            if !title.is_empty() { v.text_box("t", title, .Hug, .Hug, name) }
+            if !note.is_empty() { v.text_box("n", note, .Hug, .Hug, sub) }
+        }
+        v.row("right", ui.Box { w: .Fill, align: .Center, justify: .End, gap: 2.0, pad: ui.Insets { right: 14.0 } }) { mut v => tools(mut v) }
+    }
+    hairline_h(mut v, "toolbar line")
+}

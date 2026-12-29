@@ -1,0 +1,68 @@
+namespace gr_transfer
+
+const PW: f64 = 6192.0
+const PH: f64 = 4128.0
+
+priv fn shape(f: Frame) -> f64 { f.w * PW / (f.h * PH) }
+
+test "every ratio gives the largest frame of exactly that shape" {
+    for i in 0..10 {
+        for flip in [false, true] {
+            let r = ratio_value(i, PW / PH, flip)
+            if r == 0.0 { continue }
+            let f = Frame {}.shaped(r, 0.0, PW, PH)
+            assert near(shape(f), r, 0.0001) && f.inside(0.0, PW, PH)
+            assert near(f.w, 1.0, 0.000001) || near(f.h, 1.0, 0.000001)
+        }
+    }
+}
+
+test "straightening keeps the shape and never shows past the edge" {
+    let base = Frame {}.shaped(0.8, 0.0, PW, PH)
+    for i in 0..31 {
+        let a = i.to_f64() - 15.0
+        let f = base.settled(a, PW, PH)
+        assert f.inside(a, PW, PH) && near(shape(f), 0.8, 0.0001) && f.w > 0.2
+    }
+    assert base.settled(0.0, PW, PH) == base
+}
+
+test "dragging any handle stays inside and keeps a locked shape" {
+    let start = Frame { x: 0.3, y: 0.3, w: 0.4, h: 0.4 }.shaped(1.0, 0.0, PW, PH).settled(5.0, PW, PH)
+    let small = Frame { x: 0.4, y: 0.4, w: 0.2, h: 0.2 * PW / PH }
+    for part in [1u64, 2, 4, 8, 5, 6, 9, 10, 16] {
+        for d in [-0.9f64, -0.1, 0.05, 0.9] {
+            for f in [start, small] {
+                let g = f.dragged(part, d, d * 0.7, 1.0, 5.0, PW, PH)
+                assert g.inside(5.0, PW, PH) && near(shape(g), 1.0, 0.001) && g.w > 0.0
+                let free = f.dragged(part, d, d * 0.7, 0.0, 5.0, PW, PH)
+                assert free.inside(5.0, PW, PH)
+            }
+        }
+    }
+}
+
+test "dragging a corner holds the opposite corner still" {
+    let f = Frame { x: 0.2, y: 0.2, w: 0.5, h: 0.5 }
+    let g = f.dragged(5, 0.1, 0.05, 0.0, 0.0, PW, PH) // top left
+    assert near(g.x, 0.3, 0.0001) && near(g.y, 0.25, 0.0001) && near(g.x + g.w, 0.7, 0.0001) && near(g.y + g.h, 0.7, 0.0001)
+    let slid = f.dragged(16, 0.9, 0.1, 0.0, 0.0, PW, PH)
+    assert near(slid.x, 0.5, 0.0001) && near(slid.y, 0.3, 0.0001) && near(slid.w, 0.5, 0.0001)
+}
+
+test "handles are found at edges and corners" {
+    let f = Frame { x: 0.2, y: 0.2, w: 0.5, h: 0.5 }
+    assert f.grab(0.2, 0.2, 0.02, 0.02) == 5 && f.grab(0.7, 0.7, 0.02, 0.02) == 10
+    assert f.grab(0.45, 0.2, 0.02, 0.02) == 4 && f.grab(0.45, 0.45, 0.02, 0.02) == 16 && f.grab(0.05, 0.5, 0.02, 0.02) == 0
+}
+
+test "older saved looks still open" {
+    let s = std.json.decode<SavedLab>(r#"{"folders":["/a"],"looks":[{"path":"/x.JPG","look":{"film":"trix_400","grain":1.5}}]}"#)?
+    assert s.looks[0].look.film == "trix_400" && s.looks[0].look.crop_w == 1.0 && !s.looks[0].look.cropped()
+}
+
+test "a straightened frame at full height still slides sideways" {
+    let f = Frame {}.shaped(0.8, 0.0, PW, PH).settled(4.0, PW, PH)
+    let g = f.dragged(16, 0.12, 0.0, 0.8, 4.0, PW, PH)
+    assert g.x > f.x + 0.1 && g.inside(4.0, PW, PH) && near(g.w, f.w, 0.000001) && near(g.h, f.h, 0.000001)
+}
