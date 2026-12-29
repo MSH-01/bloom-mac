@@ -136,3 +136,55 @@ test "export cards toggle on a click and move the picture on a drag" {
         assert d.asked[d.asked.len() - 1] is .Lab { m: .ExportGo }
     }
 }
+
+priv fn near_enough(a: f32, b: f32) -> bool { std.f32.abs(a - b) <= 1.0 }
+priv fn right_edge(r: ui.Rect) -> f32 { r.x + r.w }
+priv fn bottom(r: ui.Rect) -> f32 { r.y + r.h }
+
+/// Everything meets the window's edges and nothing overlaps.
+priv fn assert_fits(w: ui.Scene<Msg>, vw: f32, vh: f32, exporting: bool) {
+    let root = ui.key("root")
+    let bar = spot(w, root.child("toolbar"))
+    let strip = spot(w, root.child("strip"))
+    let status = spot(w, root.child("status"))
+    assert near_enough(bar.w, vw) && near_enough(strip.w, vw) && near_enough(status.w, vw)
+    assert near_enough(bottom(strip), vh) && bottom(status) <= strip.y + 1.0
+    let go = spot(w, root.child("toolbar").child("right").child("go"))
+    let tabs = spot(w, root.child("toolbar").child("left").child("tab"))
+    let title = spot(w, root.child("toolbar").child("middle"))
+    assert right_edge(go) <= vw && right_edge(tabs) <= title.x && right_edge(title) <= vw
+    if exporting {
+        let cards = spot(w, root.child("export").child("sizes"))
+        let options = spot(w, root.child("export").child("options"))
+        assert near_enough(right_edge(options), vw) && right_edge(cards) <= options.x + 1.0 && bottom(cards) <= status.y + 1.0
+        return
+    }
+    let first_tool = spot(w, root.child("toolbar").child("right").child("Undo"))
+    assert right_edge(title) <= first_tool.x + 1.0
+    let films = spot(w, root.child("lab").child("films"))
+    let viewer = spot(w, root.child("lab").child("viewer"))
+    let adjust = spot(w, root.child("lab").child("adjust"))
+    assert near_enough(films.x, 0.0) && right_edge(films) <= viewer.x + 0.5 && right_edge(viewer) <= adjust.x + 0.5
+    assert near_enough(right_edge(adjust), vw) && viewer.w >= 200.0 && bottom(viewer) <= status.y + 1.0
+}
+
+test "every window size fits, during a drag and after it" {
+    provide { std.sys.Host } {
+        for exporting in [false, true] {
+            let d = desk()?
+            d.lab.exporting = exporting
+            for i in 0..SIZES { d.lab.shapes.push(Tile { image: ui.ImageId { raw: 1 }, w: 400, h: 500, state: .Ready }) }
+            d.lab.main = Tile { image: ui.ImageId { raw: 1 }, w: 1800, h: 1200, state: .Ready }
+            d.lab.shown = "/A.JPG"
+            let sh = ui.FakeShell {}
+            let w = ui.Scene.open<Msg>(4096, 1360.0, 880.0)
+            w.prefer(.Instant)
+            w.step_with(d, mut sh, ui.OutlineText {}, show)
+            for size in [(1040.0f32, 680.0f32), (1360.0, 880.0), (2560.0, 1410.0), (1040.0, 1400.0), (2200.0, 680.0), (1041.0, 681.0)] {
+                w.input_with(mut d, .Resize { width: size.0, height: size.1 }, show, hear)
+                w.step_with(d, mut sh, ui.OutlineText {}, show)
+                assert_fits(w, size.0, size.1, exporting)
+            }
+        }
+    }
+}

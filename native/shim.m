@@ -519,6 +519,13 @@ void gr_test_key(const uint8_t *p, size_t n) {
             windowNumber:NSApp.windows.firstObject.windowNumber context:nil characters:k charactersIgnoringModifiers:k isARepeat:NO keyCode:6] atStart:NO];
 }
 int32_t gr_is_small(void) { return getenv("GR_SMALL") != NULL; }
+void gr_test_resize(uint32_t w, uint32_t h) { // the same path as dragging the window's corner
+    NSWindow *win = nil;
+    for (NSWindow *x in NSApp.windows) if (x.isVisible && x.styleMask & NSWindowStyleMaskResizable) win = x;
+    NSRect f = [win frameRectForContentRect:NSMakeRect(0, 0, w, h)]; f.origin = NSMakePoint(20, 40);
+    [win setFrame:f display:YES];
+}
+int32_t gr_is_sizetest(void) { return getenv("GR_SIZETEST") != NULL; }
 int32_t gr_is_labtest(void) { return getenv("GR_LABTEST") != NULL; }
 void gr_log(const uint8_t *p, size_t n) { NSLog(@"gr: %@", str(p, n)); }
 

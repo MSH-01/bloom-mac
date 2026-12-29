@@ -15,8 +15,9 @@ extern service Dark {
     fn pick_folder(mut out: [u8]) -> u64 = "lab_pick_folder"
 }
 
-const PREVIEW_EDGE: u64 = 1800
-const PIXELS: u64 = 2600 * 2600 * 4
+const ZOOM_W: f32 = 4200.0
+const ZOOM_H: f32 = 2800.0
+const PIXELS: u64 = 4200 * 2800 * 4 // room for the largest zoomed view or 3200-pixel preview
 const CELL: f32 = 112.0 // filmstrip tile and its gap
 const HIST_W: u64 = 496
 const HIST_H: u64 = 160
@@ -78,6 +79,8 @@ pub struct Lab {
     win_w: f32 = 1360.0
     win_h: f32 = 880.0
     scale: f32 = 2.0
+    edge: u64 = 0 // longest side, in pixels, of the preview on screen
+    resized: u64 = 0
     full: bool = false
     open: [bool; 4] = [true, true, true, true]
     undo: Vec<Undo> = []
@@ -296,11 +299,11 @@ pub fn Lab.marked(l: Lab) -> u64 {
 }
 
 pub fn Lab.busy(l: Lab) -> bool {
-    l.main_dirty || l.main_busy || l.settle > 0 || !l.batch.is_empty()
+    l.main_dirty || l.main_busy || l.settle > 0 || l.resized > 0 || !l.batch.is_empty()
         || l.tiles_due()
 }
 
-fn Lab.on_strip(l: Lab, i: u64) -> bool { i >= l.first && i < l.first + l.fit() + 2 }
+fn Lab.on_strip(l: Lab, i: u64) -> bool { i >= l.first && i < l.first + l.fit() + 4 }
 
 /// Small pictures still to come, counting only those on screen.
 fn Lab.tiles_due(l: Lab) -> bool {
@@ -400,12 +403,25 @@ fn Lab.restore(mut l: Lab, step: Undo) -> Undo {
 
 /// Room for the picture between the panels.
 fn Lab.viewer(l: Lab) -> (f32, f32) {
-    if l.full { return (l.win_w, l.win_h - TOOLBAR_H) }
-    (std.num.max(l.win_w - FILMS_W - ADJUST_W - 2.0, 200.0f32), std.num.max(l.win_h - TOOLBAR_H - STATUS_H - STRIP_H - 1.0, 160.0f32))
+    viewer_in(l.win_w, l.win_h, l.full)
+}
+
+fn viewer_in(w: f32, h: f32, full: bool) -> (f32, f32) {
+    if full { return (w, h - TOOLBAR_H) }
+    (std.num.max(w - FILMS_W - ADJUST_W - 2.0, 200.0f32), std.num.max(h - TOOLBAR_H - STATUS_H - STRIP_H - 1.0, 160.0f32))
+}
+
+fn strip_fit(w: f32) -> u64 { std.num.max(((w - 24.0) / CELL).to_f64().to_u64(), 1) }
+
+/// Preview size for the window: one photo pixel per screen pixel, in steps so small changes reuse the last one.
+fn Lab.wanted_edge(l: Lab) -> u64 {
+    let (w, h) = l.viewer()
+    let need = std.num.max(w, h) * l.scale
+    if need <= 1400.0 { 1400 } else if need <= 2000.0 { 2000 } else if need <= 2600.0 { 2600 } else { 3200 }
 }
 
 /// How many filmstrip photos fit across the window.
-fn Lab.fit(l: Lab) -> u64 { std.num.max(((l.win_w - 24.0) / CELL).to_f64().to_u64(), 1) }
+fn Lab.fit(l: Lab) -> u64 { strip_fit(l.win_w) }
 
 fn Lab.show_focus(mut l: Lab) {
     let fit = l.fit()
@@ -420,7 +436,7 @@ pub fn Lab.resize(mut l: Lab, w: f32, h: f32, scale: f32) {
     l.win_h = h
     l.scale = scale
     l.show_focus()
-    if l.zoom { l.main_dirty = true }
+    l.resized = SETTLE // redraw the picture once the window stops moving
 }
 
 /// Shows another photo. Clicking inside a selection keeps it; clicking outside starts a new one.
@@ -735,18 +751,20 @@ pub fn Lab.pump(mut l: Lab, mut sh: ui.Window, mut pixels: Vec<u8>) -> bool need
             if Dark.histogram(mut pixels, HIST_W.to_u32(), HIST_H.to_u32()) == 1 { l.hist = sh.replace_image(l.hist, pixels.view_of()[0..HIST_W * HIST_H * 4], HIST_W, HIST_H) }
         }
     }
+    if l.resized > 0 { l.resized -= 1; if l.resized == 0 && (l.zoom || l.edge != l.wanted_edge()) { l.main_dirty = true } }
     if l.main_busy || l.main_dirty { l.waited += 1 }
     if l.main_dirty && !l.main_busy && l.focus < l.photos.len() {
         let film = if l.before { "" } else { l.photos[l.focus].look.film.clone() }
         let p = l.recipe(l.photos[l.focus], film)
         let (vw, vh) = l.viewer()
+        l.edge = l.wanted_edge()
         l.asked_whole = l.cropping
         l.asked = l.photos[l.focus].path.clone()
         let shape = geometry(l.photos[l.focus].look, 0.0, 0, 0, 0, false, l.cropping)
-        let w = if l.zoom { std.num.min(vw * l.scale, 2600.0f32).to_f64().to_u64().to_u32() } else { 0u32 }
-        let h = if l.zoom { std.num.min(vh * l.scale, 2600.0f32).to_f64().to_u64().to_u32() } else { 0u32 }
+        let w = if l.zoom { std.num.min(vw * l.scale, ZOOM_W).to_f64().to_u64().to_u32() } else { 0u32 }
+        let h = if l.zoom { std.num.min(vh * l.scale, ZOOM_H).to_f64().to_u64().to_u32() } else { 0u32 }
         if l.info_for != l.photos[l.focus].path { l.read_info() }
-        l.main.req = Dark.render(0, l.photos[l.focus].path, p, shape, PREVIEW_EDGE.to_u32(), w, h, l.cx.to_f32(), l.cy.to_f32())
+        l.main.req = Dark.render(0, l.photos[l.focus].path, p, shape, l.edge.to_u32(), w, h, l.cx.to_f32(), l.cy.to_f32())
         l.main_busy = true
         l.main_dirty = false
     }
@@ -777,7 +795,7 @@ pub fn Lab.pump(mut l: Lab, mut sh: ui.Window, mut pixels: Vec<u8>) -> bool need
             l.films[i].state = .Loading
             flying += 1
         }
-        for i in l.first..std.num.min(l.first + l.fit() + 2, l.photos.len()) {
+        for i in l.first..std.num.min(l.first + l.fit() + 4, l.photos.len()) {
             if flying >= 3 { break }
             if l.photos[i].tile.state != .Stale { continue }
             l.photos[i].tile.req = Dark.render(1, l.photos[i].path, l.recipe(l.photos[i], l.photos[i].look.film), geometry(l.photos[i].look, 1.5, 0, 0, 0, false, false), 420u32, 0u32, 0u32, 0.5f32, 0.5f32)
@@ -1008,8 +1026,9 @@ fn draw_crop_bar(l: Lab, mut v: ui.View<Msg>, width: f32) {
 }
 
 fn draw_picture(l: Lab, mut v: ui.View<Msg>) {
-    let (width, height) = l.viewer()
-    let bg = fill(mut v, VIEWER)
+    // Sizes come from the window being drawn, and the boxes fill it, so dragging an edge keeps everything in place.
+    let (width, height) = viewer_in(v.vp().w, v.vp().h, l.full)
+    let bg = v.style(ui.Style { bg: .Some(rgb(VIEWER)), clip_children: true })
     let room = if l.cropping { height - CROP_BAR } else { height }
     let iw = l.main.w.to_f64().to_f32()
     let ih = l.main.h.to_f64().to_f32()
@@ -1018,8 +1037,8 @@ fn draw_picture(l: Lab, mut v: ui.View<Msg>) {
     let fit = std.num.min((width - margin) / iw, (room - margin) / ih)
     let k = if l.zoom && iw > 400.0 { std.num.min(1.0f32 / l.scale, fit) } else { fit }
     let bad = text_style(mut v, 13.0, ui.FACE_REGULAR, SOFT)
-    v.stack("viewer", ui.Box { w: .Fixed(width), h: .Fixed(height), style: bg }) { mut v =>
-        v.col("mid", ui.Box { h: .Fixed(room), align: .Center, justify: .Center }) { mut v =>
+    v.stack("viewer", ui.Box { h: .Fill, style: bg }) { mut v =>
+        v.col("mid", ui.Box { h: .Fill, pad: ui.Insets { bottom: height - room }, align: .Center, justify: .Center }) { mut v =>
             let current = l.shown == l.photos[l.focus].path
             if current && l.main.state == .Failed { v.text_box("bad", "This photo couldn't be opened.", .Hug, .Hug, bad) }
             else if l.main.image.is_none() || !current {
@@ -1056,15 +1075,15 @@ fn draw_picture(l: Lab, mut v: ui.View<Msg>) {
 fn draw_export(l: Lab, mut v: ui.View<Msg>) {
     let bg = fill(mut v, VIEWER)
     let side = fill(mut v, PANEL)
-    let wide = l.win_w - ADJUST_W - 1.0
-    let high = l.win_h - TOOLBAR_H - STATUS_H - STRIP_H - 1.0
+    let wide = v.vp().w - ADJUST_W - 1.0
+    let high = v.vp().h - TOOLBAR_H - STATUS_H - STRIP_H - 1.0
     let cell_w = (wide - 48.0 - 40.0) / 3.0
     let cell_h = (high - 40.0 - 20.0) / 2.0
     let photos = l.marked()
-    v.row("export", ui.Box { h: .Fixed(high) }) { mut v =>
-        v.col("sizes", ui.Box { w: .Fixed(wide), h: .Fill, gap: 20.0, pad: ui.Insets.xy(24.0, 20.0), style: bg }) { mut v =>
+    v.row("export", ui.Box { h: .Fill }) { mut v =>
+        v.col("sizes", ui.Box { w: .Fill, h: .Fill, gap: 20.0, pad: ui.Insets.xy(24.0, 20.0), style: bg }) { mut v =>
             for r in 0..2u64 {
-                v.row_ix(r, ui.Box { gap: 20.0, h: .Fixed(cell_h) }) { mut v =>
+                v.row_ix(r, ui.Box { gap: 20.0, h: .Fill }) { mut v =>
                     for i in r * 3..r * 3 + 3 {
                         let s = export_size(i)
                         let on = l.sizes[i]
@@ -1072,10 +1091,10 @@ fn draw_export(l: Lab, mut v: ui.View<Msg>) {
                         let tw = t.w.to_f64().to_f32()
                         let th = t.h.to_f64().to_f32()
                         let k = std.num.min((cell_w - 32.0) / tw, (cell_h - 74.0) / th)
-                        let card = v.style(ui.Style { radius: 8.0, bg: .Some(rgb(if on { 0x2f2f2f } else { 0x212121 })), border_w: 1.5, border: .Some(rgb(if on { 0xe8e8e8 } else { 0x2b2b2b })) })
+                        let card = v.style(ui.Style { radius: 8.0, clip_children: true, bg: .Some(rgb(if on { 0x2f2f2f } else { 0x212121 })), border_w: 1.5, border: .Some(rgb(if on { 0xe8e8e8 } else { 0x2b2b2b })) })
                         let name = text_style(mut v, 12.5, ui.FACE_SEMIBOLD, if on { WHITE } else { 0xb4b4b4 })
                         let note = text_style(mut v, 11.0, ui.FACE_REGULAR, if on { SOFT } else { FAINT })
-                        v.stack(s.name, ui.Box { w: .Fixed(cell_w), h: .Fill, style: card }) { mut v =>
+                        v.stack(s.name, ui.Box { w: .Fill, h: .Fill, style: card }) { mut v =>
                             v.col("c", ui.Box { h: .Fill, gap: 3.0, align: .Center, pad: ui.Insets { left: 12.0, top: 14.0, right: 12.0, bottom: 10.0 } }) { mut v =>
                                 v.col("pic", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
                                     if !t.image.is_none() { v.image("i", ui.Size { w: tw * k, h: th * k }, t.image) }
@@ -1148,10 +1167,12 @@ fn draw_status(l: Lab, mut v: ui.View<Msg>) {
 }
 
 fn draw_filmstrip(l: Lab, mut v: ui.View<Msg>) {
-    let bg = fill(mut v, 0x202020)
+    let bg = v.style(ui.Style { bg: .Some(rgb(0x202020)), clip_children: true })
     let w: f32 = 100.0
+    // A few extra tiles wait beyond the edge, ready for the window to grow.
+    let last = std.num.min(l.first + strip_fit(v.vp().w) + 4, l.photos.len())
     v.row("strip", ui.Box { h: .Fixed(STRIP_H - 1.0), pad: ui.Insets.xy(12.0, 10.0), gap: 12.0, style: bg }) { mut v =>
-        for i in l.first..std.num.min(l.first + l.fit(), l.photos.len()) {
+        for i in l.first..last {
             let p = l.photos[i]
             let on = i == l.focus
             let name = v.style(ui.Style { font: ui.Font.aligned(10.5, ui.FACE_REGULAR, .Center), color: .Some(rgb(if on { WHITE } else { SOFT })) })

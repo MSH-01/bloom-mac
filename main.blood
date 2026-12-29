@@ -7,6 +7,8 @@ extern service Cam {
     fn is_autotest() -> i32 = "gr_is_autotest"
     fn menu() = "gr_menu"
     fn test_key(k: [u8]) = "gr_test_key"
+    fn test_resize(w: u32, h: u32) = "gr_test_resize"
+    fn is_sizetest() -> i32 = "gr_is_sizetest"
     fn is_small() -> i32 = "gr_is_small"
     fn is_labtest() -> i32 = "gr_is_labtest"
     fn log(s: [u8]) = "gr_log"
@@ -88,7 +90,6 @@ pub struct App {
     leaving: bool = false
     quit: bool = false
     in_lab: bool = false
-    win_w: f32 = 1360.0
     fresh: Vec<str> = [] // copied in the last import, to open in the Film Lab
     lab: Lab
 }
@@ -414,7 +415,7 @@ fn App.on(mut a: App, msg: Msg) needs { Cam, Dark, std.sys.Fs } {
             a.problem = "Quitting once $left more are $what. Quit again to stop now."
             a.lab.note = a.problem.clone()
         }
-        .Resize { w, h, scale } => { a.win_w = w; a.lab.resize(w, h, scale) }
+        .Resize { w, h, scale } => a.lab.resize(w, h, scale)
         .DevelopFresh => { a.in_lab = true; a.lab.open(); a.lab.pick(a.fresh) }
         .RevealLab => { let dir = a.lab.out.clone(); std.sys.Fs.make_dir_all(dir) ?? (); Cam.reveal(dir) }
         .Tick => { a.ticks += 1; a.lab.autosave(); if !a.fake { a.step_usb() }; a.step_connection() }
@@ -514,7 +515,7 @@ fn draw_library(a: App, mut v: ui.View<Msg>) {
     let active = a.active_jobs()
     v.scroll("grid", ui.Box { h: .Fill, pad: ui.Insets.xy(20.0, 18.0), style: bg }) { mut v =>
         let gap: f32 = 14.0
-        let room = a.win_w - 40.0
+        let room = v.vp().w - 40.0
         let cols = std.num.max(((room + gap) / (200.0f32 + gap)).to_f64().to_u64(), 2)
         let w = (room - gap * (cols - 1).to_f64().to_f32()) / cols.to_f64().to_f32()
         v.col("rows", ui.Box { gap: 14.0 }) { mut v =>
@@ -621,6 +622,24 @@ fn autotest(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut step: u64) n
     if step == 5 && (a.phase == .Idle || a.usb) { a.quit = true }
 }
 
+/// GR_SIZETEST resizes the real window through each screen and saves a picture of every size.
+fn sizetest(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut step: u64) needs { Cam, Dark, std.sys.Fs, ui.WindowHost } {
+    if step == 0 { a.on(Msg.Tab { ix: 1 }); a.on(lab_msg(LabMsg.MarkAll)); a.on(lab_msg(LabMsg.Film { ix: 1 })); step = 1; return }
+    if a.lab.busy() { a.ticks = 0; return }
+    if a.ticks < 6 { return }
+    let shot = "/tmp/gr-size-$step.png"
+    if step > 1 { r.with_window(ui.app.MAIN, |mut sh| { let _ = sh.screenshot(shot) }) }
+    let (w, h) = match (step - 1) % 4 { 0 => (1040u32, 680u32), 1 => (1700u32, 1040u32), 2 => (1060u32, 1050u32), _ => (1720u32, 700u32) }
+    if step == 5 { a.on(lab_msg(LabMsg.Crop)); a.on(lab_msg(LabMsg.CropRatio { ix: 2 })) }
+    if step == 9 { a.on(lab_msg(LabMsg.Crop)); a.on(lab_msg(LabMsg.Export)) }
+    if step == 13 { a.on(lab_msg(LabMsg.ExportClose)); a.on(lab_msg(LabMsg.Zoom)) }
+    if step == 17 { a.quit = true; return }
+    Cam.test_resize(w, h)
+    step += 1
+    a.ticks = 0
+    r.invalidate(ui.app.MAIN)
+}
+
 /// GR_LABTEST walks the Film Lab with the photos already on this Mac and saves a picture of each step.
 fn labtest(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut step: u64) needs { Cam, Dark, std.sys.Fs, ui.WindowHost } {
     if step == 0 { a.on(Msg.Tab { ix: 1 }); step = 1; return }
@@ -696,8 +715,8 @@ pub fn main() -> u8 {
         let home = std.os.env("HOME") ?? "/tmp"
         Cam.init()
         let a = App { root: "$home/Pictures/Ricoh GR", cache: "$home/Library/Caches/gr-transfer", fake: Cam.is_fake() == 1, lab: Lab.new("$home/Pictures/Ricoh GR",
-            if Cam.is_labtest() == 1 { "/tmp/gr-labtest" } else { "$home/Library/Application Support/gr-transfer" },
-            if Cam.is_labtest() == 1 { "/tmp/gr-labtest/out" } else { "$home/Pictures/Ricoh GR/Film Lab" }) }
+            if Cam.is_labtest() == 1 || Cam.is_sizetest() == 1 { "/tmp/gr-labtest" } else { "$home/Library/Application Support/gr-transfer" },
+            if Cam.is_labtest() == 1 || Cam.is_sizetest() == 1 { "/tmp/gr-labtest/out" } else { "$home/Pictures/Ricoh GR/Film Lab" }) }
         if a.fake { a.root = "/tmp/gr-fake/out"; a.cache = "/tmp/gr-fake/cache" }
         let _ = std.sys.Fs.make_dir_all(a.cache) ?? ()
         let test_mode = Cam.is_autotest() == 1
@@ -732,6 +751,7 @@ pub fn main() -> u8 {
                 if changed { r.invalidate(ui.app.MAIN) }
             } else { a.lab.step_batch() }
             if test_mode { autotest(mut r, mut a, mut step) }
+            if Cam.is_sizetest() == 1 { sizetest(mut r, mut a, mut step) }
             if Cam.is_labtest() == 1 { labtest(mut r, mut a, mut step) }
         }
         a.lab.save()
