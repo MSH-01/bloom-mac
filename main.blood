@@ -1,0 +1,555 @@
+/// GR Transfer: pair with a Ricoh GR over Bluetooth, then copy photos over its Wi-Fi.
+namespace gr_transfer
+
+extern service Cam {
+    fn init() = "gr_init"
+    fn is_fake() -> i32 = "gr_is_fake"
+    fn is_autotest() -> i32 = "gr_is_autotest"
+    fn log(s: [u8]) = "gr_log"
+    fn usb_state() -> i32 = "gr_usb_state"
+    fn use_usb(on: i32) = "gr_use_usb"
+    fn ble_start() = "gr_ble_start"
+    fn ble_state() -> i32 = "gr_ble_state"
+    fn ble_battery() -> i32 = "gr_ble_battery"
+    fn ble_set_ap(on: i32) = "gr_ble_set_ap"
+    fn ble_ap() -> i32 = "gr_ble_ap"
+    fn ble_stop() = "gr_ble_stop"
+    fn text(which: i32, mut out: [u8]) -> u64 = "gr_text"
+    fn wifi_join() = "gr_wifi_join"
+    fn wifi_state() -> i32 = "gr_wifi_state"
+    fn wifi_leave() = "gr_wifi_leave"
+    fn shutdown() = "gr_shutdown"
+    fn http_get(path: [u8], dest: [u8], wants_json: i32) -> u32 = "gr_http_get"
+    fn http_state(h: u32) -> i32 = "gr_http_state"
+    fn http_got(h: u32) -> u64 = "gr_http_got"
+    fn thumb(path: [u8], mut out: [u8], w: u32, h: u32) -> i32 = "gr_thumb"
+    fn reveal(path: [u8]) = "gr_reveal"
+}
+
+const PAGE: u64 = 40
+const COLS: u64 = 5
+const THUMB_W: u64 = 300
+const THUMB_H: u64 = 200
+const MAX_THUMBS: u64 = 2
+const MAX_COPIES: u64 = 2
+const MAX_TRIES: u64 = 3
+
+@derive(Copy, Eq)
+pub enum Phase { Idle, Pairing, StartingWifi, JoiningWifi, Reading, Ready, Leaving, Failed }
+
+@derive(Copy, Eq)
+pub enum Msg {
+    Tick, Connect, Disconnect, Toggle { at: u64 }, SelectNew, SelectNone
+    PickFormat { ix: u64 }, Import, Cancel, Reveal, PrevPage, NextPage
+}
+
+@derive(Copy, Eq)
+pub enum ThumbState { Waiting, Loading, OnDisk, Shown, Failed }
+
+pub struct Thumb { path: str, state: ThumbState = .Waiting, req: u32 = 0, image: ui.ImageId }
+
+@derive(Copy, Eq)
+pub enum JobState { Waiting, Running, Done, Failed }
+
+pub struct Job { shot: u64, url: str, dest: str, state: JobState = .Waiting, req: u32 = 0, tries: u64 = 0 }
+
+pub struct App {
+    phase: Phase = .Idle
+    error: str = ""
+    model: str = ""
+    battery: i32 = -1
+    root: str
+    cache: str
+    fake: bool = false
+    usb: bool = false
+    usb_error: bool = false
+    shots: Vec<Shot> = []
+    storages: Vec<str> = []
+    listing: u32 = 0
+    listing_on: bool = false
+    tries: u64 = 0
+    ticks: u64 = 0
+    page: u64 = 0
+    thumbs: Vec<Thumb> = []
+    stale: Vec<ui.ImageId> = []
+    format: Format = .Both
+    jobs: Vec<Job> = []
+    bytes_done: u64 = 0
+    bytes_now: u64 = 0
+    note: str = ""
+    quit: bool = false
+}
+
+fn cam_text(which: i32) -> str needs { Cam } {
+    let buf: Vec<u8> = Vec.filled(256, 0u8)
+    let n = Cam.text(which, mut buf)
+    std.text.from_utf8_slice(buf.view_of()[0..n]) ?? ""
+}
+
+fn file_exists(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) ?? false }
+
+fn App.fail(mut a: App, move why: str) needs { Cam } {
+    Cam.log("failed: $why")
+    a.error = move why
+    a.phase = .Failed
+    if !a.fake && !a.usb { Cam.ble_set_ap(0); Cam.wifi_leave() }
+}
+
+/// Newest first: page 0 position 0 is the last shot taken.
+fn App.shot_at(a: App, pos: u64) -> u64 { a.shots.len() - 1 - pos }
+fn App.pages(a: App) -> u64 { (a.shots.len() + PAGE - 1) / PAGE }
+
+fn App.open_page(mut a: App, page: u64) needs { std.sys.Fs } {
+    for t in a.thumbs { if t.state == .Shown { a.stale.push(t.image) } }
+    a.thumbs.clear()
+    a.page = page
+    let first = page * PAGE
+    let last = std.num.min(first + PAGE, a.shots.len())
+    for pos in first..last {
+        let s = a.shots[a.shot_at(pos)].clone()
+        let cache = a.cache
+        let st = s.storage
+        let dir = s.dir
+        let base = s.base
+        let path = "$cache/$st-$dir-$base.jpg"
+        let state: ThumbState = if file_exists(path) { .OnDisk } else { .Waiting }
+        a.thumbs.push(Thumb { path, state, image: ui.ImageId.none() })
+    }
+}
+
+fn App.start_listing(mut a: App) needs { Cam } {
+    let ix = 2 - a.storages.len()
+    let st = if ix == 0 { "in" } else { "sd1" }
+    let dest = a.cache.clone()
+    a.listing = Cam.http_get("/v1/photos?storage=$st", "$dest/list-$st.json", 1)
+    a.listing_on = true
+}
+
+/// A shot counts as on the Mac when every file the current format would copy is there.
+fn App.refresh_saved(mut a: App) needs { std.sys.Fs } {
+    for i in 0..a.shots.len() {
+        let s = a.shots[i].clone()
+        let have = true
+        for f in s.files(a.format) { if !file_exists(dest_path(a.root, s, f)) { have = false } }
+        a.shots[i].saved = have
+    }
+}
+
+fn App.finish_listing(mut a: App) needs { Cam, std.sys.Fs } {
+    a.refresh_saved()
+    a.phase = .Ready
+    a.open_page(0)
+    let n = a.shots.len()
+    Cam.log("ready: $n shots")
+}
+
+/// Lists internal memory, then the card. An empty slot answers with an error, which just means no photos.
+fn App.step_listing(mut a: App) needs { Cam, std.sys.Fs } {
+    if !a.listing_on { a.start_listing(); return }
+    let st = Cam.http_state(a.listing)
+    if st == 0 { return }
+    let ix = 2 - a.storages.len()
+    let name = if ix == 0 { "in" } else { "sd1" }
+    a.listing_on = false
+    if st == 1 {
+        let cache = a.cache.clone()
+        let found = try {
+            parse_listing(std.sys.Fs.read_text("$cache/list-$name.json")?, name)?
+        } catch {
+            std.json.Bad { .. } => []
+            std.sys.IoError { .. } => []
+            std.Malformed { .. } => []
+        }
+        for s in move found { a.shots.push(move s) }
+        a.tries = 0
+    } else {
+        a.tries += 1
+        // The camera's web server takes a few seconds to come up after its Wi-Fi does.
+        if a.tries < 6 && a.shots.is_empty() && ix == 0 { return }
+        if ix == 0 { a.fail("Joined the camera's Wi-Fi, but it isn't answering. Try again."); return }
+    }
+    let _ = a.storages.pop() ?? ""
+    if a.storages.is_empty() { a.finish_listing() }
+}
+
+fn App.step_thumbs(mut a: App) needs { Cam } {
+    let loading: u64 = 0
+    for i in 0..a.thumbs.len() {
+        if a.thumbs[i].state != .Loading { continue }
+        let st = Cam.http_state(a.thumbs[i].req)
+        if st == 0 { loading += 1 }
+        if st == 1 { a.thumbs[i].state = .OnDisk }
+        if st < 0 { a.thumbs[i].state = .Failed }
+    }
+    // Copies matter more than previews, so previews wait while an import runs.
+    if a.active_jobs() > 0 { return }
+    for i in 0..a.thumbs.len() {
+        if loading >= MAX_THUMBS { return }
+        if a.thumbs[i].state != .Waiting { continue }
+        let s = a.shots[a.shot_at(a.page * PAGE + i)].clone()
+        a.thumbs[i].req = Cam.http_get(photo_url(s, s.preview_file(), true), a.thumbs[i].path, 0)
+        a.thumbs[i].state = .Loading
+        loading += 1
+    }
+}
+
+fn App.active_jobs(a: App) -> u64 {
+    let n: u64 = 0
+    for j in a.jobs { if j.state == .Waiting || j.state == .Running { n += 1 } }
+    n
+}
+
+fn App.count_jobs(a: App, want: JobState) -> u64 {
+    let n: u64 = 0
+    for j in a.jobs { if j.state == want { n += 1 } }
+    n
+}
+
+fn App.selected(a: App) -> u64 {
+    let n: u64 = 0
+    for s in a.shots { if s.selected { n += 1 } }
+    n
+}
+
+fn App.step_jobs(mut a: App) needs { Cam, std.sys.Fs } {
+    if a.active_jobs() == 0 { return }
+    let running: u64 = 0
+    let now: u64 = 0
+    for i in 0..a.jobs.len() {
+        if a.jobs[i].state != .Running { continue }
+        let st = Cam.http_state(a.jobs[i].req)
+        let got = Cam.http_got(a.jobs[i].req)
+        if st == 0 { running += 1; now += got }
+        if st == 1 { a.jobs[i].state = .Done; a.bytes_done += got }
+        if st < 0 {
+            a.jobs[i].tries += 1
+            a.jobs[i].state = if a.jobs[i].tries < MAX_TRIES { .Waiting } else { .Failed }
+        }
+    }
+    for i in 0..a.jobs.len() {
+        if running >= MAX_COPIES { break }
+        if a.jobs[i].state != .Waiting { continue }
+        a.jobs[i].req = Cam.http_get(a.jobs[i].url, a.jobs[i].dest, 0)
+        a.jobs[i].state = .Running
+        running += 1
+    }
+    a.bytes_now = now
+    if a.active_jobs() == 0 { a.finish_jobs() }
+}
+
+fn App.finish_jobs(mut a: App) needs { Cam, std.sys.Fs } {
+    a.refresh_saved()
+    for i in 0..a.shots.len() { if a.shots[i].saved { a.shots[i].selected = false } }
+    let done = a.count_jobs(.Done)
+    let failed = a.count_jobs(.Failed)
+    let size = megabytes(a.bytes_done)
+    a.note = if failed == 0 && done == 1 { "Copied 1 file ($size)" } else if failed == 0 { "Copied $done files ($size)" } else { "Copied $done files. $failed failed and are still selected." }
+    a.jobs.clear()
+    Cam.log(a.note)
+}
+
+fn App.start_import(mut a: App) needs { std.sys.Fs } {
+    a.jobs.clear()
+    a.bytes_done = 0
+    a.bytes_now = 0
+    let skipped: u64 = 0
+    for i in 0..a.shots.len() {
+        if !a.shots[i].selected { continue }
+        let s = a.shots[i].clone()
+        let queued = false
+        for f in s.files(a.format) {
+            let dest = dest_path(a.root, s, f)
+            if file_exists(dest) { continue } // never overwrite something already copied
+            a.jobs.push(Job { shot: i, url: photo_url(s, f, false), dest })
+            queued = true
+        }
+        if !queued { skipped += 1; a.shots[i].selected = false }
+    }
+    a.note = if a.jobs.is_empty() && skipped > 0 { "Those are already on your Mac" } else { "" }
+}
+
+/// Plugging the camera in opens it straight away; unplugging returns to the start.
+fn App.step_usb(mut a: App) needs { Cam } {
+    let st = Cam.usb_state()
+    if a.usb && st != 2 {
+        let copying = a.active_jobs() > 0
+        a.reset()
+        a.usb = false
+        Cam.use_usb(0)
+        a.phase = .Idle
+        if copying { a.fail("The camera was unplugged before the copy finished. Plug it back in and import again.") }
+        return
+    }
+    if st == 0 { a.usb_error = false }
+    if a.phase != .Idle && a.phase != .Failed { return }
+    if st < 0 && !a.usb_error { a.usb_error = true; a.error = cam_text(3); a.phase = .Failed }
+    if st == 2 {
+        a.reset()
+        a.usb = true
+        Cam.use_usb(1)
+        a.model = cam_text(0)
+        a.phase = .Reading
+    }
+}
+
+fn App.step_connection(mut a: App) needs { Cam, std.sys.Fs } {
+    match a.phase {
+        .Pairing => {
+            let st = Cam.ble_state()
+            if st < 0 { a.fail(cam_text(3)) }
+            if st == 4 { a.model = cam_text(0); Cam.ble_set_ap(1); a.ticks = 0; a.phase = .StartingWifi }
+        }
+        .StartingWifi => {
+            if Cam.ble_ap() == 1 { Cam.wifi_join(); a.phase = .JoiningWifi }
+            if a.ticks > 200 { a.fail("The camera didn't turn on its Wi-Fi. Close any menu on it and try again.") }
+        }
+        .JoiningWifi => {
+            let st = Cam.wifi_state()
+            if st < 0 { a.fail(cam_text(3)) }
+            if st == 2 { a.phase = .Reading }
+        }
+        .Reading => { if a.listing_on || a.tries == 0 || a.ticks % 10 == 0 { a.step_listing() } }
+        .Ready => { a.battery = if a.usb { -1 } else { Cam.ble_battery() }; a.step_jobs(); a.step_thumbs() }
+        .Leaving => {
+            // If Bluetooth dropped, the camera can't confirm, so stop waiting for it after 5 seconds.
+            if !a.fake && (Cam.ble_ap() == 0 || a.ticks > 50) && Cam.wifi_state() == 2 { Cam.wifi_leave() }
+            if a.fake || Cam.wifi_state() == 0 { Cam.ble_stop(); a.phase = .Idle }
+        }
+        _ => {}
+    }
+}
+
+fn App.reset(mut a: App) {
+    for t in a.thumbs { if t.state == .Shown { a.stale.push(t.image) } }
+    a.thumbs.clear()
+    a.shots.clear()
+    a.jobs.clear()
+    a.storages = ["sd1", "in"]
+    a.listing_on = false
+    a.tries = 0
+    a.ticks = 0
+    a.note = ""
+    a.error = ""
+}
+
+fn App.on(mut a: App, msg: Msg) needs { Cam, std.sys.Fs } {
+    match msg {
+        .Tick => { a.ticks += 1; if !a.fake { a.step_usb() }; a.step_connection() }
+        .Connect => {
+            a.reset()
+            if a.fake { a.model = "RICOH GR (simulated)"; a.phase = .Reading } else { Cam.ble_start(); a.phase = .Pairing }
+        }
+        .Disconnect => {
+            a.reset()
+            a.phase = .Leaving
+            if !a.fake { Cam.ble_set_ap(0) }
+        }
+        .Toggle { at } => { if a.active_jobs() == 0 { a.shots[at].selected = !a.shots[at].selected } }
+        .SelectNew => { for i in 0..a.shots.len() { a.shots[i].selected = !a.shots[i].saved } }
+        .SelectNone => { for i in 0..a.shots.len() { a.shots[i].selected = false } }
+        .PickFormat { ix } => { a.format = if ix == 0 { .Both } else if ix == 1 { .Jpeg } else { .Raw }; a.refresh_saved() }
+        .Import => a.start_import()
+        .Cancel => a.jobs.retain { j => j.state != .Waiting } // files already in flight finish
+        .Reveal => { let _ = std.sys.Fs.make_dir_all(a.root) ?? (); Cam.reveal(a.root) }
+        .PrevPage => { if a.page > 0 { a.open_page(a.page - 1) } }
+        .NextPage => { if a.page + 1 < a.pages() { a.open_page(a.page + 1) } }
+    }
+}
+
+// ------------------------------------------------------------------ Drawing
+
+const THEME: ui.tokens.Theme = .Dark
+
+fn rgb(c: u32) -> ui.Color { ui.Color.from_rgb(c, 1.0) }
+
+fn type_style(size: f32, face: u8, color: u32) -> ui.Style {
+    ui.Style { font: ui.Font.sized(size, face), color: .Some(rgb(color)) }
+}
+
+fn draw_welcome(a: App, mut v: ui.View<Msg>) {
+    let title = v.style(type_style(22.0, ui.FACE_MEDIUM, 0xf2f2f2u32))
+    let body = v.style(type_style(13.0, ui.FACE_REGULAR, 0x9a9a9au32))
+    let warn = v.style(type_style(13.0, ui.FACE_REGULAR, 0xff8a7au32))
+    let busy = a.phase != .Idle && a.phase != .Failed
+    let head = match a.phase {
+        .Pairing => "Looking for your GR"
+        .StartingWifi => "Turning on the camera's Wi-Fi"
+        .JoiningWifi => "Joining the camera's Wi-Fi"
+        .Reading => "Reading photos"
+        .Leaving => "Reconnecting your usual Wi-Fi"
+        .Failed => "Couldn't connect"
+        _ => "Connect your GR"
+    }
+    let detail = match a.phase {
+        .Pairing => "Turn the camera on. The first time, start pairing in its menu and accept it on both."
+        .Failed => a.error
+        .Idle => "Plug it in with a USB-C cable and your photos appear here. Without a cable, your Mac joins the camera's Wi-Fi while you copy, so the internet drops until you disconnect."
+        _ => "This takes a few seconds."
+    }
+    v.col("welcome", ui.Box { h: .Fill, gap: 14.0, align: .Center, justify: .Center }) { mut v =>
+        if busy { ui.kit.spinner(mut v, "spin", 26.0, rgb(0xf2f2f2u32)) }
+        v.text_box("head", head, .Hug, .Hug, title)
+        for line in detail.replace(". ", ".\n").lines() {
+            v.text_box(line, line, .Hug, .Hug, if a.phase == .Failed { warn } else { body })
+        }
+        if !busy {
+            ui.kit.button(mut v, "connect", if a.phase == .Failed { "Try again" } else { "Connect without a cable" },
+                ui.kit.ButtonStyle { kind: .Primary, size: .Lg }, THEME, Msg.Connect)
+        }
+    }
+}
+
+fn draw_tile(a: App, mut v: ui.View<Msg>, i: u64, w: f32) {
+    let at = a.shot_at(a.page * PAGE + i)
+    let s = a.shots[at]
+    let h = w * 2.0 / 3.0
+    let edge = if s.selected { 0xff5a45u32 } else { 0x2a2a2au32 }
+    let frame = v.style(ui.Style { radius: 6.0, clip_children: true, bg: .Some(rgb(0x1c1c1cu32)), border_w: 2.0, border: .Some(rgb(edge)) })
+    let name = v.style(type_style(11.0, ui.FACE_REGULAR, 0xc8c8c8u32))
+    let meta = v.style(type_style(11.0, ui.FACE_REGULAR, if s.saved { 0x6fcf97u32 } else { 0x808080u32 }))
+    v.col_ix(i, ui.Box { w: .Fixed(w), gap: 5.0 }) { mut v =>
+        v.stack("pic", ui.Box { w: .Fixed(w), h: .Fixed(h), style: frame }) { mut v =>
+            let t = a.thumbs[i]
+            if t.state == .Shown { v.image("img", ui.Size { w, h }, t.image) }
+        }
+        v.on_click(Msg.Toggle { at })
+        v.row("cap", ui.Box { justify: .SpaceBetween }) { mut v =>
+            v.text_box("name", s.base, .Hug, .Hug, name)
+            v.text_box("kind", if s.saved { "On Mac" } else { s.kind_label() }, .Hug, .Hug, meta)
+        }
+    }
+}
+
+fn draw_library(a: App, mut v: ui.View<Msg>) {
+    let title = v.style(type_style(15.0, ui.FACE_MEDIUM, 0xf2f2f2u32))
+    let dim = v.style(type_style(12.0, ui.FACE_REGULAR, 0x9a9a9au32))
+    let total = a.shots.len()
+    let picked = a.selected()
+    let active = a.active_jobs()
+    let plain = ui.kit.ButtonStyle {}
+    v.row("bar", ui.Box { gap: 10.0, align: .Center, pad: ui.Insets.xy(18.0, 12.0) }) { mut v =>
+        v.col("who", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+            v.text("model", a.model, title)
+            let b = a.battery
+            v.text("count", if a.usb { "$total shots, connected by USB" } else if b >= 0 { "$total shots, battery $b%" } else { "$total shots" }, dim)
+        }
+        let fmt: u64 = match a.format { .Both => 0, .Jpeg => 1, .Raw => 2 }
+        ui.kit.segments(mut v, "format", ["Both", "JPEG", "RAW"], fmt, 190.0, THEME, |ix| Msg.PickFormat { ix })
+        if !a.usb { ui.kit.button(mut v, "off", "Disconnect", plain, THEME, Msg.Disconnect) }
+    }
+    v.scroll("grid", ui.Box { h: .Fill, pad: ui.Insets.xy(18.0, 4.0) }) { mut v =>
+        let gap: f32 = 12.0
+        let w = (v.width() - 36.0 - gap * 4.0) / 5.0
+        v.col("rows", ui.Box { gap: 14.0 }) { mut v =>
+            if total == 0 { v.text("none", "No photos on this camera.", dim) }
+            let rows = (a.thumbs.len() + COLS - 1) / COLS
+            for r in 0..rows {
+                v.row_ix(r, ui.Box { gap }) { mut v =>
+                    for i in r * COLS..std.num.min((r + 1) * COLS, a.thumbs.len()) { draw_tile(a, mut v, i, w) }
+                }
+            }
+        }
+    }
+    v.row("foot", ui.Box { gap: 10.0, align: .Center, pad: ui.Insets.xy(18.0, 12.0) }) { mut v =>
+        if active > 0 {
+            let all = a.jobs.len()
+            let done = all - active
+            let size = megabytes(a.bytes_done + a.bytes_now)
+            v.text_box("prog", "Copying $done of $all, $size", .Fill, .Hug, dim)
+            ui.kit.progress_bar(mut v, "bar", done.to_f64().to_f32() / all.to_f64().to_f32(), 220.0, THEME)
+            ui.kit.button(mut v, "cancel", "Cancel", plain, THEME, Msg.Cancel)
+        } else {
+            ui.kit.button(mut v, "new", "Select new", plain, THEME, Msg.SelectNew)
+            if picked > 0 { ui.kit.button(mut v, "clear", "Clear", plain, THEME, Msg.SelectNone) }
+            v.text_box("note", a.note, .Fill, .Hug, dim)
+            if a.pages() > 1 {
+                let here = a.page + 1
+                let pages = a.pages()
+                ui.kit.button(mut v, "prev", "Newer", ui.kit.ButtonStyle { disabled: a.page == 0 }, THEME, Msg.PrevPage)
+                v.text_box("page", "$here / $pages", .Hug, .Hug, dim)
+                ui.kit.button(mut v, "next", "Older", ui.kit.ButtonStyle { disabled: here == pages }, THEME, Msg.NextPage)
+            }
+            ui.kit.button(mut v, "reveal", "Show in Finder", plain, THEME, Msg.Reveal)
+            ui.kit.button(mut v, "import", if picked == 0 { "Import" } else { "Import $picked" }, ui.kit.ButtonStyle { kind: .Primary, disabled: picked == 0 }, THEME, Msg.Import)
+        }
+    }
+}
+
+fn draw(a: App, mut v: ui.View<Msg>) {
+    let bg = v.style(ui.Style { bg: .Some(rgb(0x121212u32)) })
+    v.col("root", ui.Box { h: .Fill, style: bg }) { mut v =>
+        if a.phase == .Ready { draw_library(a, mut v) } else { draw_welcome(a, mut v) }
+    }
+}
+
+// ------------------------------------------------------------------ Loop
+
+fn upload_thumbs(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut pixels: Vec<u8>) needs { Cam, ui.WindowHost } {
+    if a.stale.is_empty() && !(a.thumbs.any { t => t.state == .OnDisk }) { return }
+    r.with_window(ui.app.MAIN, |mut sh| {
+        for id in a.stale { sh.release_image(id) }
+        a.stale.clear()
+        for i in 0..a.thumbs.len() {
+            if a.thumbs[i].state != .OnDisk { continue }
+            let ok = Cam.thumb(a.thumbs[i].path, mut pixels, THUMB_W.to_u32(), THUMB_H.to_u32()) == 1
+            let image = if ok { sh.upload_image(pixels.view_of(), THUMB_W, THUMB_H) } else { ui.ImageId.none() }
+            a.thumbs[i].image = image
+            a.thumbs[i].state = if image.is_none() { .Failed } else { .Shown }
+        }
+    })
+    r.invalidate(ui.app.MAIN)
+}
+
+/// GR_AUTOTEST drives the real app end to end: connect, copy the newest shot, disconnect, quit.
+fn autotest(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut step: u64) needs { Cam, std.sys.Fs, ui.WindowHost } {
+    let shot = "/tmp/gr-autotest-$step.png"
+    if step == 0 {
+        if a.usb { step = 1 } else if a.fake || a.ticks > 150 { a.on(.Connect); step = 1 } // 15s to find a cable
+        return
+    }
+    if a.phase == .Failed {
+        if a.ticks % 10 == 0 { r.with_window(ui.app.MAIN, |mut sh| { let _ = sh.screenshot("/tmp/gr-autotest-fail.png") }); a.quit = true }
+        return
+    }
+    if step == 1 && a.phase == .Ready && !(a.thumbs.any { t => t.state == .Waiting || t.state == .Loading || t.state == .OnDisk }) {
+        let n: u64 = if a.fake || a.usb { 6 } else { 1 }
+        for pos in 0..std.num.min(n, a.shots.len()) { let at = a.shot_at(pos); a.on(Msg.Toggle { at }) }
+        step = 2
+        return
+    }
+    if step == 2 && a.ticks % 10 == 0 { r.with_window(ui.app.MAIN, |mut sh| { let _ = sh.screenshot(shot) }); a.on(.Import); step = 3; return }
+    if step == 3 && a.active_jobs() == 0 { step = 4; return }
+    if step == 4 && a.ticks % 10 == 0 { r.with_window(ui.app.MAIN, |mut sh| { let _ = sh.screenshot(shot) }); if !a.usb { a.on(.Disconnect) }; step = 5; return }
+    if step == 5 && (a.phase == .Idle || a.usb) { a.quit = true }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, ui.WindowHost, Cam } {
+        let home = std.os.env("HOME") ?? "/tmp"
+        Cam.init()
+        let a = App { root: "$home/Pictures/Ricoh GR", cache: "$home/Library/Caches/gr-transfer", fake: Cam.is_fake() == 1 }
+        if a.fake { a.root = "/tmp/gr-fake/out"; a.cache = "/tmp/gr-fake/cache" }
+        let _ = std.sys.Fs.make_dir_all(a.cache) ?? ()
+        let test_mode = Cam.is_autotest() == 1
+        let step: u64 = 0
+        let pixels: Vec<u8> = Vec.filled(THUMB_W * THUMB_H * 4, 0u8)
+        let r = ui.app.Runner.open<ui.app.Main, Msg>()
+        defer r.close()
+        loop {
+            let more = r.next(
+                mut a,
+                |_a, mut sh| {
+                    sh.window(ui.app.MAIN, "GR Transfer", 980.0, 700.0)
+                    sh.every("tick", std.time.millis(100), Msg.Tick)
+                },
+                |_w, a, mut v| draw(a, mut v),
+                |mut a, move m, mut _c| a.on(m),
+            )
+            if !more || a.quit { break }
+            upload_thumbs(mut r, mut a, mut pixels)
+            if test_mode { autotest(mut r, mut a, mut step) }
+        }
+        Cam.shutdown()
+        if a.phase == .Failed { 1u8 } else { 0u8 }
+    }
+}

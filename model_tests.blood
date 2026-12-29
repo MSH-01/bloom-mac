@@ -1,0 +1,39 @@
+namespace gr_transfer
+
+test "listing pairs raw and jpeg, and skips junk" {
+    let j = r#"{"errCode":200,"dirs":[{"name":"100RICOH","files":["R0000001.DNG","R0000001.JPG","R0000002.JPG","R0000003.MOV","notes.txt","../x.JPG"]},{"name":"../etc","files":["R1.JPG"]}]}"#
+    let s = parse_listing(j, "sd1")?
+    assert s.len() == 3
+    assert s[0].raw == "R0000001.DNG" && s[0].jpg == "R0000001.JPG"
+    assert s[0].kind_label() == "RAW+JPG"
+    assert s[1].raw == "" && s[2].movie == "R0000003.MOV"
+}
+
+test "same name in two folders stays two shots" {
+    let j = r#"{"dirs":[{"name":"100RICOH","files":["R1.JPG"]},{"name":"101RICOH","files":["R1.DNG"]}]}"#
+    assert parse_listing(j, "sd1")?.len() == 2
+}
+
+test "format picks files but never drops a shot" {
+    let both = Shot { storage: "sd1", dir: "100RICOH", base: "R1", jpg: "R1.JPG", raw: "R1.DNG" }
+    assert both.files(.Both).len() == 2
+    assert both.files(.Jpeg) == ["R1.JPG"]
+    assert both.files(.Raw) == ["R1.DNG"]
+    let only = Shot { storage: "sd1", dir: "100RICOH", base: "R2", jpg: "R2.JPG" }
+    assert only.files(.Raw) == ["R2.JPG"]
+}
+
+test "paths keep card and internal memory apart" {
+    let card = Shot { storage: "sd1", dir: "100RICOH", base: "R1", jpg: "R1.JPG" }
+    let inner = Shot { storage: "in", dir: "100RICOH", base: "R1", jpg: "R1.JPG" }
+    assert dest_path("/p", card, "R1.JPG") == "/p/100RICOH/R1.JPG"
+    assert dest_path("/p", inner, "R1.JPG") == "/p/Internal/100RICOH/R1.JPG"
+    assert photo_url(inner, "R1.JPG", true) == "/v1/photos/100RICOH/R1.JPG?storage=in&size=thumb"
+    assert megabytes(12_345_678) == "12.3 MB"
+}
+
+test "bad json is an error, empty camera is not" {
+    let bad = try { parse_listing("nope", "in")?; false } catch { std.json.Bad { .. } => true }
+    assert bad
+    assert parse_listing(r#"{"errCode":200}"#, "in")?.is_empty()
+}
