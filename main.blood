@@ -416,7 +416,7 @@ fn App.on(mut a: App, msg: Msg) needs { Cam, Dark, std.sys.Fs } {
             a.lab.note = a.problem.clone()
         }
         .Resize { w, h, scale } => a.lab.resize(w, h, scale)
-        .DevelopFresh => { a.in_lab = true; a.lab.open(); a.lab.pick(a.fresh) }
+        .DevelopFresh => { a.in_lab = true; a.lab.open(); a.lab.show_all(); a.lab.pick(a.fresh) }
         .RevealLab => { let dir = a.lab.out.clone(); std.sys.Fs.make_dir_all(dir) ?? (); Cam.reveal(dir) }
         .Tick => { a.ticks += 1; a.lab.autosave(); if !a.fake { a.step_usb() }; a.step_connection() }
         .Connect => {
@@ -569,7 +569,7 @@ fn draw(a: App, mut v: ui.View<Msg>) {
         let b = a.battery
         let picked = a.selected()
         let note = if !ready { "" } else if a.usb { "$n shots, USB" } else if b >= 0 { "$n shots, battery $b%" } else { "$n shots" }
-        toolbar(mut v, false, if ready { a.model } else { "" }, note) { mut v =>
+        toolbar(mut v, false, if ready { a.model } else { "" }, note, |mut _v| ()) { mut v =>
             if ready {
                 tool(mut v, "folder", "In Finder", false, false, Msg.Reveal)
                 if !a.usb { tool(mut v, "wifi.slash", "Disconnect", false, false, Msg.Disconnect) }
@@ -640,9 +640,46 @@ fn sizetest(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut step: u64) n
     r.invalidate(ui.app.MAIN)
 }
 
+/// The library half of the lab test (GR_LABTEST=library), on a throwaway roll in /tmp/gr-roll.
+fn librarytest(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut step: u64) needs { Cam, Dark, std.sys.Fs, ui.WindowHost } {
+    if a.lab.busy() { a.ticks = 0; return }
+    if a.ticks < 4 { return }
+    let shot = "/tmp/gr-lab-$step.png"
+    r.with_window(ui.app.MAIN, |mut sh| { let _ = sh.screenshot(shot) })
+    let n = a.lab.photos.len()
+    if step == 30 {
+        a.on(lab_msg(LabMsg.MarkAll))
+        a.on(lab_msg(LabMsg.Film { ix: 1 }))
+        a.on(lab_msg(LabMsg.Click { at: 1, cmd: false, shift: false }))
+        a.on(lab_msg(LabMsg.Click { at: 4, cmd: true, shift: false }))
+        a.on(lab_msg(LabMsg.Favourite))
+        a.on(lab_msg(LabMsg.Grid))
+    }
+    if step == 31 { a.on(lab_msg(LabMsg.Remove)) }
+    if step == 32 {
+        if n != a.lab.files.len() - 2 { Cam.log("failed: removed photos still show") }
+        a.on(lab_msg(LabMsg.Filter { ix: 1 }))
+    }
+    if step == 33 { a.on(lab_msg(LabMsg.Filter { ix: 3 })) }
+    if step == 34 { a.on(lab_msg(LabMsg.Click { at: 0, cmd: false, shift: false })); a.on(lab_msg(LabMsg.Trash)) }
+    if step == 35 {
+        let path = a.lab.photos[a.lab.focus].path.clone()
+        if !file_exists(path) { Cam.log("failed: trashed without being asked twice") }
+        a.on(lab_msg(LabMsg.Trash))
+        if file_exists(path) { Cam.log("failed: the file is still there") }
+    }
+    if step == 36 { a.on(lab_msg(LabMsg.Remove)); a.on(lab_msg(LabMsg.Filter { ix: 0 })) }
+    if step == 37 { a.on(lab_msg(LabMsg.Open { at: 2 })) }
+    if step == 38 { a.quit = true }
+    step += 1
+    a.ticks = 0
+    r.invalidate(ui.app.MAIN)
+}
+
 /// GR_LABTEST walks the Film Lab with the photos already on this Mac and saves a picture of each step.
 fn labtest(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut step: u64) needs { Cam, Dark, std.sys.Fs, ui.WindowHost } {
     if step == 0 { a.on(Msg.Tab { ix: 1 }); step = 1; return }
+    if step >= 30 { librarytest(mut r, mut a, mut step); return }
     if a.lab.busy() || a.leaving { a.ticks = 0; return }
     if a.ticks < 4 { return }
     let shot = "/tmp/gr-lab-$step.png"
@@ -715,12 +752,13 @@ pub fn main() -> u8 {
         let home = std.os.env("HOME") ?? "/tmp"
         Cam.init()
         let a = App { root: "$home/Pictures/Ricoh GR", cache: "$home/Library/Caches/gr-transfer", fake: Cam.is_fake() == 1, lab: Lab.new("$home/Pictures/Ricoh GR",
-            if Cam.is_labtest() == 1 || Cam.is_sizetest() == 1 { "/tmp/gr-labtest" } else { "$home/Library/Application Support/gr-transfer" },
-            if Cam.is_labtest() == 1 || Cam.is_sizetest() == 1 { "/tmp/gr-labtest/out" } else { "$home/Pictures/Ricoh GR/Film Lab" }) }
+            if Cam.is_labtest() > 0 || Cam.is_sizetest() == 1 { "/tmp/gr-labtest" } else { "$home/Library/Application Support/gr-transfer" },
+            if Cam.is_labtest() > 0 || Cam.is_sizetest() == 1 { "/tmp/gr-labtest/out" } else { "$home/Pictures/Ricoh GR/Film Lab" }) }
         if a.fake { a.root = "/tmp/gr-fake/out"; a.cache = "/tmp/gr-fake/cache" }
         let _ = std.sys.Fs.make_dir_all(a.cache) ?? ()
         let test_mode = Cam.is_autotest() == 1
-        let step: u64 = 0
+        let step: u64 = if Cam.is_labtest() == 2 { 30 } else { 0 }
+        if step == 30 { a.lab.root = "/tmp/gr-roll"; a.on(Msg.Tab { ix: 1 }) }
         let pixels: Vec<u8> = Vec.filled(PIXELS, 0u8)
         let small = Cam.is_small() == 1
         let menu_done = false
@@ -752,7 +790,7 @@ pub fn main() -> u8 {
             } else { a.lab.step_batch() }
             if test_mode { autotest(mut r, mut a, mut step) }
             if Cam.is_sizetest() == 1 { sizetest(mut r, mut a, mut step) }
-            if Cam.is_labtest() == 1 { labtest(mut r, mut a, mut step) }
+            if Cam.is_labtest() > 0 { labtest(mut r, mut a, mut step) }
         }
         a.lab.save()
         a.lab.finish_current()

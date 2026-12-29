@@ -12,6 +12,7 @@ extern service Dark {
     fn export(path: [u8], dest: [u8], film: [u8], p: [f32], geo: [f32]) -> u32 = "lab_export"
     fn histogram(mut out: [u8], w: u32, h: u32) -> i32 = "lab_histogram"
     fn info(path: [u8], mut out: [u8]) -> u64 = "lab_info"
+    fn trash(path: [u8]) -> i32 = "lab_trash"
     fn pick_folder(mut out: [u8]) -> u64 = "lab_pick_folder"
 }
 
@@ -19,6 +20,7 @@ const ZOOM_W: f32 = 4200.0
 const ZOOM_H: f32 = 2800.0
 const PIXELS: u64 = 4200 * 2800 * 4 // room for the largest zoomed view or 3200-pixel preview
 const CELL: f32 = 112.0 // filmstrip tile and its gap
+const GRID_PAGE: u64 = 80
 const HIST_W: u64 = 496
 const HIST_H: u64 = 160
 const SETTLE: u64 = 12 // ticks of stillness before the small pictures catch up with a slider
@@ -29,6 +31,7 @@ const SETTLE: u64 = 12 // ticks of stillness before the small pictures catch up 
 pub enum LabMsg {
     Click { at: u64, cmd: bool, shift: bool }, MarkAll, Step { by: i64 }, Family { ix: u64 }, Film { ix: u64 }, NoFilm
     Set { knob: Knob, value: f32 }, Home { knob: Knob }, Paper { ix: u64 }, Format { ix: u64 }, ResetPart { ix: u64 }, Fold { ix: u64 }
+    Favourite, Remove, Trash, TrashNo, Filter { ix: u64 }, Order, Grid, GridPage { by: i64 }, Open { at: u64 }
     Before, Zoom, Full, Undo, Redo, Scroll { by: f32 }
     Drag { kind: ui.DragKind, x: f32, y: f32, dx: f32, dy: f32 }, Stop, AddFolder
     Crop, CropCancel, CropReset, CropFlip, CropRatio { ix: u64 }, CropAngle { value: f32 }, CropDrag { kind: ui.DragKind, x: f32, y: f32, dx: f32, dy: f32, near_x: f32, near_y: f32 }
@@ -42,13 +45,18 @@ pub struct Tile { again: bool = false, state: TileState = .Stale, req: u32 = 0, 
 
 pub fn Tile.empty() -> Tile { Tile { image: ui.ImageId.none() } }
 
-pub struct Photo { path: str, name: str, raw: bool, look: Look, marked: bool = false, tile: Tile }
+pub struct Photo { path: str, name: str, raw: bool, look: Look, marked: bool = false, fav: bool = false, tile: Tile }
 
 @derive(std.Json) pub struct SavedLook { path: str, look: Look }
-@derive(std.Json) pub struct SavedLab { folders: Vec<str> = [], looks: Vec<SavedLook> = [], sizes: Vec<u64> = [], border: u64 = 0, out: str = "" }
+@derive(std.Json) pub struct SavedLab { folders: Vec<str> = [], looks: Vec<SavedLook> = [], sizes: Vec<u64> = [], border: u64 = 0, out: str = "", favourites: Vec<str> = [], removed: Vec<str> = [], oldest_first: bool = false }
 
-/// What a group of photos looked like before one edit.
-pub struct Undo { looks: Vec<SavedLook> }
+/// Where a photo stood in the library.
+pub struct Flag { path: str, fav: bool, gone: bool }
+
+/// What a group of photos looked like, or where they stood, before one change.
+pub struct Undo { looks: Vec<SavedLook>, flags: Vec<Flag> = [] }
+
+pub const FILTERS: [str; 4] = ["All", "Favourites", "Edited", "Removed"]
 
 pub struct Batch { path: str, name: str, look: Look, size: u64, border: u64, req: u32 = 0, running: bool = false }
 
@@ -60,6 +68,14 @@ pub struct Lab {
     store: str
     folders: Vec<str> = []
     looks: Map<str, Look>
+    files: Vec<str> = [] // everything found, whatever the filter shows
+    favs: Set<str>
+    gone: Set<str> // taken off the roll; the files are untouched
+    filter: u64 = 0
+    oldest_first: bool = false
+    grid: bool = false
+    grid_page: u64 = 0
+    trashing: bool = false // waiting for the second click
     photos: Vec<Photo> = []
     focus: u64 = 0
     first: u64 = 0 // leftmost photo in the filmstrip
@@ -123,7 +139,7 @@ const FAMILIES: [str; 4] = ["Colour negative", "Slide", "Cinema", "Black and whi
 
 pub fn Lab.new(root: str, store: str, out: str) -> Lab {
     let pack = Pack { cmf: [], primaries: [], d55: [], tungsten: [], d50: [], projector: [], enlarger: [], films: [], papers: [] }
-    Lab { pack, root: root.clone(), store: store.clone(), looks: Map.new(), main: Tile.empty(), out: out.clone(), hist: ui.ImageId.none() }
+    Lab { pack, root: root.clone(), store: store.clone(), looks: Map.new(), favs: Set.new(), gone: Set.new(), main: Tile.empty(), out: out.clone(), hist: ui.ImageId.none() }
 }
 
 /// Loads the film data and saved looks the first time the Lab is opened.
@@ -147,6 +163,9 @@ pub fn Lab.open(mut l: Lab) needs { Dark, std.sys.Fs } {
         l.folders = saved.folders.clone()
         if !saved.sizes.is_empty() { for i in 0..SIZES { l.sizes[i] = saved.sizes.contains(i) } }
         l.border = saved.border
+        l.oldest_first = saved.oldest_first
+        for p in saved.favourites { l.favs.insert(p.clone()) }
+        for p in saved.removed { l.gone.insert(p.clone()) }
         if !saved.out.is_empty() { l.out = saved.out.clone() }
         for s in saved.looks { l.looks.insert(s.path.clone(), s.look.clone()) }
         l.ready = true
@@ -206,6 +225,9 @@ pub fn Lab.save(mut l: Lab) needs { std.sys.Fs } {
     let out = SavedLab { folders: l.folders.clone(), border: l.border, out: l.out.clone() }
     for i in 0..SIZES { if l.sizes[i] { out.sizes.push(i) } }
     l.looks.for_each { path, look => if look != (Look {}) { out.looks.push(SavedLook { path: path.clone(), look: look.clone() }) } }
+    out.oldest_first = l.oldest_first
+    for p in l.favs.items_view() { out.favourites.push(p.clone()) }
+    for p in l.gone.items_view() { out.removed.push(p.clone()) }
     let store = l.store
     let ok = try {
         std.sys.Fs.make_dir_all(store)?
@@ -237,7 +259,7 @@ fn stem(path: str) -> str {
     name[0..name.len() - (if name.ends_with(".jpeg") || name.ends_with(".HEIC") || name.ends_with(".heic") { 5 } else { 4 })].clone()
 }
 
-/// Newest first. When a RAW and a JPEG share a name, only the RAW is listed: it holds the real light.
+/// Finds every photo. When a RAW and a JPEG share a name, only the RAW is listed: it holds the real light.
 fn Lab.scan(mut l: Lab) needs { std.sys.Fs } {
     let found: Vec<str> = []
     collect(l.root, 4, mut found)
@@ -247,24 +269,111 @@ fn Lab.scan(mut l: Lab) needs { std.sys.Fs } {
     found.retain { f => once.insert(f.clone()) } // an added folder may sit inside another
     let raws: Set<str> = Set.new()
     for f in found { if photo_kind(f) == 2 { raws.insert(f[0..f.len() - 4].clone()) } }
+    found.retain { f => photo_kind(f) == 2 || !raws.contains(f[0..f.len() - 4].clone()) }
+    l.files = move found
+    // A removed photo deleted elsewhere must not hide a new one that later takes its name.
+    let here: Set<str> = Set.new()
+    for f in l.files { here.insert(f.clone()) }
+    let ended: Vec<str> = []
+    for p in l.gone.items_view() { if !here.contains(p) { ended.push(p.clone()) } }
+    for p in ended {
+        let folder = std.path.parent(p) ?? "/"
+        if (std.sys.Fs.exists(folder) ?? false) && !(std.sys.Fs.exists(p) ?? true) { l.gone.remove(p); l.unsaved = true }
+    }
+    l.relist()
+}
+
+fn Lab.shows(l: Lab, path: str) -> bool {
+    let gone = l.gone.contains(path)
+    match l.filter {
+        1 => !gone && l.favs.contains(path)
+        2 => { if gone { return false }; if l.looks.get_view(path) is .Some(k) { k != (Look {}) } else { false } }
+        3 => gone
+        _ => !gone
+    }
+}
+
+pub fn Lab.count(l: Lab, filter: u64) -> u64 {
+    let n: u64 = 0
+    for f in l.files {
+        let gone = l.gone.contains(f)
+        let yes = match filter {
+            1 => !gone && l.favs.contains(f)
+            2 => { if gone { false } else if l.looks.get_view(f) is .Some(k) { k != (Look {}) } else { false } }
+            3 => gone
+            _ => !gone
+        }
+        if yes { n += 1 }
+    }
+    n
+}
+
+/// Rebuilds the roll for the current filter and order, keeping pictures, selection and place where it can.
+fn Lab.relist(mut l: Lab) {
     let keep = if l.focus < l.photos.len() { l.photos[l.focus].path.clone() } else { "" }
+    let place = l.focus
     let old = std.mem.take(mut l.photos)
     let have: Map<str, u64> = Map.new()
     for i in 0..old.len() { have.insert(old[i].path.clone(), i) }
     let reused: Set<str> = Set.new()
-    l.focus = 0
-    for f in found {
-        if photo_kind(f) == 1 && raws.contains(f[0..f.len() - 4]) { continue }
+    let found = false
+    let total = l.files.len()
+    for n in 0..total {
+        let f = l.files[if l.oldest_first { total - 1 - n } else { n }].clone()
+        if !l.shows(f) { continue }
         let tile = Tile.empty()
         let marked = false
         if have.lookup(f) is .Some(i) { tile = old[i].tile; marked = old[i].marked; reused.insert(f.clone()) }
-        if f == keep { l.focus = l.photos.len() }
-        l.photos.push(Photo { path: f.clone(), name: stem(f), raw: photo_kind(f) == 2, look: l.looks.lookup(f) ?? Look {}, marked, tile })
+        if f == keep { l.focus = l.photos.len(); found = true }
+        let fav = l.favs.contains(f)
+        l.photos.push(Photo { path: f.clone(), name: stem(f), raw: photo_kind(f) == 2, look: l.looks.lookup(f) ?? Look {}, marked, fav, tile })
     }
-    for p in old { if !reused.contains(p.path) && !p.tile.image.is_none() { l.stale.push(p.tile.image) } }
+    for p in old {
+        if reused.contains(p.path) { continue }
+        if p.tile.state == .Loading { l.dropped.push(p.tile.req) }
+        if !p.tile.image.is_none() { l.stale.push(p.tile.image) }
+    }
+    if !found { l.focus = if l.photos.is_empty() { 0 } else { std.num.min(place, l.photos.len() - 1) } }
     l.show_focus()
-    if !l.photos.is_empty() && !(l.photos.any { p => p.marked }) { l.photos[l.focus].marked = true }
+    if !l.photos.is_empty() && !l.photos[l.focus].marked { for i in 0..l.photos.len() { l.photos[i].marked = i == l.focus } }
+    l.trashing = false
     l.refresh_focus()
+}
+
+pub fn Lab.show_all(mut l: Lab) { if l.filter != 0 { l.filter = 0; l.relist() } }
+
+/// Changes where the selected photos stand, as one undoable step.
+fn Lab.flag(mut l: Lab, change: |mut Flag| -> ()) {
+    let was: Vec<Flag> = []
+    for p in l.photos {
+        if !p.marked { continue }
+        let now = Flag { path: p.path.clone(), fav: l.favs.contains(p.path), gone: l.gone.contains(p.path) }
+        was.push(Flag { path: p.path.clone(), fav: now.fav, gone: now.gone })
+        change(mut now)
+        l.put_flag(now)
+    }
+    l.undo.push(Undo { looks: [], flags: move was })
+    l.trim_undo()
+    l.redo.clear()
+    l.unsaved = true
+    l.relist()
+}
+
+/// Drops trashed photos from the history; their files can't be brought back by undo.
+fn forget(mut steps: Vec<Undo>, moved: Set<str>) {
+    let old = std.mem.take(mut steps)
+    for u in move old {
+        let looks: Vec<SavedLook> = []
+        let flags: Vec<Flag> = []
+        for k in u.looks { if !moved.contains(k.path) { looks.push(SavedLook { path: k.path.clone(), look: k.look.clone() }) } }
+        for f in u.flags { if !moved.contains(f.path) { flags.push(Flag { path: f.path.clone(), fav: f.fav, gone: f.gone }) } }
+        if !looks.is_empty() || !flags.is_empty() { steps.push(Undo { looks, flags }) }
+    }
+}
+
+fn Lab.put_flag(mut l: Lab, f: Flag) {
+    let _ = if f.fav { l.favs.insert(f.path.clone()) } else { l.favs.remove(f.path) }
+    let _ = if f.gone { l.gone.insert(f.path.clone()) } else { l.gone.remove(f.path) }
 }
 
 fn Lab.refresh_focus(mut l: Lab) {
@@ -299,11 +408,15 @@ pub fn Lab.marked(l: Lab) -> u64 {
 }
 
 pub fn Lab.busy(l: Lab) -> bool {
+    if l.photos.is_empty() { return l.main_busy || !l.batch.is_empty() || !l.stale.is_empty() }
     l.main_dirty || l.main_busy || l.settle > 0 || l.resized > 0 || !l.batch.is_empty()
         || l.tiles_due()
 }
 
-fn Lab.on_strip(l: Lab, i: u64) -> bool { i >= l.first && i < l.first + l.fit() + 4 }
+fn Lab.on_strip(l: Lab, i: u64) -> bool {
+    if l.grid { return i / GRID_PAGE == l.grid_page }
+    i >= l.first && i < l.first + l.fit() + 4
+}
 
 /// Small pictures still to come, counting only those on screen.
 fn Lab.tiles_due(l: Lab) -> bool {
@@ -389,16 +502,22 @@ fn Lab.restore(mut l: Lab, step: Undo) -> Undo {
     let where: Map<str, u64> = Map.new()
     for i in 0..l.photos.len() { where.insert(l.photos[i].path.clone(), i) }
     for s in step.looks {
+        was.push(SavedLook { path: s.path.clone(), look: l.looks.lookup(s.path) ?? Look {} })
         if where.lookup(s.path) is .Some(i) {
-            was.push(SavedLook { path: s.path.clone(), look: l.photos[i].look.clone() })
             l.photos[i].look = s.look.clone()
             l.outdate_photo(i)
         }
         l.looks.insert(s.path.clone(), s.look.clone())
     }
+    let flags: Vec<Flag> = []
+    for f in step.flags {
+        flags.push(Flag { path: f.path.clone(), fav: l.favs.contains(f.path), gone: l.gone.contains(f.path) })
+        l.put_flag(f)
+    }
     l.editing = 0
     l.edited()
-    Undo { looks: move was }
+    if !flags.is_empty() || l.filter == 2 { l.relist() }
+    Undo { looks: move was, flags: move flags }
 }
 
 /// Room for the picture between the panels.
@@ -429,6 +548,7 @@ fn Lab.show_focus(mut l: Lab) {
     if l.focus >= l.first + fit { l.first = l.focus + 1 - fit }
     let last = if l.photos.len() > fit { l.photos.len() - fit } else { 0 }
     if l.first > last { l.first = last }
+    l.grid_page = l.focus / GRID_PAGE
 }
 
 pub fn Lab.resize(mut l: Lab, w: f32, h: f32, scale: f32) {
@@ -439,7 +559,7 @@ pub fn Lab.resize(mut l: Lab, w: f32, h: f32, scale: f32) {
     l.resized = SETTLE // redraw the picture once the window stops moving
 }
 
-/// Shows another photo. Clicking inside a selection keeps it; clicking outside starts a new one.
+/// Shows another photo. Stepping inside a selection keeps it; stepping outside starts a new one.
 fn Lab.go(mut l: Lab, at: u64) {
     if at >= l.photos.len() || at == l.focus && l.photos[at].marked { return }
     if l.cropping { l.end_crop() }
@@ -519,7 +639,11 @@ pub fn Lab.on(mut l: Lab, m: LabMsg) needs { Dark, std.sys.Fs } {
                 for i in lo..hi + 1 { l.photos[i].marked = true }
             } else if cmd {
                 if at != l.focus { l.photos[at].marked = !l.photos[at].marked; if l.photos[at].marked { l.photos[l.focus].marked = true } }
-            } else { l.go(at) }
+            } else {
+                // A plain click means this photo alone, so Remove can never take more than you meant.
+                for i in 0..l.photos.len() { l.photos[i].marked = i == at && at == l.focus }
+                l.go(at)
+            }
         }
         .MarkAll => {
             let all = l.marked() == l.photos.len()
@@ -544,8 +668,8 @@ pub fn Lab.on(mut l: Lab, m: LabMsg) needs { Dark, std.sys.Fs } {
         .Format { ix } => l.edit(0) { mut k => k.format = ix }
         .ResetPart { ix } => l.edit(0) { mut k => reset_part(mut k, ix) }
         .Fold { ix } => l.open[ix] = !l.open[ix]
-        .Zoom => { l.zoom = !l.zoom; l.cx = 0.5; l.cy = 0.5; l.main_dirty = true }
-        .Full => { l.full = !l.full; if l.zoom { l.main_dirty = true } }
+        .Zoom => { l.grid = false; l.zoom = !l.zoom; l.cx = 0.5; l.cy = 0.5; l.main_dirty = true }
+        .Full => { l.full = !l.full; l.grid = false; if l.zoom { l.main_dirty = true } }
         .Undo => { let step = try l.undo.pop(); if move step is .Ok(u) { l.redo.push(l.restore(u)) } }
         .Redo => { let step = try l.redo.pop(); if move step is .Ok(u) { l.undo.push(l.restore(u)) } }
         .Scroll { by } => {
@@ -558,6 +682,52 @@ pub fn Lab.on(mut l: Lab, m: LabMsg) needs { Dark, std.sys.Fs } {
             l.first = if cells > 0.0 { std.num.min(l.first + n, last) } else if l.first > n { l.first - n } else { 0 }
             l.scroll = 0.0
         }
+        .Favourite => {
+            if l.photos.is_empty() { return }
+            // A mixed selection becomes all favourites first.
+            let on = l.photos.any { p => p.marked && !p.fav }
+            l.flag { mut f => f.fav = on }
+        }
+        .Remove => {
+            if l.photos.is_empty() || l.cropping { return }
+            let n = l.marked()
+            let back = l.filter == 3
+            l.flag { mut f => f.gone = !back }
+            let what = if n == 1 { "1 photo" } else { "$n photos" }
+            l.note = if back { "Put $what back on the roll" } else { "Took $what off. Files kept." }
+        }
+        .Trash => {
+            if l.filter != 3 || l.photos.is_empty() { return }
+            if !l.trashing { l.trashing = true; return }
+            let moved: Set<str> = Set.new()
+            let failed: u64 = 0
+            for p in l.photos {
+                if !p.marked { continue }
+                if Dark.trash(p.path) != 1 { failed += 1; continue }
+                moved.insert(p.path.clone())
+                // The JPEG shot alongside a RAW is the same photo.
+                if p.raw { for x in [".JPG", ".jpg"] { let twin = "${p.path[0..p.path.len() - 4]}$x"; if std.sys.Fs.exists(twin) ?? false { let _ = Dark.trash(twin) } } }
+            }
+            for path in moved.items_view() { l.gone.remove(path); l.favs.remove(path); l.looks.remove(path) }
+            l.files.retain { f => !moved.contains(f) }
+            // The files have gone, so earlier steps about them can't be replayed.
+            forget(mut l.undo, moved)
+            forget(mut l.redo, moved)
+            let n = moved.len()
+            let what = if n == 1 { "1 photo" } else { "$n photos" }
+            l.note = if failed == 0 { "Moved $what to the Trash" } else { "$failed couldn't be moved to the Trash" }
+            l.unsaved = true
+            l.relist()
+        }
+        .TrashNo => l.trashing = false
+        .Filter { ix } => { if l.cropping { l.end_crop() }; l.filter = ix; l.zoom = false; l.relist() }
+        .Order => { l.oldest_first = !l.oldest_first; l.unsaved = true; l.relist() }
+        .Grid => { if l.cropping { l.end_crop() }; l.grid = !l.grid; l.exporting = false; l.full = false; l.zoom = false; l.show_focus(); l.main_dirty = true }
+        .GridPage { by } => {
+            let to = l.grid_page.to_i64() + by
+            if to >= 0 && to.to_u64() * GRID_PAGE < l.photos.len() { l.grid_page = to.to_u64() }
+        }
+        .Open { at } => { l.go(at); l.grid = false; l.show_focus(); l.main_dirty = true }
         .Before => { l.before = !l.before; l.main_dirty = true }
         .Drag { kind, x, y, dx, dy } => {
             if kind == .Start { l.from_x = l.cx; l.from_y = l.cy }
@@ -582,6 +752,7 @@ pub fn Lab.on(mut l: Lab, m: LabMsg) needs { Dark, std.sys.Fs } {
             l.crop_base = p.frame()
             l.cropping = true
             l.exporting = false
+            l.grid = false
             l.zoom = false
             l.before = false
             l.main_dirty = true
@@ -614,7 +785,7 @@ pub fn Lab.on(mut l: Lab, m: LabMsg) needs { Dark, std.sys.Fs } {
                 l.recrop { mut k => k.set_frame(f) }
             }
         }
-        .Export => { if l.cropping { l.end_crop() }; l.exporting = true; l.zoom = false; l.full = false; l.note = ""; l.outdate_shapes() }
+        .Export => { if l.cropping { l.end_crop() }; l.exporting = true; l.grid = false; l.zoom = false; l.full = false; l.note = ""; l.outdate_shapes() }
         .ExportClose => { l.exporting = false; l.main_dirty = true }
         .ExportGo => { l.start_batch(); l.exporting = false; l.main_dirty = true }
         .ExportPick { ix } => { l.sizes[ix] = !l.sizes[ix]; l.unsaved = true }
@@ -795,7 +966,8 @@ pub fn Lab.pump(mut l: Lab, mut sh: ui.Window, mut pixels: Vec<u8>) -> bool need
             l.films[i].state = .Loading
             flying += 1
         }
-        for i in l.first..std.num.min(l.first + l.fit() + 4, l.photos.len()) {
+        for i in (if l.grid { l.grid_page * GRID_PAGE } else { l.first })..l.photos.len() {
+            if !l.on_strip(i) { break }
             if flying >= 3 { break }
             if l.photos[i].tile.state != .Stale { continue }
             l.photos[i].tile.req = Dark.render(1, l.photos[i].path, l.recipe(l.photos[i], l.photos[i].look.film), geometry(l.photos[i].look, 1.5, 0, 0, 0, false, false), 420u32, 0u32, 0u32, 0.5f32, 0.5f32)
@@ -804,7 +976,7 @@ pub fn Lab.pump(mut l: Lab, mut sh: ui.Window, mut pixels: Vec<u8>) -> bool need
         }
         // Keep video memory for what is on screen.
         for i in 0..l.photos.len() {
-            if i + 20 >= l.first && i < l.first + l.fit() + 20 { continue }
+            if l.on_strip(i) || (!l.grid && i + 20 >= l.first && i < l.first + l.fit() + 20) { continue }
             if l.photos[i].tile.state == .Ready { l.stale.push(l.photos[i].tile.image); l.photos[i].tile = Tile.empty() }
         }
     }
@@ -830,6 +1002,13 @@ fn knob(mut v: ui.View<Msg>, name: str, k: Knob, value: f64, shown: str, lo: f64
 }
 
 /// A picture in a frame. White marks the photo or film in use, grey the rest of a selection.
+fn heart(mut v: ui.View<Msg>, w: f32, h: f32) {
+    let disc = v.style(ui.Style { radius: 9.0, bg: .Some(ui.Color.from_rgb(0x101010, 0.72)) })
+    v.col("fav", ui.Box { w: .Fixed(w), h: .Fixed(h), justify: .End, align: .End, pad: ui.Insets.xy(6.0, 6.0) }) { mut v =>
+        v.col("d", ui.Box { w: .Fixed(18.0), h: .Fixed(18.0), align: .Center, justify: .Center, style: disc }) { mut v => v.system_symbol("s", "heart.fill", 12.0, 9.5, 1u8, .Color { color: rgb(0xf2f2f2) }) }
+    }
+}
+
 fn framed(mut v: ui.View<Msg>, t: Tile, w: f32, h: f32, ring: u32) {
     let frame = v.style(ui.Style { radius: 3.0, clip_children: true, bg: .Some(rgb(0x202020)), border_w: 2.0, border: .Some(rgb(ring)) })
     v.stack("frame", ui.Box { w: .Fixed(w), h: .Fixed(h), style: frame }) { mut v =>
@@ -1147,8 +1326,17 @@ fn draw_status(l: Lab, mut v: ui.View<Msg>) {
     let n = l.marked()
     let all = l.photos.len()
     v.row("status", ui.Box { h: .Fixed(STATUS_H), align: .Center, gap: 8.0, pad: ui.Insets.xy(12.0, 0.0), style: bg }) { mut v =>
+        let labels: Vec<str> = []
+        for i in 0..4u64 { let c = l.count(i); let name = FILTERS[i]; labels.push(if i == 0 || c == 0 { name.clone() } else { "$name $c" }) }
+        choices(mut v, "filter", labels, l.filter, 316.0, |ix| lab_msg(LabMsg.Filter { ix }))
+        if l.trashing {
+            v.text_box("ask", if n == 1 { "Move this photo to the Trash?" } else { "Move $n photos to the Trash?" }, .Fill, .Hug, text_style(mut v, 11.0, ui.FACE_MEDIUM, AMBER))
+            small_button(mut v, "Cancel", false, lab_msg(LabMsg.TrashNo))
+            small_button(mut v, "Move to Trash", false, lab_msg(LabMsg.Trash))
+            return
+        }
         small_button(mut v, if n == all && all > 1 { "Only this one" } else { "Select all" }, all < 2, lab_msg(LabMsg.MarkAll))
-        v.text_box("count", if l.exporting { "$n of $all selected for export" } else if n > 1 { "$n of $all selected. Changes apply to all $n." } else { "$all photos" }, .Fill, .Hug, dim)
+        v.text_box("count", if l.exporting { "$n of $all to export" } else if n > 1 { "$n of $all selected" } else if all == 1 { "1 photo" } else { "$all photos" }, .Fill, .Hug, dim)
         if !l.batch.is_empty() {
             let at = l.done + l.failed + 1
             let total = l.total
@@ -1161,7 +1349,9 @@ fn draw_status(l: Lab, mut v: ui.View<Msg>) {
         } else if !l.note.is_empty() {
             v.text_box("note", l.note, .Hug, .Hug, text_style(mut v, 11.0, ui.FACE_MEDIUM, AMBER))
         }
-        small_button(mut v, "Show in Finder", false, Msg.RevealLab)
+        if l.filter == 3 { small_button(mut v, "Move to Trash", all == 0, lab_msg(LabMsg.Trash)) }
+        small_button(mut v, if l.oldest_first { "Oldest first" } else { "Newest first" }, false, lab_msg(LabMsg.Order))
+        small_button(mut v, "Exports", false, Msg.RevealLab)
         small_button(mut v, "Add folder", false, lab_msg(LabMsg.AddFolder))
     }
 }
@@ -1178,7 +1368,10 @@ fn draw_filmstrip(l: Lab, mut v: ui.View<Msg>) {
             let name = v.style(ui.Style { font: ui.Font.aligned(10.5, ui.FACE_REGULAR, .Center), color: .Some(rgb(if on { WHITE } else { SOFT })) })
             let film = v.style(ui.Style { font: ui.Font.aligned(10.5, ui.FACE_REGULAR, .Center), color: .Some(rgb(AMBER)) })
             v.col_ix(i, ui.Box { w: .Fixed(w), gap: 3.0 }) { mut v =>
-                framed(mut v, p.tile, w, 67.0, if on { WHITE } else if p.marked { 0x8e8e8e } else { 0x202020 })
+                v.stack("p", ui.Box { w: .Fixed(w), h: .Fixed(67.0) }) { mut v =>
+                    framed(mut v, p.tile, w, 67.0, if on { WHITE } else if p.marked { 0x8e8e8e } else { 0x202020 })
+                    if p.fav { heart(mut v, w, 67.0) }
+                }
                 v.text_box("n", if p.raw { "${p.name} RAW" } else { p.name }, .Fill, .Hug, name)
                 if l.pack.film(p.look.film) is .Some(ix) { v.text_box("f", ui.tokens.fit(l.pack.films[ix].name, 18, .Right), .Fill, .Hug, film) }
             }
@@ -1195,19 +1388,77 @@ fn draw_filmstrip(l: Lab, mut v: ui.View<Msg>) {
     })
 }
 
+/// The whole roll at once, for choosing. Double-click opens a photo.
+fn draw_grid(l: Lab, mut v: ui.View<Msg>) {
+    let bg = fill(mut v, VIEWER)
+    let room = v.vp().w - 40.0
+    let gap: f32 = 14.0
+    let cols = std.num.max(((room + gap) / (190.0f32 + gap)).to_f64().to_u64(), 2)
+    let w = (room - gap * (cols - 1).to_f64().to_f32()) / cols.to_f64().to_f32()
+    let h = w * 2.0 / 3.0
+    let first = l.grid_page * GRID_PAGE
+    let last = std.num.min(first + GRID_PAGE, l.photos.len())
+    v.key(.Up, ui.Mods {}, lab_msg(LabMsg.Step { by: -(cols.to_i64()) }))
+    v.key(.Down, ui.Mods {}, lab_msg(LabMsg.Step { by: cols.to_i64() }))
+    v.key(.Enter, ui.Mods {}, lab_msg(LabMsg.Open { at: l.focus }))
+    v.scroll("grid", ui.Box { h: .Fill, pad: ui.Insets.xy(20.0, 18.0), style: bg }) { mut v =>
+        v.col("rows", ui.Box { gap: 14.0 }) { mut v =>
+            for r in 0..(last - first + cols - 1) / cols {
+                v.row_ix(r, ui.Box { gap }) { mut v =>
+                    for i in first + r * cols..std.num.min(first + (r + 1) * cols, last) {
+                        let p = l.photos[i]
+                        let on = i == l.focus
+                        let name = text_style(mut v, 11.0, ui.FACE_REGULAR, if p.marked { WHITE } else { SOFT })
+                        let film = text_style(mut v, 11.0, ui.FACE_REGULAR, AMBER)
+                        v.col_ix(i, ui.Box { w: .Fixed(w), gap: 5.0 }) { mut v =>
+                            v.stack("p", ui.Box { w: .Fixed(w), h: .Fixed(h) }) { mut v =>
+                                framed(mut v, p.tile, w, h, if on { WHITE } else if p.marked { 0x9a9a9a } else { 0x262626 })
+                                if p.fav { heart(mut v, w, h) }
+                            }
+                            v.row("cap", ui.Box { justify: .SpaceBetween, pad: ui.Insets.xy(2.0, 0.0) }) { mut v =>
+                                v.text_box("n", if p.raw { "${p.name} RAW" } else { p.name }, .Hug, .Hug, name)
+                                if l.pack.film(p.look.film) is .Some(ix) { v.text_box("f", l.pack.films[ix].name, .Hug, .Hug, film) }
+                            }
+                        }
+                        v.on_input(|move e| match e.kind {
+                            .Down { button, clicks } => if button != .Left { .Pass } else if clicks >= 2 { .Send(lab_msg(LabMsg.Open { at: i })) } else { .Send(lab_msg(LabMsg.Click { at: i, cmd: e.mods.cmd, shift: e.mods.shift })) }
+                            _ => .Pass
+                        })
+                    }
+                }
+            }
+            if l.photos.len() > GRID_PAGE {
+                let page = l.grid_page + 1
+                let pages = (l.photos.len() + GRID_PAGE - 1) / GRID_PAGE
+                v.row("pages", ui.Box { gap: 8.0, align: .Center, justify: .Center }) { mut v =>
+                    small_button(mut v, "Previous", page == 1, lab_msg(LabMsg.GridPage { by: -1 }))
+                    v.text_box("p", "$page of $pages", .Hug, .Hug, text_style(mut v, 11.0, ui.FACE_REGULAR, SOFT))
+                    small_button(mut v, "Next", page == pages, lab_msg(LabMsg.GridPage { by: 1 }))
+                }
+            }
+        }
+    }
+}
+
 pub fn draw_lab(l: Lab, mut v: ui.View<Msg>) {
     if !l.problem.is_empty() || l.photos.is_empty() {
-        toolbar(mut v, true, "", "") { mut _v => () }
+        toolbar(mut v, true, "", "", |mut v| {
+            tool(mut v, "arrow.uturn.backward", "Undo", false, l.undo.is_empty(), lab_msg(LabMsg.Undo))
+        }) { mut _v => () }
+        v.key(.Char { ch: 'z' }, ui.Mods { cmd: true }, lab_msg(LabMsg.Undo))
+        let hidden = l.problem.is_empty() && !l.files.is_empty()
         let bg = fill(mut v, VIEWER)
         let title = text_style(mut v, 17.0, ui.FACE_SEMIBOLD, TEXT)
         let body = text_style(mut v, 12.5, ui.FACE_REGULAR, SOFT)
         v.col("empty", ui.Box { h: .Fill, gap: 10.0, align: .Center, justify: .Center, style: bg }) { mut v =>
             v.system_symbol("s", "film", 56.0, 42.0, 0u8, .Color { color: rgb(0x5a5a5a) })
-            v.text_box("t", if l.problem.is_empty() { "No photos to develop yet" } else { "The Film Lab couldn't start" }, .Hug, .Hug, title)
-            v.text_box("d", if l.problem.is_empty() { "Import some from the camera, or add a folder." } else { l.problem }, .Hug, .Hug, body)
+            v.text_box("t", if hidden { ["Nothing on the roll", "No favourites yet", "No edited photos yet", "Nothing removed"][l.filter] } else if l.problem.is_empty() { "No photos to develop yet" } else { "The Film Lab couldn't start" }, .Hug, .Hug, title)
+            v.text_box("d", if hidden { ["You've taken every photo off. They're under Removed.", "Select a photo and press the full stop key, or click Favourite.", "Photos appear here once you give them a film or a crop.", "Photos you take off the roll wait here."][l.filter] } else if l.problem.is_empty() { "Import some from the camera, or add a folder." } else { l.problem }, .Hug, .Hug, body)
             v.spacer("s1", .Fill, .Fixed(4.0))
-            small_button(mut v, "Add folder", false, lab_msg(LabMsg.AddFolder))
+            if hidden { small_button(mut v, if l.filter == 0 { "Show removed" } else { "Show all photos" }, false, lab_msg(LabMsg.Filter { ix: if l.filter == 0 { 3 } else { 0 } })) }
+            else { small_button(mut v, "Add folder", false, lab_msg(LabMsg.AddFolder)) }
         }
+        if hidden { hairline_h(mut v, "e4"); draw_status(l, mut v) }
         return
     }
     v.key(.Left, ui.Mods {}, lab_msg(LabMsg.Step { by: -1 }))
@@ -1219,6 +1470,10 @@ pub fn draw_lab(l: Lab, mut v: ui.View<Msg>) {
     v.key(.Char { ch: 'z' }, ui.Mods { cmd: true }, lab_msg(LabMsg.Undo))
     v.key(.Char { ch: 'z' }, ui.Mods { cmd: true, shift: true }, lab_msg(LabMsg.Redo))
     v.key(.Char { ch: 'Z' }, ui.Mods { cmd: true, shift: true }, lab_msg(LabMsg.Redo))
+    v.key(.Char { ch: '.' }, ui.Mods {}, lab_msg(LabMsg.Favourite))
+    v.key(.Backspace, ui.Mods {}, lab_msg(LabMsg.Remove))
+    v.key(.Delete, ui.Mods {}, lab_msg(LabMsg.Remove))
+    v.key(.Char { ch: 'g' }, ui.Mods {}, lab_msg(LabMsg.Grid))
     v.key(.Char { ch: 'c' }, ui.Mods {}, lab_msg(LabMsg.Crop))
     v.key(.Char { ch: 'e' }, ui.Mods { cmd: true }, lab_msg(LabMsg.Export))
     if l.cropping {
@@ -1230,7 +1485,12 @@ pub fn draw_lab(l: Lab, mut v: ui.View<Msg>) {
     let all = l.photos.len()
     let place = "$at of $all"
     let files = l.exports()
-    toolbar(mut v, true, l.photos[l.focus].name, if l.cropping { "Cropping" } else if l.exporting { "Export" } else { place }) { mut v =>
+    toolbar(mut v, true, l.photos[l.focus].name, if l.cropping { "Cropping" } else if l.exporting { "Export" } else { place }, |mut v| {
+        if l.cropping || l.exporting { return }
+        tool(mut v, "square.grid.2x2", "Grid", l.grid, false, lab_msg(LabMsg.Grid))
+        tool(mut v, "arrow.uturn.backward", "Undo", false, l.undo.is_empty(), lab_msg(LabMsg.Undo))
+        tool(mut v, "arrow.uturn.forward", "Redo", false, l.redo.is_empty(), lab_msg(LabMsg.Redo))
+    }) { mut v =>
         if l.cropping {
             small_button(mut v, "Cancel", false, lab_msg(LabMsg.CropCancel))
             v.spacer("gap", .Fixed(8.0), .Fixed(1.0))
@@ -1243,8 +1503,10 @@ pub fn draw_lab(l: Lab, mut v: ui.View<Msg>) {
             main_button(mut v, if files == 1 { "Export 1 file" } else { "Export $files files" }, files == 0 || !l.batch.is_empty(), lab_msg(LabMsg.ExportGo))
             return
         }
-        tool(mut v, "arrow.uturn.backward", "Undo", false, l.undo.is_empty(), lab_msg(LabMsg.Undo))
-        tool(mut v, "arrow.uturn.forward", "Redo", false, l.redo.is_empty(), lab_msg(LabMsg.Redo))
+        let loved = l.photos[l.focus].fav
+        tool(mut v, if loved { "heart.fill" } else { "heart" }, "Favourite", loved, false, lab_msg(LabMsg.Favourite))
+        if l.filter == 3 { tool(mut v, "arrow.uturn.up", "Put back", false, false, lab_msg(LabMsg.Remove)) }
+        else { tool(mut v, "minus.circle", "Remove", false, false, lab_msg(LabMsg.Remove)) }
         tool(mut v, "crop", "Crop", l.photos[l.focus].look.cropped(), false, lab_msg(LabMsg.Crop))
         tool(mut v, "square.split.2x1", "Original", l.before, false, lab_msg(LabMsg.Before))
         tool(mut v, "plus.magnifyingglass", "Zoom", l.zoom, false, lab_msg(LabMsg.Zoom))
@@ -1253,6 +1515,12 @@ pub fn draw_lab(l: Lab, mut v: ui.View<Msg>) {
         main_button(mut v, "Export", false, lab_msg(LabMsg.Export))
     }
     if l.full { draw_picture(l, mut v); return }
+    if l.grid {
+        draw_grid(l, mut v)
+        hairline_h(mut v, "e4")
+        draw_status(l, mut v)
+        return
+    }
     if l.exporting { draw_export(l, mut v) } else {
         v.row("lab", ui.Box { h: .Fill }) { mut v =>
             draw_films(l, mut v)

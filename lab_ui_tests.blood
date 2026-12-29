@@ -159,7 +159,7 @@ priv fn assert_fits(w: ui.Scene<Msg>, vw: f32, vh: f32, exporting: bool) {
         assert near_enough(right_edge(options), vw) && right_edge(cards) <= options.x + 1.0 && bottom(cards) <= status.y + 1.0
         return
     }
-    let first_tool = spot(w, root.child("toolbar").child("right").child("Undo"))
+    let first_tool = spot(w, root.child("toolbar").child("right").child("Favourite"))
     assert right_edge(title) <= first_tool.x + 1.0
     let films = spot(w, root.child("lab").child("films"))
     let viewer = spot(w, root.child("lab").child("viewer"))

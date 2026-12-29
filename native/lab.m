@@ -421,6 +421,14 @@ uint64_t lab_info(const uint8_t *p, size_t pn, uint8_t *out, size_t cap) {
     memcpy(out, u, n); return n;
 }
 
+// To the Trash, where Finder can still put it back. 1 when it worked.
+int32_t lab_trash(const uint8_t *p, size_t n) {
+    NSError *e = nil;
+    BOOL ok = [NSFileManager.defaultManager trashItemAtURL:[NSURL fileURLWithPath:str(p, n)] resultingItemURL:nil error:&e];
+    if (!ok) NSLog(@"lab: trash: %@", e);
+    return ok;
+}
+
 uint64_t lab_pick_folder(uint8_t *out, size_t cap) {
     NSOpenPanel *o = [NSOpenPanel openPanel];
     o.canChooseDirectories = YES; o.canChooseFiles = NO; o.prompt = @"Add"; o.message = @"Choose a folder of photos for the Film Lab";

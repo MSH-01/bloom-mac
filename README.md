@@ -9,6 +9,7 @@ Written in [Blood](https://blood-lang.org), with Objective-C for macOS services 
     ./release.sh             # signed, notarised DMG (needs a Developer ID certificate)
     packaging/icon/make.sh   # redraws the icon
     GR_LABTEST=1 "build/GR Transfer.app/Contents/MacOS/gr-transfer"   # walks the Film Lab, saves /tmp/gr-lab-*.png
+                             # GR_LABTEST=library does the same for the library, on copies in /tmp/gr-roll
 
 ## Film Lab
 
@@ -26,7 +27,11 @@ enlarger, and the print is viewed. Halation, dye-cloud grain and development edg
 Cropping and straightening happen before the film stage, so a tight crop enlarges the grain as it would on a real negative.
 Exports: full size in Display P3, and Instagram shapes at 1080 px wide in sRGB, cropped to fill or with a border.
 
-Keys: arrows change photo, C crop, B original, Z actual size, F full view, Cmd-A select all, Cmd-Z undo, Cmd-E export,
+Library: favourite photos, take them off the roll (the files stay until you move them to the Trash from Removed), filter by
+All, Favourites, Edited or Removed, and see everything in the grid. Marks and looks live in
+`~/Library/Application Support/gr-transfer/lab.json`.
+
+Keys: arrows change photo, `.` favourite, Delete remove, G grid, C crop, B original, Z actual size, F full view, Cmd-A select all, Cmd-Z undo, Cmd-E export,
 Cmd-1 and Cmd-2 switch halves. Double-click a control's name to reset it.
 
 `resources/films.json` is built by `tools/build_films.py`.

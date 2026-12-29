@@ -1,0 +1,106 @@
+namespace gr_transfer
+
+priv fn roll() -> Lab {
+    let l = Lab.new("/none", "/none", "/none")
+    l.files = ["/p/C.JPG", "/p/B.DNG", "/p/A.JPG"]
+    l.relist()
+    l
+}
+
+priv fn names(l: Lab) -> str {
+    let s = ""
+    for p in l.photos { s.push(p.name) }
+    s
+}
+
+test "favourites filter, and undo" {
+    let l = roll()
+    assert names(l) == "CBA" && l.count(1) == 0
+    l.go(1)
+    l.flag { mut f => f.fav = true }
+    assert l.photos[1].fav && l.count(1) == 1
+    l.filter = 1
+    l.relist()
+    assert names(l) == "B"
+    l.show_all()
+    let step = l.undo.pop()?
+    l.redo.push(l.restore(step))
+    assert !l.photos[1].fav && l.count(1) == 0 && names(l) == "CBA"
+    let again = l.redo.pop()?
+    l.undo.push(l.restore(again))
+    assert l.count(1) == 1
+}
+
+test "removing moves on to the next photo and can be put back" {
+    let l = roll()
+    l.go(1)
+    l.flag { mut f => f.gone = true }
+    assert names(l) == "CA" && l.photos[l.focus].name == "A" && l.marked() == 1
+    assert l.count(0) == 2 && l.count(3) == 1
+    l.filter = 3
+    l.relist()
+    assert names(l) == "B" && l.photos[l.focus].marked
+    l.flag { mut f => f.gone = false }
+    assert l.photos.is_empty()
+    l.show_all()
+    assert names(l) == "CBA"
+}
+
+test "removing the whole roll leaves nothing selected and nothing to trip over" {
+    let l = roll()
+    for i in 0..3 { l.photos[i].marked = true }
+    l.flag { mut f => f.gone = true }
+    l.stale.clear()
+    assert l.photos.is_empty() && l.count(3) == 3 && l.exports() == 0 && !l.busy() // an empty roll rests
+    let step = l.undo.pop()?
+    let _ = l.restore(step)
+    assert names(l) == "CBA"
+}
+
+test "looks survive filters, order and undo out of view" {
+    let l = roll()
+    l.go(0)
+    l.edit(0) { mut k => k.film = "trix_400" }
+    l.go(1)
+    l.flag { mut f => f.gone = true }
+    l.oldest_first = true
+    l.relist()
+    assert names(l) == "AC"
+    l.filter = 2
+    l.relist()
+    assert names(l) == "C" && l.photos[0].look.film == "trix_400"
+    let _ = l.restore(l.undo.pop()?)
+    let edit = l.undo.pop()?
+    let redo = l.restore(edit)
+    assert l.count(2) == 0 && l.photos.is_empty() // the look was undone, so nothing is edited
+    assert redo.looks[0].look.film == "trix_400"
+}
+
+test "library marks are saved, and a removed name doesn't hide a new photo" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("gr-library")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let base = t.path().clone()
+        let dir = "$base/roll"
+        std.sys.Fs.make_dir_all(dir)?
+        for n in ["A.JPG", "B.JPG", "C.JPG", "C.DNG"] { std.sys.write_text("$dir/$n", "x")? }
+        let l = Lab.new(dir, base, "/none")
+        l.ready = true
+        l.scan()
+        assert names(l) == "CBA" && l.photos[0].raw
+        l.go(1)
+        l.flag { mut f => f.gone = true }
+        l.go(1)
+        l.flag { mut f => f.fav = true }
+        l.save()
+        assert !l.unsaved
+        let saved = std.json.decode<SavedLab>(std.sys.Fs.read_text("$base/lab.json")?)?
+        assert saved.removed == ["$dir/B.JPG"] && saved.favourites == ["$dir/A.JPG"]
+        std.sys.Fs.remove("$dir/B.JPG")?
+        l.scan()
+        assert l.gone.is_empty()
+        std.sys.write_text("$dir/B.JPG", "a new photo")?
+        l.scan()
+        assert names(l) == "CBA"
+    }
+}
