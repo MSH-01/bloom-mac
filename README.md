@@ -5,6 +5,9 @@ Written in [Blood](https://blood-lang.org), with Objective-C for macOS services 
 
     ./build.sh --install     # builds and copies "GR Transfer.app" to ~/Applications
     blood test               # model, parsing and film physics tests
+    tools/fault_tests.sh     # imports from a misbehaving simulated camera and a full disk
+    ./release.sh             # signed, notarised DMG (needs a Developer ID certificate)
+    packaging/icon/make.sh   # redraws the icon
     GR_LABTEST=1 "build/GR Transfer.app/Contents/MacOS/gr-transfer"   # walks the Film Lab, saves /tmp/gr-lab-*.png
 
 ## Film Lab

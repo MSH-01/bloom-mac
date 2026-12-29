@@ -8,6 +8,7 @@
 #import <ImageIO/ImageIO.h>
 #include <arpa/inet.h>
 #include <ifaddrs.h>
+#include <sys/stdio.h>
 #include <stdatomic.h>
 
 #define MAX_REQ 4096
@@ -208,10 +209,11 @@ static NSString *const kPass = @"0F38279C-FE9E-461B-8596-81287E8C9A81";
 @end
 
 // ---------------------------------------------------------------- State
-typedef struct { _Atomic int state; _Atomic int64_t got; BOOL usb; } Req; // 0 pending, 1 done, -1 failed
+typedef struct { _Atomic int state; _Atomic int64_t got; BOOL usb; int64_t expect; } Req; // 0 pending, 1 done, -1 failed
 static GRBle *ble;
 static CLLocationManager *loc;
 static dispatch_queue_t wifiq;
+static BOOL ours; // this session moved the Mac to the camera's network, so it may move it back
 static _Atomic int wifi_state; // 0 idle, 1 joining, 2 joined, 3 leaving, -1 failed
 static NSURLSession *session;
 static NSString *base = @"http://192.168.0.1";
@@ -219,7 +221,10 @@ static Req reqs[MAX_REQ];
 static uint32_t next_req;
 
 // ---------------------------------------------------------------- Downloads
-BOOL gr_publish(NSURL *from, NSString *dest_path);
+static BOOL put(NSURL *from, NSString *dest, BOOL replace);
+static BOOL looks_right(NSURL *file, NSString *name);
+static void note_error(NSError *e, int err);
+enum { WANT_ORIGINAL, WANT_JSON, WANT_PREVIEW };
 @interface GRNet : NSObject <NSURLSessionDownloadDelegate>
 @end
 static NSMutableDictionary<NSNumber *, NSArray *> *dests; // task id -> [slot, dest, wantsJSON]
@@ -237,17 +242,22 @@ static NSMutableDictionary<NSNumber *, NSArray *> *dests; // task id -> [slot, d
     int64_t size = [[NSFileManager.defaultManager attributesOfItemAtPath:tmp.path error:nil][NSFileSize] longLongValue];
     // The camera can answer 200 with a JSON error, and a dropped link can cut a file short.
     BOOL json = [resp.MIMEType containsString:@"json"];
-    BOOL ok = resp.statusCode == 200 && size > 0 && json == [d[2] boolValue] &&
-              (resp.expectedContentLength <= 0 || resp.expectedContentLength == size);
+    int want = [d[2] intValue];
+    BOOL ok = resp.statusCode == 200 && size > 0 && json == (want == WANT_JSON) &&
+              (resp.expectedContentLength <= 0 || resp.expectedContentLength == size) &&
+              (want != WANT_ORIGINAL || (size == r->expect && looks_right(tmp, d[1])));
     if (ok) {
-        ok = gr_publish(tmp, d[1]);
+        ok = put(tmp, d[1], want != WANT_ORIGINAL);
     }
     r->got = size;
     r->state = ok ? 1 : -1;
 }
 - (void)URLSession:(NSURLSession *)s task:(NSURLSessionTask *)t didCompleteWithError:(NSError *)e {
     NSArray *d; @synchronized(dests) { d = dests[@(t.taskIdentifier)]; [dests removeObjectForKey:@(t.taskIdentifier)]; }
-    if (d && e) reqs[[d[0] unsignedIntValue]].state = -1;
+    if (d && e) {
+        if ([d[2] intValue] == WANT_ORIGINAL && ([e.domain isEqual:NSPOSIXErrorDomain] || [e.domain isEqual:NSCocoaErrorDomain] || e.code == NSURLErrorCannotWriteToFile || e.code == NSURLErrorCannotCreateFile)) note_error(e, 0);
+        reqs[[d[0] unsignedIntValue]].state = -1;
+    }
 }
 @end
 
@@ -255,13 +265,44 @@ static NSMutableDictionary<NSNumber *, NSArray *> *dests; // task id -> [slot, d
 // Over USB the camera is a PTP device, which ImageCaptureCore drives. Requests use the same
 // "/v1/photos/..." paths and slots as Wi-Fi, so the app logic doesn't care which one is in use.
 enum { USB_NONE, USB_OPENING, USB_READY, USB_FAILED = -1 };
-BOOL gr_publish(NSURL *from, NSString *dest_path) { // move into place atomically
+static NSString *copy_error; // why the last original couldn't be saved, in plain words; guarded by copy_lock
+static NSLock *copy_lock;
+static void note_error(NSError *e, int err) {
+    if (e.userInfo[NSUnderlyingErrorKey]) { note_error(e.userInfo[NSUnderlyingErrorKey], err); return; }
+    if (!err && [e.domain isEqual:NSPOSIXErrorDomain]) err = (int)e.code;
+    NSString *why = err == ENOSPC || err == EDQUOT || e.code == NSFileWriteOutOfSpaceError ? @"the disk is full."
+        : err == EACCES || err == EPERM || e.code == NSFileWriteNoPermissionError ? @"GR Transfer isn't allowed to write to the Pictures folder."
+        : err == EROFS ? @"the disk is read-only." : e ? [e.localizedDescription stringByAppendingString:@""] : nil;
+    if (!why) return;
+    NSLog(@"gr: save: %@ (%d)", e, err);
+    [copy_lock lock]; copy_error = why; [copy_lock unlock];
+}
+
+// Moves a finished file into place in one step. Previews and lists may replace older ones; an original never does.
+static BOOL put(NSURL *from, NSString *dest, BOOL replace) {
     NSFileManager *fm = NSFileManager.defaultManager;
-    NSURL *dest = [NSURL fileURLWithPath:dest_path], *part = [dest URLByAppendingPathExtension:@"part"];
-    [fm createDirectoryAtURL:dest.URLByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:nil];
-    [fm removeItemAtURL:part error:nil];
-    [fm setAttributes:@{ NSFilePosixPermissions : @0644 } ofItemAtPath:from.path error:nil];
-    return [fm moveItemAtURL:from toURL:part error:nil] && rename(part.fileSystemRepresentation, dest.fileSystemRepresentation) == 0;
+    NSString *dir = dest.stringByDeletingLastPathComponent, *part = [dir stringByAppendingPathComponent:[NSString stringWithFormat:@".%@.part", NSUUID.UUID.UUIDString]];
+    NSError *e = nil;
+    if (![fm createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:&e] ||
+        ![fm moveItemAtURL:from toURL:[NSURL fileURLWithPath:part] error:&e]) { if (!replace) note_error(e, 0); [fm removeItemAtPath:part error:nil]; return NO; }
+    [fm setAttributes:@{ NSFilePosixPermissions : @0644 } ofItemAtPath:part error:nil];
+    if (renamex_np(part.fileSystemRepresentation, dest.fileSystemRepresentation, replace ? 0 : RENAME_EXCL) == 0) return YES;
+    int err = errno;
+    if (!replace && err != EEXIST) note_error(nil, err);
+    [fm removeItemAtPath:part error:nil];
+    return NO;
+}
+
+// The camera can answer with an error page, and a link can drop early: check the bytes are what the name says.
+static BOOL looks_right(NSURL *file, NSString *name) {
+    NSFileHandle *h = [NSFileHandle fileHandleForReadingFromURL:file error:nil];
+    NSData *d = [h readDataUpToLength:12 error:nil]; [h closeFile];
+    if (d.length < 12) return NO;
+    const uint8_t *b = d.bytes; NSString *x = name.pathExtension.lowercaseString;
+    if ([x isEqual:@"jpg"] || [x isEqual:@"jpeg"]) return b[0] == 0xFF && b[1] == 0xD8 && b[2] == 0xFF;
+    if ([x isEqual:@"dng"]) return !memcmp(b, "II*\0", 4) || !memcmp(b, "MM\0*", 4) || !memcmp(b, "II+\0", 4) || !memcmp(b, "MM\0+", 4);
+    if ([x isEqual:@"mov"] || [x isEqual:@"mp4"]) return !memcmp(b + 4, "ftyp", 4) || !memcmp(b + 4, "moov", 4) || !memcmp(b + 4, "mdat", 4) || !memcmp(b + 4, "wide", 4) || !memcmp(b + 4, "free", 4) || !memcmp(b + 4, "skip", 4);
+    return YES;
 }
 
 @interface GRUsb : NSObject <ICDeviceBrowserDelegate, ICCameraDeviceDelegate, ICCameraDeviceDownloadDelegate>
@@ -271,7 +312,7 @@ BOOL gr_publish(NSURL *from, NSString *dest_path) { // move into place atomicall
     ICDeviceBrowser *browser;
     ICCameraDevice *cam;
     NSMutableDictionary<NSString *, ICCameraFile *> *files; // "in/100RICOH/R0000001.JPG"
-    NSMutableSet<NSString *> *internal;                     // "R0000001.JPG/size" held in internal memory
+    NSCountedSet<NSString *> *internal;                     // "R0000001.JPG/size" held in internal memory
     _Atomic int state;
     uint32_t transaction;
 }
@@ -320,16 +361,20 @@ static uint16_t u16(NSData *d, NSUInteger at) { uint16_t v = 0; if (at + 2 <= d.
 
 // ImageCaptureCore hides which storage a file is on, so ask the camera what its fixed (internal) storage holds.
 - (void)deviceDidBecomeReadyWithCompleteContentCatalog:(ICCameraDevice *)d {
-    internal = [NSMutableSet new];
+    internal = [NSCountedSet new];
+    __block BOOL told = NO; // the camera must name its storages, or files could end up mislabelled
     [self ptp:0x1004 params:@[] then:^(NSData *ids) { // GetStorageIDs
         dispatch_group_t g = dispatch_group_create();
+        told = u32(ids, 0) > 0;
         for (uint32_t i = 0; i < u32(ids, 0) && i < 8; i++) {
             NSNumber *sid = @(u32(ids, 4 + 4 * i));
             dispatch_group_enter(g);
             [self ptp:0x1005 params:@[ sid ] then:^(NSData *info) { // GetStorageInfo
                 uint16_t type = u16(info, 0);
+                if (info.length < 2) told = NO;
                 if (type != 1 && type != 3) { dispatch_group_leave(g); return; } // removable: the card
                 [self ptp:0x1007 params:@[ sid, @0, @0 ] then:^(NSData *handles) { // GetObjectHandles
+                    if (handles.length < 4) told = NO;
                     for (uint32_t k = 0; k < u32(handles, 0) && 8 + 4 * k <= handles.length; k++) {
                         dispatch_group_enter(g);
                         [self ptp:0x1008 params:@[ @(u32(handles, 4 + 4 * k)) ] then:^(NSData *o) { // GetObjectInfo
@@ -345,7 +390,12 @@ static uint16_t u16(NSData *d, NSUInteger at) { uint16_t v = 0; if (at + 2 <= d.
                 }];
             }];
         }
-        dispatch_group_notify(g, dispatch_get_main_queue(), ^{ if (self->cam == d) [self index]; });
+        dispatch_group_notify(g, dispatch_get_main_queue(), ^{
+            if (self->cam != d) return;
+            if (told) { [self index]; return; }
+            [ble set:@"error" to:@"The camera didn't say what it has stored. Unplug it and plug it in again."];
+            self->state = USB_FAILED;
+        });
     }];
 }
 - (void)index {
@@ -353,7 +403,10 @@ static uint16_t u16(NSData *d, NSUInteger at) { uint16_t v = 0; if (at + 2 <= d.
     for (ICCameraItem *it in cam.mediaFiles) {
         if (![it isKindOfClass:ICCameraFile.class] || !it.name) continue;
         ICCameraFile *f = (ICCameraFile *)it;
-        BOOL in = [internal containsObject:[NSString stringWithFormat:@"%@/%u", f.name, (uint32_t)f.fileSize]];
+        // Two files can share a name and a size, one in each storage: hand out each internal entry once.
+        NSString *mark = [NSString stringWithFormat:@"%@/%u", f.name, (uint32_t)f.fileSize];
+        BOOL in = [internal containsObject:mark];
+        if (in) [internal removeObject:mark];
         files[[NSString stringWithFormat:@"%@/%@/%@", in ? @"in" : @"sd1", f.parentFolder.name ?: @"DCIM", f.name]] = f;
     }
     NSLog(@"gr: usb ready, %lu files, %lu internal", (unsigned long)files.count, (unsigned long)internal.count);
@@ -372,24 +425,25 @@ static uint16_t u16(NSData *d, NSUInteger at) { uint16_t v = 0; if (at + 2 <= d.
     if (state != USB_READY) { r->state = -1; return; }
     NSURL *tmp = [NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:[NSString stringWithFormat:@"gr-usb-%d-%u", getpid(), slot]]];
     if ([u.path isEqual:@"/v1/photos"]) {
-        NSMutableDictionary<NSString *, NSMutableArray *> *dirs = [NSMutableDictionary new];
+        NSMutableDictionary<NSString *, NSMutableArray *> *dirs = [NSMutableDictionary new], *sizes = [NSMutableDictionary new];
         for (NSString *k in [files.allKeys sortedArrayUsingSelector:@selector(compare:)]) {
             NSArray *p = [k componentsSeparatedByString:@"/"];
             if (![p[0] isEqual:storage]) continue;
-            if (!dirs[p[1]]) dirs[p[1]] = [NSMutableArray new];
+            if (!dirs[p[1]]) { dirs[p[1]] = [NSMutableArray new]; sizes[p[1]] = [NSMutableArray new]; }
             [dirs[p[1]] addObject:p[2]];
+            [sizes[p[1]] addObject:@(files[k].fileSize)];
         }
         NSMutableArray *list = [NSMutableArray new];
-        for (NSString *d in [dirs.allKeys sortedArrayUsingSelector:@selector(compare:)]) [list addObject:@{ @"name" : d, @"files" : dirs[d] }];
+        for (NSString *d in [dirs.allKeys sortedArrayUsingSelector:@selector(compare:)]) [list addObject:@{ @"name" : d, @"files" : dirs[d], @"sizes" : sizes[d] }];
         [[NSJSONSerialization dataWithJSONObject:@{ @"dirs" : list } options:0 error:nil] writeToURL:tmp atomically:NO];
-        r->state = gr_publish(tmp, dest) ? 1 : -1;
+        r->state = put(tmp, dest, YES) ? 1 : -1;
         return;
     }
     ICCameraFile *f = files[[NSString stringWithFormat:@"%@/%@", storage, [u.path substringFromIndex:11]]]; // after "/v1/photos/"
     if (!f) { r->state = -1; return; }
     if (thumb) {
         [f requestThumbnailDataWithOptions:nil completion:^(NSData *data, NSError *e) { // already upright
-            r->state = data.length && [data writeToURL:tmp atomically:NO] && gr_publish(tmp, dest) ? 1 : -1;
+            r->state = data.length && [data writeToURL:tmp atomically:NO] && put(tmp, dest, YES) ? 1 : -1;
         }];
         return;
     }
@@ -404,7 +458,8 @@ static uint16_t u16(NSData *d, NSUInteger at) { uint16_t v = 0; if (at + 2 <= d.
     NSURL *got = [c[2] URLByAppendingPathComponent:o[ICSavedFilename] ?: f.name];
     int64_t size = [[NSFileManager.defaultManager attributesOfItemAtPath:got.path error:nil][NSFileSize] longLongValue];
     if (e) NSLog(@"gr: usb copy: %@", e);
-    BOOL ok = !e && size > 0 && size == f.fileSize && gr_publish(got, c[1]);
+    if (e) note_error(e, 0);
+    BOOL ok = !e && size > 0 && size == f.fileSize && looks_right(got, c[1]) && put(got, c[1], NO);
     [NSFileManager.defaultManager removeItemAtURL:c[2] error:nil];
     r->got = size;
     r->state = ok ? 1 : -1;
@@ -425,8 +480,10 @@ static BOOL use_usb;
 // ---------------------------------------------------------------- C API
 int32_t gr_usb_state(void) { return usb->state; }
 void gr_use_usb(int32_t on) { use_usb = on != 0; }
+static void leave(void);
 void gr_init(void) {
     ble = [GRBle new];
+    copy_lock = [NSLock new];
     wifiq = dispatch_queue_create("gr.wifi", DISPATCH_QUEUE_SERIAL);
     dests = [NSMutableDictionary new];
     NSURLSessionConfiguration *c = NSURLSessionConfiguration.ephemeralSessionConfiguration;
@@ -437,10 +494,30 @@ void gr_init(void) {
     const char *fake = getenv("GR_FAKE");
     usb = [GRUsb new];
     if (!fake) [usb start];
+    NSString *left = [NSUserDefaults.standardUserDefaults stringForKey:@"cameraNetwork"];
+    if (left && !fake) { // the last run ended abruptly on the camera's Wi-Fi
+        NSLog(@"gr: cleaning up after an interrupted session");
+        ours = YES; wifi_state = 3;
+        dispatch_async(wifiq, ^{ leave(); });
+    }
     if (fake) base = [NSString stringWithFormat:@"http://%s", fake];
 }
 int32_t gr_is_fake(void) { return getenv("GR_FAKE") != NULL; }
 int32_t gr_is_autotest(void) { return getenv("GR_AUTOTEST") != NULL; }
+// The shell's menu has no About item; add the standard panel, which shows Credits.rtf from the bundle.
+void gr_menu(void) {
+    NSMenu *app = [NSApp.mainMenu itemAtIndex:0].submenu;
+    if (!app || [app indexOfItemWithTarget:nil andAction:@selector(orderFrontStandardAboutPanel:)] >= 0) return;
+    [app insertItem:[NSMenuItem separatorItem] atIndex:0];
+    [app insertItemWithTitle:@"About GR Transfer" action:@selector(orderFrontStandardAboutPanel:) keyEquivalent:@"" atIndex:0];
+}
+// For the lab test: a real key press sent to our own window, through the menu bar like any other.
+void gr_test_key(const uint8_t *p, size_t n) {
+    NSString *k = str(p, n);
+    for (NSNumber *t in @[ @(NSEventTypeKeyDown), @(NSEventTypeKeyUp) ])
+        [NSApp postEvent:[NSEvent keyEventWithType:t.unsignedIntegerValue location:NSZeroPoint modifierFlags:NSEventModifierFlagCommand timestamp:NSProcessInfo.processInfo.systemUptime
+            windowNumber:NSApp.windows.firstObject.windowNumber context:nil characters:k charactersIgnoringModifiers:k isARepeat:NO keyCode:6] atStart:NO];
+}
 int32_t gr_is_small(void) { return getenv("GR_SMALL") != NULL; }
 int32_t gr_is_labtest(void) { return getenv("GR_LABTEST") != NULL; }
 void gr_log(const uint8_t *p, size_t n) { NSLog(@"gr: %@", str(p, n)); }
@@ -457,7 +534,9 @@ int32_t gr_ble_ap(void) { return ble->ap; }
 void gr_ble_stop(void) { [ble stop]; }
 
 uint64_t gr_text(int32_t which, uint8_t *out, size_t cap) {
-    NSString *s = [ble get:@[ @"model", @"firmware", @"ssid", @"error" ][which & 3]];
+    NSString *s;
+    if (which == 4) { [copy_lock lock]; s = copy_error ?: @""; [copy_lock unlock]; }
+    else s = [ble get:@[ @"model", @"firmware", @"ssid", @"error" ][which & 3]];
     const char *u = s.UTF8String; size_t n = strlen(u);
     if (n > cap) n = cap;
     memcpy(out, u, n);
@@ -480,25 +559,31 @@ static BOOL wait_camera_ip(void) {
     for (int k = 0; k < 40 && !on_camera_net(wifi_ip()); k++) usleep(250000);
     return on_camera_net(wifi_ip());
 }
-static BOOL networksetup(NSArray<NSString *> *args) { // exits 0 even on failure, but then prints why
+static NSString *wifi_tool(NSArray<NSString *> *args) { // macOS's networksetup; nil if it couldn't run
     NSTask *t = [NSTask new];
     t.executableURL = [NSURL fileURLWithPath:@"/usr/sbin/networksetup"];
     t.arguments = args;
     NSPipe *out = [NSPipe pipe];
     t.standardOutput = out; t.standardError = out;
-    if (![t launchAndReturnError:nil]) return NO;
+    if (![t launchAndReturnError:nil]) return nil;
     NSData *d = [out.fileHandleForReading readDataToEndOfFile];
     [t waitUntilExit];
-    NSLog(@"gr: networksetup %@: %d %@", args[0], t.terminationStatus, [[NSString alloc] initWithData:d encoding:NSUTF8StringEncoding]);
-    return t.terminationStatus == 0 && d.length == 0;
+    return [[NSString alloc] initWithData:d encoding:NSUTF8StringEncoding] ?: @"";
 }
-static NSString *remembered; // set when networksetup saved the camera's network, so leave() can forget it
+static BOOL networksetup(NSArray<NSString *> *args) { // it exits 0 even on failure, but then prints why
+    NSString *said = wifi_tool(args);
+    NSLog(@"gr: networksetup %@: %@", args[0], said);
+    return said && said.length == 0;
+}
 
 static void join(NSString *ssid, NSString *pass, int tries) {
     CWInterface *w = CWWiFiClient.sharedWiFiClient.interface;
     NSError *e = nil;
     if (!w.powerOn) { [ble set:@"error" to:@"Wi-Fi is off on this Mac."]; wifi_state = -1; return; }
-    if (on_camera_net(wifi_ip())) { wifi_state = 2; return; }
+    // Written down first: if the app dies while on the camera's network, the next launch cleans up.
+    BOOL known = [wifi_tool(@[ @"-listpreferredwirelessnetworks", w.interfaceName ]) containsString:[@"\t" stringByAppendingString:ssid]];
+    if (!known) { [NSUserDefaults.standardUserDefaults setObject:ssid forKey:@"cameraNetwork"]; [NSUserDefaults.standardUserDefaults synchronize]; }
+    ours = YES;
     // A scan takes seconds, and asking again too soon answers "Resource busy".
     for (int i = 0; i < tries && wifi_state == 1; i++) {
         if (i) sleep(3);
@@ -510,7 +595,6 @@ static void join(NSString *ssid, NSString *pass, int tries) {
             NSLog(@"gr: wifi join: %@", e);
         }
         if (i >= 1) { // CoreWLAN can't see it (often no Location permission): let macOS's own tool join
-            remembered = ssid;
             if (networksetup(@[ @"-setairportnetwork", w.interfaceName, ssid, pass ]) && wait_camera_ip()) { wifi_state = 2; return; }
         }
     }
@@ -529,10 +613,11 @@ int32_t gr_wifi_state(void) { return wifi_state; }
 // If Bluetooth just turned the camera's Wi-Fi off, macOS normally rejoins the usual network itself.
 static void leave(void) {
     int patience = ble->state == BLE_READY ? 10 : 0; // without Bluetooth the camera's Wi-Fi stays on
-    if (remembered) {
-        networksetup(@[ @"-removepreferredwirelessnetwork", CWWiFiClient.sharedWiFiClient.interface.interfaceName, remembered ]);
-        remembered = nil;
-    }
+    if (!ours) { wifi_state = 0; return; } // never touch a network the app didn't join
+    NSString *cam = [NSUserDefaults.standardUserDefaults stringForKey:@"cameraNetwork"];
+    if (cam) networksetup(@[ @"-removepreferredwirelessnetwork", CWWiFiClient.sharedWiFiClient.interface.interfaceName, cam ]);
+    ours = NO;
+    [NSUserDefaults.standardUserDefaults removeObjectForKey:@"cameraNetwork"];
     for (int i = 0; i < 24; i++) {
         uint32_t ip = wifi_ip();
         if (ip && !on_camera_net(ip)) { wifi_state = 0; return; }
@@ -559,14 +644,17 @@ void gr_shutdown(void) {
     dispatch_sync(ble->q, ^{});
 }
 
-uint32_t gr_http_get(const uint8_t *p, size_t pn, const uint8_t *d, size_t dn, int32_t wants_json) {
+static int64_t next_size;
+void gr_expect(uint64_t size) { next_size = (int64_t)size; } // size of the original asked for next
+void gr_clear_error(void) { [copy_lock lock]; copy_error = nil; [copy_lock unlock]; }
+uint32_t gr_http_get(const uint8_t *p, size_t pn, const uint8_t *d, size_t dn, int32_t wants) {
     uint32_t slot = next_req++ % MAX_REQ;
-    reqs[slot].state = 0; reqs[slot].got = 0; reqs[slot].usb = use_usb;
+    reqs[slot].state = 0; reqs[slot].got = 0; reqs[slot].usb = use_usb; reqs[slot].expect = next_size;
     if (use_usb) { [usb get:str(p, pn) to:str(d, dn) slot:slot]; return slot; }
     NSURL *url = [NSURL URLWithString:[base stringByAppendingString:str(p, pn)]];
     if (!url) { reqs[slot].state = -1; return slot; }
     NSURLSessionDownloadTask *t = [session downloadTaskWithURL:url];
-    @synchronized(dests) { dests[@(t.taskIdentifier)] = @[ @(slot), str(d, dn), @(wants_json != 0) ]; }
+    @synchronized(dests) { dests[@(t.taskIdentifier)] = @[ @(slot), str(d, dn), @(wants) ]; }
     [t resume];
     return slot;
 }

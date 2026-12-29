@@ -93,12 +93,14 @@ static id<MTLTexture> texture(NSUInteger w, NSUInteger h, MTLPixelFormat f, MTLS
     MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:f width:w height:h mipmapped:NO];
     d.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite | MTLTextureUsageRenderTarget;
     d.storageMode = m;
-    return [dev newTextureWithDescriptor:d];
+    id<MTLTexture> t = [dev newTextureWithDescriptor:d];
+    if (!t) [NSException raise:@"memory" format:@"no room for a %lu x %lu picture", (unsigned long)w, (unsigned long)h]; // caught where the job runs
+    return t;
 }
 static BOOL is_raw(NSString *path) { return [@[ @"dng" ] containsObject:path.pathExtension.lowercaseString]; }
 
 // The photo upright in linear sRGB (values outside 0...1 allowed), longest edge at most `edge` (0 = full size).
-static id<MTLTexture> load(NSString *path, uint32_t edge) {
+static id<MTLTexture> load_now(NSString *path, uint32_t edge) {
     NSDate *when = [NSFileManager.defaultManager attributesOfItemAtPath:path error:nil][NSFileModificationDate];
     NSString *key = [NSString stringWithFormat:@"%@|%u|%f", path, edge, when.timeIntervalSince1970];
     id<MTLTexture> hit = [cache objectForKey:key];
@@ -112,7 +114,7 @@ static id<MTLTexture> load(NSString *path, uint32_t edge) {
         im = f.outputImage;
     } else im = [CIImage imageWithContentsOfURL:url options:@{ kCIImageApplyOrientationProperty : @YES }];
     if (!im || CGRectIsInfinite(im.extent) || CGRectIsEmpty(im.extent)) return nil;
-    double w = im.extent.size.width, h = im.extent.size.height, k = edge ? MIN(1.0, edge / MAX(w, h)) : 1.0;
+    double w = im.extent.size.width, h = im.extent.size.height, k = MIN(1.0, (edge ? edge : 15000) / MAX(w, h)); // the GPU's limit is 16384 with room around the edge
     if (k < 1) {
         CIFilter *s = [CIFilter filterWithName:@"CILanczosScaleTransform"];
         [s setValue:[im imageByClampingToExtent] forKey:kCIInputImageKey];
@@ -132,12 +134,16 @@ static id<MTLTexture> load(NSString *path, uint32_t edge) {
     return t;
 }
 
+static id<MTLTexture> load(NSString *path, uint32_t edge) {
+    @try { return load_now(path, edge); } @catch (NSException *e) { NSLog(@"lab: %@", e); return nil; }
+}
+
 static void run(id<MTLCommandBuffer> cb, NSString *pipe, NSArray<id<MTLTexture>> *tex, const void *p, size_t pn, const void *r, size_t rn) {
     id<MTLComputeCommandEncoder> c = [cb computeCommandEncoder];
     id<MTLComputePipelineState> s = pipes[pipe];
     [c setComputePipelineState:s];
     for (NSUInteger i = 0; i < tex.count; i++) [c setTexture:tex[i] atIndex:i];
-    if (pn > 4096) [c setBuffer:[dev newBufferWithBytes:p length:pn options:0] offset:0 atIndex:0];
+    if (pn > 4096) { id<MTLBuffer> b = [dev newBufferWithBytes:p length:pn options:0]; if (b) [c setBuffer:b offset:0 atIndex:0]; else [c setBytes:p length:4096 atIndex:0]; }
     else if (pn) [c setBytes:p length:pn atIndex:0];
     if (rn) [c setBytes:r length:rn atIndex:1];
     id<MTLTexture> out = tex.lastObject;
@@ -240,6 +246,12 @@ static NSData *render(id<MTLTexture> src, const float *p, const float *g, CGRect
     }
 }
 
+// Running out of graphics memory fails one photo, not the app.
+static NSData *safely(id<MTLTexture> t, const float *p, const float *g, CGRect view, const Finish *f, uint32_t *w, uint32_t *h) {
+    @try { return render(t, p, g, view, f, w, h); }
+    @catch (NSException *e) { NSLog(@"lab: %@", e); [cache removeAllObjects]; return nil; }
+}
+
 static uint32_t new_job(void) {
     [lock lock];
     do next_job++; while (jobs[next_job % SLOTS].running || next_job < SLOTS); // handles below SLOTS are never used
@@ -285,7 +297,7 @@ uint32_t lab_render(int32_t kind, const uint8_t *path, size_t pn, const float *p
                 view = CGRectMake(floor(MIN(MAX(cx * W - vw / 2, 0), W - vw)), floor(MIN(MAX(cy * H - vh / 2, 0), H - vh)), vw, vh);
             }
             uint32_t rw = 0, rh = 0;
-            NSData *d = t ? render(t, params.bytes, g, view, &TO_SRGB, &rw, &rh) : nil;
+            NSData *d = t ? safely(t, params.bytes, g, view, &TO_SRGB, &rw, &rh) : nil;
             if (d && kind == 0) measure(d);
             finish_job(s, d ? 1 : -1, d, rw, rh);
         }
@@ -319,7 +331,7 @@ uint32_t lab_export(const uint8_t *path, size_t pn, const uint8_t *dest, size_t 
             id<MTLTexture> t = g ? load(file, 0) : nil;
             uint32_t rw = 0, rh = 0;
             BOOL web = g && g[G_SRGB] > 0.5f; // Instagram converts everything to sRGB, so do it properly here
-            NSData *d = t ? render(t, params.bytes, g, CGRectZero, web ? &TO_SRGB : &TO_P3, &rw, &rh) : nil;
+            NSData *d = t ? safely(t, params.bytes, g, CGRectZero, web ? &TO_SRGB : &TO_P3, &rw, &rh) : nil;
             BOOL ok = NO;
             if (d) {
                 size_t w = rw, h = rh;

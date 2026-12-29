@@ -10,6 +10,9 @@ pub struct Shot {
     jpg: str = ""
     raw: str = ""
     movie: str = ""
+    jpg_size: u64 = 0 // bytes, 0 when the camera has not said
+    raw_size: u64 = 0
+    movie_size: u64 = 0
     selected: bool = false
     saved: bool = false
 }
@@ -38,16 +41,22 @@ pub fn safe_name(name: str) -> bool {
     true
 }
 
+/// The camera answered, but not with a list of files.
+@derive(Copy) pub struct Unlisted {}
+
 /// Reads `/v1/photos` for one storage, oldest first, pairing RAW+JPEG files.
-pub fn parse_listing(json: str, storage: str) -> Vec<Shot> fails { std.json.Bad } {
+/// An answer without a file list is a failure, never an empty camera.
+pub fn parse_listing(json: str, storage: str) -> Vec<Shot> fails { std.json.Bad, Unlisted } {
     let root = std.json.Value.parse(json)?
     let out: Vec<Shot> = []
-    let .Some(dirs) = root.get_view("dirs") else { return out }
+    let .Some(dirs) = root.get_view("dirs") else { fail Unlisted {} }
+    if !dirs.is_array() { fail Unlisted {} }
     for d in 0..dirs.len() {
         let .Some(entry) = dirs.at_view(d) else { continue }
         let .Some(name_v) = entry.get_view("name") else { continue }
         let dir = name_v.as_str() ?? ""
-        let .Some(files) = entry.get_view("files") else { continue }
+        let .Some(files) = entry.get_view("files") else { fail Unlisted {} }
+        let sizes = entry.get_view("sizes")
         if !safe_name(dir) { continue }
         let index: Map<str, u64> = Map.new()
         for f in 0..files.len() {
@@ -65,9 +74,11 @@ pub fn parse_listing(json: str, storage: str) -> Vec<Shot> fails { std.json.Bad 
                     i
                 }
             }
-            if kind == "jpg" { out[at].jpg = file.clone() }
-            if kind == "raw" { out[at].raw = file.clone() }
-            if kind == "movie" { out[at].movie = file.clone() }
+            let size: u64 = 0
+            if sizes is .Some(all) { if all.at_view(f) is .Some(n) { size = n.as_u64() ?? 0 } }
+            if kind == "jpg" { out[at].jpg = file.clone(); out[at].jpg_size = size }
+            if kind == "raw" { out[at].raw = file.clone(); out[at].raw_size = size }
+            if kind == "movie" { out[at].movie = file.clone(); out[at].movie_size = size }
         }
     }
     out
@@ -82,6 +93,19 @@ pub fn Shot.files(s: Shot, format: Format) -> Vec<str> {
     if want_jpg && !s.jpg.is_empty() { out.push(s.jpg.clone()) }
     if want_raw && !s.raw.is_empty() { out.push(s.raw.clone()) }
     out
+}
+
+pub fn Shot.size_of(s: Shot, file: str) -> u64 {
+    if file == s.jpg { s.jpg_size } else if file == s.raw { s.raw_size } else { s.movie_size }
+}
+
+/// The nth name a file may be saved under: "R1.JPG", then "R1 2.JPG", "R1 3.JPG".
+pub fn numbered(path: str, n: u64) -> str {
+    if n < 2 { return path.clone() }
+    let parts = path.split(".")
+    let ext = parts[parts.len() - 1].clone()
+    let stem = path[0..path.len() - ext.len() - 1].clone()
+    "$stem $n.$ext"
 }
 
 pub fn Shot.preview_file(s: Shot) -> str {

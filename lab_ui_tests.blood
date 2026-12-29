@@ -97,6 +97,7 @@ test "crop handles, ratios and Done answer the pointer" {
         d.lab.cropping = true
         d.lab.main_whole = true
         d.lab.main = Tile { image: ui.ImageId { raw: 1 }, w: 1800, h: 1200, state: .Ready }
+        d.lab.shown = "/A.JPG"
         d.lab.photos[0].look.set_frame(Frame { x: 0.25, y: 0.25, w: 0.5, h: 0.5 })
         let sh = ui.FakeShell {}
         let w = ui.Scene.open<Msg>(4096, 1360.0, 880.0)

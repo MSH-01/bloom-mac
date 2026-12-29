@@ -5,11 +5,15 @@ extern service Cam {
     fn init() = "gr_init"
     fn is_fake() -> i32 = "gr_is_fake"
     fn is_autotest() -> i32 = "gr_is_autotest"
+    fn menu() = "gr_menu"
+    fn test_key(k: [u8]) = "gr_test_key"
     fn is_small() -> i32 = "gr_is_small"
     fn is_labtest() -> i32 = "gr_is_labtest"
     fn log(s: [u8]) = "gr_log"
     fn usb_state() -> i32 = "gr_usb_state"
     fn use_usb(on: i32) = "gr_use_usb"
+    fn clear_error() = "gr_clear_error"
+    fn expect(size: u64) = "gr_expect"
     fn ble_start() = "gr_ble_start"
     fn ble_state() -> i32 = "gr_ble_state"
     fn ble_battery() -> i32 = "gr_ble_battery"
@@ -42,7 +46,7 @@ pub enum Phase { Idle, Pairing, StartingWifi, JoiningWifi, Reading, Ready, Leavi
 pub enum Msg {
     Tick, Connect, Disconnect, Toggle { at: u64 }, SelectNew, SelectNone
     PickFormat { ix: u64 }, Import, Cancel, Reveal, PrevPage, NextPage
-    Tab { ix: u64 }, Lab { m: LabMsg }, LabTick, RevealLab, DevelopFresh, Resize { w: f32, h: f32, scale: f32 }
+    Quit, Tab { ix: u64 }, Lab { m: LabMsg }, LabTick, RevealLab, DevelopFresh, Resize { w: f32, h: f32, scale: f32 }
 }
 
 @derive(Copy, Eq)
@@ -53,7 +57,8 @@ pub struct Thumb { path: str, state: ThumbState = .Waiting, req: u32 = 0, image:
 @derive(Copy, Eq)
 pub enum JobState { Waiting, Running, Done, Failed }
 
-pub struct Job { shot: u64, url: str, dest: str, state: JobState = .Waiting, req: u32 = 0, tries: u64 = 0 }
+/// `want` is where the file belongs; `dest` is the free name it is being copied to.
+pub struct Job { shot: u64, url: str, want: str, dest: str = "", size: u64 = 0, asking: bool = false, skipped: bool = false, state: JobState = .Waiting, req: u32 = 0, tries: u64 = 0 }
 
 pub struct App {
     phase: Phase = .Idle
@@ -79,6 +84,8 @@ pub struct App {
     bytes_done: u64 = 0
     bytes_now: u64 = 0
     note: str = ""
+    problem: str = "" // shown until the next import or connection
+    leaving: bool = false
     quit: bool = false
     in_lab: bool = false
     win_w: f32 = 1360.0
@@ -93,6 +100,20 @@ fn cam_text(which: i32) -> str needs { Cam } {
 }
 
 fn file_exists(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) ?? false }
+
+fn file_size(path: str) -> u64 needs { std.sys.Fs } { try { std.sys.Fs.stat(path)?.len } catch { std.sys.IoError { .. } => 0 } }
+
+/// Whether this very file is already here, and the first free name if not. Camera numbering starts again after
+/// 9999 or a reset, so a matching name proves nothing: the size has to match as well.
+fn locate(want: str, size: u64) -> (bool, str) needs { std.sys.Fs } {
+    let n: u64 = 1
+    loop {
+        let path = numbered(want, n)
+        if !file_exists(path) { return (false, path) }
+        if size > 0 && file_size(path) == size { return (true, path) }
+        n += 1
+    }
+}
 
 fn App.fail(mut a: App, move why: str) needs { Cam } {
     Cam.log("failed: $why")
@@ -117,7 +138,8 @@ fn App.open_page(mut a: App, page: u64) needs { std.sys.Fs } {
         let st = s.storage
         let dir = s.dir
         let base = s.base
-        let path = "$cache/$st-$dir-$base.jpg"
+        let size = s.size_of(s.preview_file())
+        let path = if size > 0 { "$cache/$st-$dir-$base-$size.jpg" } else { "$cache/wifi-$st-$dir-$base.jpg" }
         let state: ThumbState = if file_exists(path) { .OnDisk } else { .Waiting }
         a.thumbs.push(Thumb { path, state, image: ui.ImageId.none() })
     }
@@ -136,7 +158,7 @@ fn App.refresh_saved(mut a: App) needs { std.sys.Fs } {
     for i in 0..a.shots.len() {
         let s = a.shots[i].clone()
         let have = true
-        for f in s.files(a.format) { if !file_exists(dest_path(a.root, s, f)) { have = false } }
+        for f in s.files(a.format) { let (here, _) = locate(dest_path(a.root, s, f), s.size_of(f)); if !here { have = false } }
         a.shots[i].saved = have
     }
 }
@@ -146,10 +168,10 @@ fn App.finish_listing(mut a: App) needs { Cam, std.sys.Fs } {
     a.phase = .Ready
     a.open_page(0)
     let n = a.shots.len()
-    Cam.log("ready: $n shots")
+    Cam.log("ready: $n shots ${a.problem}")
 }
 
-/// Lists internal memory, then the card. An empty slot answers with an error, which just means no photos.
+/// Lists internal memory, then the card. A storage that can't be read is said out loud, never shown as empty.
 fn App.step_listing(mut a: App) needs { Cam, std.sys.Fs } {
     if !a.listing_on { a.start_listing(); return }
     let st = Cam.http_state(a.listing)
@@ -162,18 +184,18 @@ fn App.step_listing(mut a: App) needs { Cam, std.sys.Fs } {
         let found = try {
             parse_listing(std.sys.Fs.read_text("$cache/list-$name.json")?, name)?
         } catch {
-            std.json.Bad { .. } => []
-            std.sys.IoError { .. } => []
-            std.Malformed { .. } => []
+            std.json.Bad { .. } | std.sys.IoError { .. } | std.Malformed { .. } | Unlisted {} => { st = -1; [] }
         }
         for s in move found { a.shots.push(move s) }
-        a.tries = 0
-    } else {
+    }
+    if st < 0 {
         a.tries += 1
         // The camera's web server takes a few seconds to come up after its Wi-Fi does.
-        if a.tries < 6 && a.shots.is_empty() && ix == 0 { return }
-        if ix == 0 { a.fail("Joined the camera's Wi-Fi, but it isn't answering. Try again."); return }
+        if a.tries < (if ix == 0 { 6u64 } else { 3u64 }) { return }
+        if ix == 0 { a.fail(if a.usb { "The camera's photos couldn't be read. Unplug it and plug it in again." } else { "Joined the camera's Wi-Fi, but it isn't answering. Try again." }); return }
+        a.problem = "The memory card couldn't be read. If there is one in the camera, its photos are missing here."
     }
+    a.tries = 0
     let _ = a.storages.pop() ?? ""
     if a.storages.is_empty() { a.finish_listing() }
 }
@@ -193,7 +215,7 @@ fn App.step_thumbs(mut a: App) needs { Cam } {
         if loading >= MAX_THUMBS { return }
         if a.thumbs[i].state != .Waiting { continue }
         let s = a.shots[a.shot_at(a.page * PAGE + i)].clone()
-        a.thumbs[i].req = Cam.http_get(photo_url(s, s.preview_file(), true), a.thumbs[i].path, 0)
+        a.thumbs[i].req = Cam.http_get(photo_url(s, s.preview_file(), true), a.thumbs[i].path, 2)
         a.thumbs[i].state = .Loading
         loading += 1
     }
@@ -226,8 +248,16 @@ fn App.step_jobs(mut a: App) needs { Cam, std.sys.Fs } {
         let st = Cam.http_state(a.jobs[i].req)
         let got = Cam.http_got(a.jobs[i].req)
         if st == 0 { running += 1; now += got }
-        if st == 1 { a.jobs[i].state = .Done; a.bytes_done += got }
+        if st == 1 && a.jobs[i].asking {
+            // Over Wi-Fi the size has to be asked for, file by file.
+            a.jobs[i].asking = false
+            let cache = a.cache
+            let info = std.json.Value.parse(std.sys.Fs.read_text("$cache/info-$i.json") ?? "") ?? std.json.Value.Null
+            if info.get_view("size") is .Some(n) { a.jobs[i].size = n.as_u64() ?? 0 }
+            if a.jobs[i].size > 0 { a.jobs[i].state = .Waiting } else { st = -1 }
+        } else if st == 1 { a.jobs[i].state = .Done; a.bytes_done += got }
         if st < 0 {
+            a.jobs[i].asking = false
             a.jobs[i].tries += 1
             a.jobs[i].state = if a.jobs[i].tries < MAX_TRIES { .Waiting } else { .Failed }
         }
@@ -235,45 +265,67 @@ fn App.step_jobs(mut a: App) needs { Cam, std.sys.Fs } {
     for i in 0..a.jobs.len() {
         if running >= MAX_COPIES { break }
         if a.jobs[i].state != .Waiting { continue }
-        a.jobs[i].req = Cam.http_get(a.jobs[i].url, a.jobs[i].dest, 0)
         a.jobs[i].state = .Running
         running += 1
+        if a.jobs[i].size == 0 {
+            let cache = a.cache
+            a.jobs[i].asking = true
+            a.jobs[i].req = Cam.http_get(a.jobs[i].url.replace("?", "/info?"), "$cache/info-$i.json", 1)
+            continue
+        }
+        let (here, free) = locate(a.jobs[i].want, a.jobs[i].size)
+        a.jobs[i].dest = free
+        if here { a.jobs[i].state = .Done; a.jobs[i].skipped = true; running -= 1; continue }
+        Cam.expect(a.jobs[i].size)
+        a.jobs[i].req = Cam.http_get(a.jobs[i].url, a.jobs[i].dest, 0)
     }
     a.bytes_now = now
     if a.active_jobs() == 0 { a.finish_jobs() }
 }
 
 fn App.finish_jobs(mut a: App) needs { Cam, std.sys.Fs } {
-    a.refresh_saved()
-    for i in 0..a.shots.len() { if a.shots[i].saved { a.shots[i].selected = false } }
+    let bad: Set<u64> = Set.new()
+    let here: u64 = 0
     a.fresh.clear()
-    for j in a.jobs { if j.state == .Done { a.fresh.push(j.dest.clone()) } }
-    let done = a.count_jobs(.Done)
+    for j in a.jobs {
+        if j.state != .Done { bad.insert(j.shot); continue }
+        // Remember sizes learnt over Wi-Fi, so these shots now count as on the Mac.
+        if j.url.contains("/${a.shots[j.shot].jpg}?") { a.shots[j.shot].jpg_size = j.size }
+        if j.url.contains("/${a.shots[j.shot].raw}?") { a.shots[j.shot].raw_size = j.size }
+        if j.url.contains("/${a.shots[j.shot].movie}?") { a.shots[j.shot].movie_size = j.size }
+        a.fresh.push(j.dest.clone())
+        if j.skipped { here += 1 }
+    }
+    a.refresh_saved()
+    for j in a.jobs { if !bad.contains(j.shot) { a.shots[j.shot].selected = false } }
+    let done = a.count_jobs(.Done) - here
     let failed = a.count_jobs(.Failed)
     let size = megabytes(a.bytes_done)
-    a.note = if failed == 0 && done == 1 { "Copied 1 file ($size)" } else if failed == 0 { "Copied $done files ($size)" } else { "Copied $done files. $failed failed and are still selected." }
+    a.note = if failed == 0 && done == 1 { "Copied 1 file ($size)" } else if failed == 0 && done == 0 { "Those are already on your Mac" } else if failed == 0 { "Copied $done files ($size)" } else { "" }
+    if failed == 0 && done > 0 && here > 0 { a.note.push(". $here already here") }
+    if failed > 0 {
+        let why = cam_text(4)
+        let count = if failed == 1 { "1 file wasn't copied" } else { "$failed files weren't copied" }
+        a.problem = if why.is_empty() { "$count. Still selected, so you can try again." } else { "$count: $why Still selected." }
+    }
     a.jobs.clear()
-    Cam.log(a.note)
+    Cam.log("${a.note}${a.problem}")
 }
 
-fn App.start_import(mut a: App) needs { std.sys.Fs } {
+fn App.start_import(mut a: App) needs { Cam, std.sys.Fs } {
     a.jobs.clear()
+    a.problem = ""
+    Cam.clear_error()
     a.bytes_done = 0
     a.bytes_now = 0
-    let skipped: u64 = 0
     for i in 0..a.shots.len() {
         if !a.shots[i].selected { continue }
         let s = a.shots[i].clone()
-        let queued = false
         for f in s.files(a.format) {
-            let dest = dest_path(a.root, s, f)
-            if file_exists(dest) { continue } // never overwrite something already copied
-            a.jobs.push(Job { shot: i, url: photo_url(s, f, false), dest })
-            queued = true
+            a.jobs.push(Job { shot: i, url: photo_url(s, f, false), want: dest_path(a.root, s, f), size: s.size_of(f) })
         }
-        if !queued { skipped += 1; a.shots[i].selected = false }
     }
-    a.note = if a.jobs.is_empty() && skipped > 0 { "Those are already on your Mac" } else { "" }
+    a.note = ""
 }
 
 /// Plugging the camera in opens it straight away; unplugging returns to the start.
@@ -282,10 +334,10 @@ fn App.step_usb(mut a: App) needs { Cam } {
     if a.usb && st != 2 {
         let copying = a.active_jobs() > 0
         a.reset()
-        a.usb = false
-        Cam.use_usb(0)
         a.phase = .Idle
         if copying { a.fail("The camera was unplugged before the copy finished. Plug it back in and import again.") }
+        a.usb = false // only now: fail() leaves Wi-Fi alone for a cable
+        Cam.use_usb(0)
         return
     }
     if st == 0 { a.usb_error = false }
@@ -337,7 +389,14 @@ fn App.reset(mut a: App) {
     a.tries = 0
     a.ticks = 0
     a.note = ""
+    a.problem = ""
     a.error = ""
+}
+
+/// Wi-Fi previews carry no size to tell two cards apart, so each connection fetches its own.
+fn App.clear_wifi_previews(a: App) needs { std.sys.Fs } {
+    let cache = a.cache
+    for e in std.sys.Fs.list(cache) ?? [] { if e.name.starts_with("wifi-") { let n = e.name; std.sys.Fs.remove("$cache/$n") ?? () } }
 }
 
 fn App.on(mut a: App, msg: Msg) needs { Cam, Dark, std.sys.Fs } {
@@ -345,12 +404,23 @@ fn App.on(mut a: App, msg: Msg) needs { Cam, Dark, std.sys.Fs } {
         .Tab { ix } => { a.in_lab = ix == 1; if a.in_lab { a.lab.open() } else { a.lab.save() } }
         .Lab { m } => a.lab.on(m)
         .LabTick => {}
+        .Quit => {
+            // Work in progress gets a chance to finish; asking twice means now.
+            if a.leaving || (a.lab.batch.is_empty() && a.active_jobs() == 0) { a.quit = true; return }
+            a.leaving = true
+            a.lab.save()
+            let left = if a.active_jobs() > 0 { a.active_jobs() } else { a.lab.batch.len() }
+            let what = if a.active_jobs() > 0 { "copied" } else { "exported" }
+            a.problem = "Quitting once $left more are $what. Quit again to stop now."
+            a.lab.note = a.problem.clone()
+        }
         .Resize { w, h, scale } => { a.win_w = w; a.lab.resize(w, h, scale) }
         .DevelopFresh => { a.in_lab = true; a.lab.open(); a.lab.pick(a.fresh) }
         .RevealLab => { let dir = a.lab.out.clone(); std.sys.Fs.make_dir_all(dir) ?? (); Cam.reveal(dir) }
-        .Tick => { a.ticks += 1; if !a.fake { a.step_usb() }; a.step_connection() }
+        .Tick => { a.ticks += 1; a.lab.autosave(); if !a.fake { a.step_usb() }; a.step_connection() }
         .Connect => {
             a.reset()
+            a.clear_wifi_previews()
             if a.fake { a.model = "RICOH GR (simulated)"; a.phase = .Reading } else { Cam.ble_start(); a.phase = .Pairing }
         }
         .Disconnect => {
@@ -471,6 +541,7 @@ fn draw_library(a: App, mut v: ui.View<Msg>) {
         } else {
             small_button(mut v, "Select new", total == 0, Msg.SelectNew)
             small_button(mut v, "Select none", picked == 0, Msg.SelectNone)
+            if !a.problem.is_empty() { v.text_box("problem", a.problem, .Hug, .Hug, text_style(mut v, 11.0, ui.FACE_MEDIUM, AMBER)) }
             v.text_box("note", if picked > 0 { "$picked selected" } else { a.note }, .Fill, .Hug, dim)
             if a.pages() > 1 {
                 let here = a.page + 1
@@ -553,7 +624,7 @@ fn autotest(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut step: u64) n
 /// GR_LABTEST walks the Film Lab with the photos already on this Mac and saves a picture of each step.
 fn labtest(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut step: u64) needs { Cam, Dark, std.sys.Fs, ui.WindowHost } {
     if step == 0 { a.on(Msg.Tab { ix: 1 }); step = 1; return }
-    if a.lab.busy() { a.ticks = 0; return }
+    if a.lab.busy() || a.leaving { a.ticks = 0; return }
     if a.ticks < 4 { return }
     let shot = "/tmp/gr-lab-$step.png"
     r.with_window(ui.app.MAIN, |mut sh| { let _ = sh.screenshot(shot) })
@@ -604,8 +675,17 @@ fn labtest(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut step: u64) ne
     if step == 9 { a.on(lab_msg(LabMsg.ExportBorder { ix: 1 })) }
     if step == 10 { a.on(lab_msg(LabMsg.ExportGo)) }
     if step == 11 { a.on(lab_msg(LabMsg.ExportBorder { ix: 0 })); a.on(lab_msg(LabMsg.ExportGo)) }
-    if step == 12 { a.on(Msg.Tab { ix: 0 }) }
-    if step == 13 { a.quit = true }
+    if step == 12 { a.lab.note = "undo ${a.lab.undo.len()}"; Cam.test_key("z") }
+    if step == 13 {
+        if a.lab.note == "undo ${a.lab.undo.len()}" { Cam.log("failed: Command-Z did not reach the Lab") }
+        a.on(Msg.Tab { ix: 0 })
+    }
+    if step == 14 {
+        // Quitting mid-export: the app should finish these and then close by itself.
+        a.on(lab_msg(LabMsg.ExportGo))
+        a.on(Msg.Quit)
+        if a.quit || !a.leaving { Cam.log("failed: quit ignored the exports") }
+    }
     step += 1
     a.ticks = 0
     r.invalidate(ui.app.MAIN)
@@ -624,6 +704,7 @@ pub fn main() -> u8 {
         let step: u64 = 0
         let pixels: Vec<u8> = Vec.filled(PIXELS, 0u8)
         let small = Cam.is_small() == 1
+        let menu_done = false
         let r = ui.app.Runner.open<ui.app.Main, Msg>()
         defer r.close()
         loop {
@@ -633,6 +714,7 @@ pub fn main() -> u8 {
                     sh.window_with(ui.app.MAIN, "GR Transfer", ui.app.WindowSpec { kind: .Standard {
                         initial_size: if small { ui.app.Size.new(1040.0, 680.0) } else { ui.app.Size.new(1360.0, 880.0) }, min: .Some(ui.app.Size.new(1040.0, 680.0))
                     } })
+                    sh.on_close(Msg.Quit)
                     sh.on_change(|i| Msg.Resize { w: i.w, h: i.h, scale: i.scale })
                     if a.in_lab && a.lab.busy() { sh.every("lab", std.time.millis(16), Msg.LabTick) }
                     sh.every("tick", std.time.millis(100), Msg.Tick)
@@ -640,7 +722,9 @@ pub fn main() -> u8 {
                 |_w, a, mut v| draw(a, mut v),
                 |mut a, move m, mut _c| a.on(m),
             )
+            if a.leaving && a.lab.batch.is_empty() && a.active_jobs() == 0 { a.quit = true }
             if !more || a.quit { break }
+            if !menu_done { Cam.menu(); menu_done = true }
             upload_thumbs(mut r, mut a, mut pixels)
             if a.in_lab {
                 let changed = false
@@ -650,8 +734,8 @@ pub fn main() -> u8 {
             if test_mode { autotest(mut r, mut a, mut step) }
             if Cam.is_labtest() == 1 { labtest(mut r, mut a, mut step) }
         }
-        a.lab.finish_batch()
         a.lab.save()
+        a.lab.finish_current()
         Cam.shutdown()
         if a.phase == .Failed { 1u8 } else { 0u8 }
     }

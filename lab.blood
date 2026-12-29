@@ -94,6 +94,11 @@ pub struct Lab {
     total: u64 = 0
     note: str = ""
     unsaved: bool = false
+    save_wait: u64 = 0
+    locked: bool = false
+    shown: str = "" // the photo the main picture belongs to
+    asked: str = ""
+    waited: u64 = 0
     stale: Vec<ui.ImageId> = []
     dropped: Vec<u32> = []
     out: str
@@ -135,7 +140,7 @@ pub fn Lab.open(mut l: Lab) needs { Dark, std.sys.Fs } {
         for _ in 0..l.pack.films.len() { l.films.push(Tile.empty()) }
         for _ in 0..SIZES { l.shapes.push(Tile.empty()) }
         let store = l.store
-        let saved = std.json.decode<SavedLab>(std.sys.Fs.read_text("$store/lab.json") ?? "{}") ?? SavedLab {}
+        let saved = l.recall()
         l.folders = saved.folders.clone()
         if !saved.sizes.is_empty() { for i in 0..SIZES { l.sizes[i] = saved.sizes.contains(i) } }
         l.border = saved.border
@@ -146,15 +151,65 @@ pub fn Lab.open(mut l: Lab) needs { Dark, std.sys.Fs } {
     l.scan()
 }
 
+/// Reads the saved looks. A damaged file is kept aside and the last good copy used; only a missing one starts fresh.
+fn Lab.recall(mut l: Lab) -> SavedLab needs { std.sys.Fs } {
+    let store = l.store
+    let main = "$store/lab.json"
+    let spare = "$store/lab backup.json"
+    if !(std.sys.Fs.exists(main) ?? true) { return read_saved(spare).ok() ?? SavedLab {} }
+    match read_saved(main) {
+        .Ok(good) => {
+            std.sys.write_text(spare, std.json.encode(good)) ?? ()
+            good
+        }
+        .Err(unreadable) => {
+            if unreadable {
+                // Possibly permissions: leave it exactly as it is, and don't write over it.
+                l.locked = true
+                l.note = "Your saved edits couldn't be opened, so new edits won't be kept."
+                return SavedLab {}
+            }
+            let n: u64 = 1
+            while std.sys.Fs.exists("$store/lab damaged $n.json") ?? false { n += 1 }
+            std.sys.Fs.rename(main, "$store/lab damaged $n.json") ?? ()
+            let backup = read_saved(spare)
+            l.note = if backup.is_ok() { "Saved edits were damaged. Restored the last good copy." } else { "Saved edits were damaged. The file was kept aside." }
+            backup.ok() ?? SavedLab {}
+        }
+    }
+}
+
+/// `.Err(true)` means the file couldn't be read at all, `.Err(false)` that its contents make no sense.
+fn read_saved(path: str) -> Result<SavedLab, bool> needs { std.sys.Fs } {
+    try {
+        let text = std.sys.Fs.read_text(path)?
+        Result.Ok(std.json.decode<SavedLab>(text)?)
+    } catch {
+        std.sys.IoError { .. } => Result.Err(true)
+        std.Malformed { .. } => Result.Err(false)
+        std.json.Bad { .. } => Result.Err(false)
+    }
+}
+
+/// Keeps edits safe while working: about two seconds after a change, then every ten if saving fails.
+pub fn Lab.autosave(mut l: Lab) needs { std.sys.Fs } {
+    if !l.unsaved || !l.ready { l.save_wait = 0; return }
+    l.save_wait += 1
+    if l.save_wait == 20 || l.save_wait % 100 == 0 { l.save() }
+}
+
 pub fn Lab.save(mut l: Lab) needs { std.sys.Fs } {
-    if !l.unsaved || !l.ready { return }
+    if !l.unsaved || !l.ready || l.locked { return }
     let out = SavedLab { folders: l.folders.clone(), border: l.border, out: l.out.clone() }
     for i in 0..SIZES { if l.sizes[i] { out.sizes.push(i) } }
     l.looks.for_each { path, look => if look != (Look {}) { out.looks.push(SavedLook { path: path.clone(), look: look.clone() }) } }
     let store = l.store
-    std.sys.Fs.make_dir_all(store) ?? ()
-    std.sys.write_text("$store/lab.json", std.json.encode(out)) ?? ()
-    l.unsaved = false
+    let ok = try {
+        std.sys.Fs.make_dir_all(store)?
+        std.sys.write_text("$store/lab.json", std.json.encode(out))? // replaces the old file in one step
+        true
+    } catch { std.sys.IoError { .. } => false }
+    if ok { l.unsaved = false } else { l.note = "Edits couldn't be saved. Is the disk full? Trying again." }
 }
 
 fn photo_kind(name: str) -> u64 {
@@ -270,6 +325,7 @@ fn Lab.edit(mut l: Lab, part: u64, change: |mut Look| -> ()) {
         let was: Vec<SavedLook> = []
         for i in 0..l.photos.len() { if i == l.focus || (all && l.photos[i].marked) { was.push(SavedLook { path: l.photos[i].path.clone(), look: l.photos[i].look.clone() }) } }
         l.undo.push(Undo { looks: move was })
+        l.trim_undo()
         l.redo.clear()
     }
     l.editing = part
@@ -309,12 +365,28 @@ pub fn Lab.exports(l: Lab) -> u64 {
     n * l.marked()
 }
 
+/// Keeps history useful without letting it grow for ever: 200 steps, or 40,000 looks for huge selections.
+fn Lab.trim_undo(mut l: Lab) {
+    let looks: u64 = 0
+    let keep: u64 = 0
+    for i in 0..l.undo.len() {
+        looks += l.undo[l.undo.len() - 1 - i].looks.len()
+        if i >= 200 || (looks > 40000 && i > 0) { break }
+        keep += 1
+    }
+    if keep == l.undo.len() { return }
+    l.undo.reverse()
+    l.undo.truncate(keep)
+    l.undo.reverse()
+}
+
 /// Puts a set of looks back and returns what they replaced, ready for the opposite stack.
 fn Lab.restore(mut l: Lab, step: Undo) -> Undo {
     let was: Vec<SavedLook> = []
+    let where: Map<str, u64> = Map.new()
+    for i in 0..l.photos.len() { where.insert(l.photos[i].path.clone(), i) }
     for s in step.looks {
-        for i in 0..l.photos.len() {
-            if l.photos[i].path != s.path { continue }
+        if where.lookup(s.path) is .Some(i) {
             was.push(SavedLook { path: s.path.clone(), look: l.photos[i].look.clone() })
             l.photos[i].look = s.look.clone()
             l.outdate_photo(i)
@@ -385,12 +457,10 @@ fn Lab.start_batch(mut l: Lab) {
     l.note = ""
 }
 
-/// Finishes whatever was asked for before the app closes.
-pub fn Lab.finish_batch(mut l: Lab) needs { Dark } {
-    while !l.batch.is_empty() {
-        if l.batch[0].running { let _ = Dark.wait(l.batch[0].req) }
-        l.step_batch()
-    }
+/// Lets the file being written finish; the rest of the queue is dropped.
+pub fn Lab.finish_current(mut l: Lab) needs { Dark } {
+    if !l.batch.is_empty() { if l.batch[0].running { let _ = Dark.wait(l.batch[0].req) } }
+    l.batch.clear()
 }
 
 /// Collects a developed photo and starts the next. Files never replace each other: lab_export numbers repeats.
@@ -659,16 +729,19 @@ pub fn Lab.pump(mut l: Lab, mut sh: ui.Window, mut pixels: Vec<u8>) -> bool need
         l.main.state = .Loading
         if collect_tile(mut l.main, mut sh, mut pixels) {
             l.main_busy = false
-            if l.main.state == .Ready { l.main_whole = l.asked_whole }
+            if l.main.state == .Ready || l.main.state == .Failed { l.main_whole = l.asked_whole; l.shown = l.asked.clone(); l.waited = 0 }
             changed = true
+            if l.focus < l.photos.len() && l.shown != l.photos[l.focus].path { l.main_dirty = true }
             if Dark.histogram(mut pixels, HIST_W.to_u32(), HIST_H.to_u32()) == 1 { l.hist = sh.replace_image(l.hist, pixels.view_of()[0..HIST_W * HIST_H * 4], HIST_W, HIST_H) }
         }
     }
+    if l.main_busy || l.main_dirty { l.waited += 1 }
     if l.main_dirty && !l.main_busy && l.focus < l.photos.len() {
         let film = if l.before { "" } else { l.photos[l.focus].look.film.clone() }
         let p = l.recipe(l.photos[l.focus], film)
         let (vw, vh) = l.viewer()
         l.asked_whole = l.cropping
+        l.asked = l.photos[l.focus].path.clone()
         let shape = geometry(l.photos[l.focus].look, 0.0, 0, 0, 0, false, l.cropping)
         let w = if l.zoom { std.num.min(vw * l.scale, 2600.0f32).to_f64().to_u64().to_u32() } else { 0u32 }
         let h = if l.zoom { std.num.min(vh * l.scale, 2600.0f32).to_f64().to_u64().to_u32() } else { 0u32 }
@@ -947,8 +1020,12 @@ fn draw_picture(l: Lab, mut v: ui.View<Msg>) {
     let bad = text_style(mut v, 13.0, ui.FACE_REGULAR, SOFT)
     v.stack("viewer", ui.Box { w: .Fixed(width), h: .Fixed(height), style: bg }) { mut v =>
         v.col("mid", ui.Box { h: .Fixed(room), align: .Center, justify: .Center }) { mut v =>
-            if l.main.state == .Failed { v.text_box("bad", "This photo couldn't be opened.", .Hug, .Hug, bad) }
-            else if l.main.image.is_none() { ui.kit.spinner(mut v, "spin", 24.0, rgb(0x9a9a9a)) } else {
+            let current = l.shown == l.photos[l.focus].path
+            if current && l.main.state == .Failed { v.text_box("bad", "This photo couldn't be opened.", .Hug, .Hug, bad) }
+            else if l.main.image.is_none() || !current {
+                // Never show one photo while another is being edited. Most appear at once; slow ones get a spinner.
+                if l.waited > 12 { ui.kit.spinner(mut v, "spin", 24.0, rgb(0x9a9a9a)) }
+            } else {
                 let shade = v.style(ui.Style { shadow_blur: if l.zoom { 0.0 } else { 18.0 }, shadow_dy: 4.0, shadow_alpha: if l.zoom { 0.0 } else { 0.45 }, bg: .Some(rgb(0x101010)) })
                 v.stack("print", ui.Box { w: .Fixed(iw * k), h: .Fixed(ih * k), style: shade }) { mut v =>
                     v.image("main", ui.Size { w: iw * k, h: ih * k }, l.main.image)

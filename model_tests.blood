@@ -33,7 +33,15 @@ test "paths keep card and internal memory apart" {
 }
 
 test "bad json is an error, empty camera is not" {
-    let bad = try { parse_listing("nope", "in")?; false } catch { std.json.Bad { .. } => true }
+    let bad = try { parse_listing("nope", "in")?; false } catch { std.json.Bad { .. } => true, Unlisted {} => false }
     assert bad
-    assert parse_listing(r#"{"errCode":200}"#, "in")?.is_empty()
+    let unlisted = try { parse_listing(r#"{"errCode":500}"#, "in")?; false } catch { std.json.Bad { .. } => false, Unlisted {} => true }
+    assert unlisted
+    assert parse_listing(r#"{"errCode":200,"dirs":[]}"#, "in")?.is_empty()
+}
+
+test "sizes travel with their files, and repeats get numbers" {
+    let s = parse_listing(r#"{"dirs":[{"name":"100RICOH","files":["R1.DNG","R1.JPG"],"sizes":[900,100]}]}"#, "sd1")?
+    assert s[0].size_of("R1.DNG") == 900 && s[0].size_of("R1.JPG") == 100
+    assert numbered("/p/R1.JPG", 1) == "/p/R1.JPG" && numbered("/a.b/R1.JPG", 3) == "/a.b/R1 3.JPG"
 }
