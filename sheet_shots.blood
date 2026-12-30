@@ -1,0 +1,92 @@
+/// GR_LABTEST=sheets: film borders and contact sheets on the throwaway roll that tools/sheet_roll.sh makes.
+/// Saves /tmp/gr-sheets-shots/ui-*.png and leaves the exports in /tmp/gr-sheets-state/out.
+namespace gr_transfer
+
+const SHEET_ROLL: str = "/tmp/gr-sheets-roll"
+const SHEET_STATE: str = "/tmp/gr-sheets-state"
+
+fn roll_number(p: Photo) -> u64 { std.num.parse_u64(p.name[1..p.name.len()]) ?? 0 }
+
+/// Selects photos `from` to `to` of the roll, by the number in their names.
+fn select_roll(mut l: Lab, from: u64, to: u64) {
+    for i in 0..l.photos.len() { let n = roll_number(l.photos[i]); l.photos[i].marked = n >= from && n <= to; if n == from { l.focus = i } }
+    l.show_focus()
+    l.refresh_focus()
+}
+
+fn shape_roll(mut l: Lab) {
+    let films = ["kodak_portra_400", "fujifilm_velvia_100", "trix_400", "kodak_gold_200", "hp5_plus", "kodak_vision3_500t", "kodak_kodachrome_64", "kodak_ektar_100", "tmax_p3200", ""]
+    for i in 0..l.photos.len() {
+        let n = roll_number(l.photos[i]) - 101
+        let k = Look { film: films[n % films.len()].clone(), angle: if n % 7 == 4 { 5.0 } else { 0.0 } }
+        let ratios: [f64; 10] = [0.0, 2.0 / 3.0, 1.0, 1.5, 0.8, 0.0, 65.0 / 24.0, 1.5, 2.0 / 3.0, 0.0]
+        let ratio = ratios[n % 10]
+        k.set_frame(Frame {}.shaped(ratio, k.angle, 3936.0, 2608.0))
+        // 121 to 126 are 6x7 and 127 to 134 half frame, so a run of them mixes strips.
+        k.format = if n >= 20 && n < 26 { 2 } else if n >= 26 && n < 34 { 1 } else { 0 }
+        l.photos[i].look = k.clone()
+        l.looks.insert(l.photos[i].path.clone(), move k)
+    }
+    l.unsaved = true
+    l.refresh_focus()
+}
+
+fn sheettest(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut step: u64) needs { Cam, Dark, std.sys.Fs, ui.WindowHost } {
+    if step == 0 { a.on(Msg.Tab { ix: 1 }); shape_roll(mut a.lab); step = 1; return }
+    let sheet_on = !a.lab.batch.is_empty() && !a.lab.batch[0].cells.is_empty()
+    if sheet_on && a.lab.sheet.now >= 3 && step == 13 {
+        r.with_window(ui.app.MAIN, |mut sh| { let _ = sh.screenshot("/tmp/gr-sheets-shots/ui-progress.png") })
+        a.on(lab_msg(LabMsg.Stop))
+        if !a.lab.batch.is_empty() { Cam.log("failed: Stop left the contact sheet running") }
+        step = 14
+        return
+    }
+    if a.lab.busy() || a.leaving { a.ticks = 0; return }
+    if a.ticks < 3 { return }
+    let note = a.lab.note
+    Cam.log("sheets step $step: $note")
+    let shot = "/tmp/gr-sheets-shots/ui-$step.png"
+    r.with_window(ui.app.MAIN, |mut sh| { let _ = sh.screenshot(shot) })
+    if step == 1 { select_roll(mut a.lab, 101, 101); a.on(lab_msg(LabMsg.Export)); a.on(lab_msg(LabMsg.ExportBorder { ix: FILM_BORDER })); for i in 0..SIZES { a.lab.sizes[i] = true } }
+    if step == 2 { select_roll(mut a.lab, 101, 103); a.on(lab_msg(LabMsg.ExportGo)) }
+    if step == 3 { select_roll(mut a.lab, 121, 121); a.on(lab_msg(LabMsg.Export)) }
+    if step == 4 { a.on(lab_msg(LabMsg.ExportGo)) }
+    if step == 5 { select_roll(mut a.lab, 129, 129); a.on(lab_msg(LabMsg.Export)) }
+    if step == 6 { select_roll(mut a.lab, 127, 129); a.lab.sizes = [true, true, false, false, false, true]; a.on(lab_msg(LabMsg.ExportGo)) }
+    if step == 7 { select_roll(mut a.lab, 107, 107); a.on(lab_msg(LabMsg.Export)); Cam.test_resize(1040u32, 680u32) }
+    if step == 8 { a.on(lab_msg(LabMsg.Sheets)) }
+    if step == 9 { a.on(lab_msg(LabMsg.Sheets)) } // the same again must not replace the first
+    if step == 10 { select_roll(mut a.lab, 101, 107); a.on(lab_msg(LabMsg.Sheets)) }
+    if step == 11 { select_roll(mut a.lab, 121, 138); a.on(lab_msg(LabMsg.Sheets)) } // three formats, and 138 is not a photo
+    if step == 12 { select_roll(mut a.lab, 101, 137); for i in 0..a.lab.photos.len() { a.lab.photos[i].look.format = 0 }; a.on(lab_msg(LabMsg.Sheets)) }
+    if step == 14 {
+        // The older borders still go the older way.
+        select_roll(mut a.lab, 101, 102)
+        a.lab.sizes = [true, true, false, false, false, false]
+        a.on(lab_msg(LabMsg.ExportBorder { ix: 1 }))
+        a.on(lab_msg(LabMsg.ExportGo))
+    }
+    if step == 15 {
+        if a.lab.done != 4 || a.lab.failed != 0 { Cam.log("failed: white border exports") }
+        a.on(lab_msg(LabMsg.ExportBorder { ix: FILM_BORDER }))
+        select_roll(mut a.lab, 101, 137)
+        a.on(lab_msg(LabMsg.Sheets))
+    }
+    if step == 13 { a.on(lab_msg(LabMsg.Sheets)); return }
+    if step == 16 {
+        select_roll(mut a.lab, 138, 138)
+        a.on(lab_msg(LabMsg.Sheets))
+    }
+    if step == 17 {
+        // Quitting mid-sheet: it is finished, then the app closes by itself.
+        if a.lab.failed != 1 { Cam.log("failed: a sheet of nothing was called a success") }
+        select_roll(mut a.lab, 101, 112)
+        a.on(lab_msg(LabMsg.Sheets))
+        a.on(Msg.Quit)
+        if a.quit || !a.leaving { Cam.log("failed: quit ignored the contact sheet") }
+        if Cam.is_small() == 1 { a.on(Msg.Quit) } // asked twice: with GR_SMALL the sheet is dropped, leaving no file
+    }
+    step += 1
+    a.ticks = 0
+    r.invalidate(ui.app.MAIN)
+}

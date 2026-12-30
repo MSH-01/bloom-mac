@@ -10,6 +10,7 @@ Written in [Blood](https://blood-lang.org), with Objective-C for macOS services 
     packaging/icon/make.sh   # redraws the icon
     GR_LABTEST=1 "build/GR Transfer.app/Contents/MacOS/gr-transfer"   # walks the Film Lab, saves /tmp/gr-lab-*.png
                              # GR_LABTEST=library does the same for the library, on copies in /tmp/gr-roll
+                             # tools/sheet_roll.sh PHOTOS..., then GR_LABTEST=sheets, does it for film borders and contact sheets
 
 ## Film Lab
 
@@ -26,6 +27,12 @@ enlarger, and the print is viewed. Halation, dye-cloud grain and development edg
 
 Cropping and straightening happen before the film stage, so a tight crop enlarges the grain as it would on a real negative.
 Exports: full size in Display P3, and Instagram shapes at 1080 px wide in sRGB, cropped to fill or with a border.
+The Film border lays the whole photo, full size too, on its own film: perforated 35mm for 35mm and half frame, 120 for 6x7,
+with the film's name and a frame number (the camera's count within a 36-exposure roll) in the edge print.
+
+Contact sheets put the selected photos, earliest first, on strips of six, up to six strips to a sheet of about A3 at 300 dpi.
+Each format gets its own strips. They are saved in "Contact sheets" inside the export folder. A photo that can't be opened
+leaves its frame black and is counted in the status bar.
 
 Library: favourite photos, take them off the roll (the files stay until you move them to the Trash from Removed), filter by
 All, Favourites, Edited or Removed, and see everything in the grid. Marks and looks live in

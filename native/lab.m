@@ -99,10 +99,12 @@ static id<MTLTexture> texture(NSUInteger w, NSUInteger h, MTLPixelFormat f, MTLS
 }
 static BOOL is_raw(NSString *path) { return [@[ @"dng" ] containsObject:path.pathExtension.lowercaseString]; }
 
+static NSString *cache_key(NSString *path, uint32_t edge, NSDate *when) { return [NSString stringWithFormat:@"%@|%u|%f", path, edge, when.timeIntervalSince1970]; }
+
 // The photo upright in linear sRGB (values outside 0...1 allowed), longest edge at most `edge` (0 = full size).
 static id<MTLTexture> load_now(NSString *path, uint32_t edge) {
     NSDate *when = [NSFileManager.defaultManager attributesOfItemAtPath:path error:nil][NSFileModificationDate];
-    NSString *key = [NSString stringWithFormat:@"%@|%u|%f", path, edge, when.timeIntervalSince1970];
+    NSString *key = cache_key(path, edge, when);
     id<MTLTexture> hit = [cache objectForKey:key];
     if (hit) return hit;
     NSURL *url = [NSURL fileURLWithPath:path];
@@ -321,6 +323,41 @@ uint64_t lab_take(uint32_t s, uint8_t *out, size_t cap) { // width << 32 | heigh
     return r;
 }
 
+// Writes finished pixels as a JPEG under a free name. `file` is the photo whose shooting data it keeps, or nil.
+BOOL lab_write(NSData *d, uint32_t rw, uint32_t rh, BOOL web, NSString *file, NSString *name, NSString *to, double dpi) {
+    BOOL ok = NO;
+    static _Atomic uint32_t serial;
+    uint32_t s = ++serial;
+    if (d) {
+        size_t w = rw, h = rh;
+        CGDataProviderRef pr = CGDataProviderCreateWithCFData((__bridge CFDataRef)d);
+        CGImageRef im = CGImageCreate(w, h, 8, 32, w * 4, web ? srgb : p3, (CGBitmapInfo)kCGImageAlphaNoneSkipLast, pr, NULL, false, kCGRenderingIntentDefault);
+        CGImageSourceRef src = file ? CGImageSourceCreateWithURL((__bridge CFURLRef)[NSURL fileURLWithPath:file], NULL) : NULL;
+        NSDictionary *old = src ? CFBridgingRelease(CGImageSourceCopyPropertiesAtIndex(src, 0, NULL)) : @{};
+        NSMutableDictionary *meta = [NSMutableDictionary new]; // keep when, where and how it was shot
+        for (NSString *k in @[ (id)kCGImagePropertyExifDictionary, (id)kCGImagePropertyGPSDictionary, (id)kCGImagePropertyTIFFDictionary, (id)kCGImagePropertyExifAuxDictionary ])
+            if (old[k]) meta[k] = [old[k] mutableCopy];
+        NSMutableDictionary *tiff = meta[(id)kCGImagePropertyTIFFDictionary] ?: [NSMutableDictionary new];
+        tiff[(id)kCGImagePropertyTIFFOrientation] = @1;
+        tiff[(id)kCGImagePropertyTIFFSoftware] = name.length ? [@"GR Transfer Film Lab: " stringByAppendingString:name] : @"GR Transfer";
+        meta[(id)kCGImagePropertyTIFFDictionary] = tiff;
+        NSMutableDictionary *exif = meta[(id)kCGImagePropertyExifDictionary];
+        exif[(id)kCGImagePropertyExifPixelXDimension] = @(w); exif[(id)kCGImagePropertyExifPixelYDimension] = @(h);
+        [exif removeObjectForKey:(id)kCGImagePropertyExifMakerNote];
+        meta[(id)kCGImagePropertyOrientation] = @1;
+        if (dpi > 0) meta[(id)kCGImagePropertyDPIWidth] = meta[(id)kCGImagePropertyDPIHeight] = @(dpi);
+        meta[(id)kCGImageDestinationLossyCompressionQuality] = @0.95;
+        NSURL *tmp = [NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:[NSString stringWithFormat:@"gr-lab-%d-%u.jpg", getpid(), s]]];
+        CGImageDestinationRef out = CGImageDestinationCreateWithURL((__bridge CFURLRef)tmp, CFSTR("public.jpeg"), 1, NULL);
+        if (out && im) { CGImageDestinationAddImage(out, im, (__bridge CFDictionaryRef)meta); ok = CGImageDestinationFinalize(out) && publish_new(tmp, to); }
+        if (out) CFRelease(out);
+        if (src) CFRelease(src);
+        CGImageRelease(im); CGDataProviderRelease(pr);
+        if (!ok) [NSFileManager.defaultManager removeItemAtURL:tmp error:nil];
+    }
+    return ok;
+}
+
 uint32_t lab_export(const uint8_t *path, size_t pn, const uint8_t *dest, size_t dn, const uint8_t *film, size_t fn, const float *p, size_t n, const float *geo, size_t gn) {
     uint32_t s = new_job();
     NSString *file = str(path, pn), *to = str(dest, dn), *name = str(film, fn);
@@ -332,32 +369,7 @@ uint32_t lab_export(const uint8_t *path, size_t pn, const uint8_t *dest, size_t 
             uint32_t rw = 0, rh = 0;
             BOOL web = g && g[G_SRGB] > 0.5f; // Instagram converts everything to sRGB, so do it properly here
             NSData *d = t ? safely(t, params.bytes, g, CGRectZero, web ? &TO_SRGB : &TO_P3, &rw, &rh) : nil;
-            BOOL ok = NO;
-            if (d) {
-                size_t w = rw, h = rh;
-                CGDataProviderRef pr = CGDataProviderCreateWithCFData((__bridge CFDataRef)d);
-                CGImageRef im = CGImageCreate(w, h, 8, 32, w * 4, web ? srgb : p3, (CGBitmapInfo)kCGImageAlphaNoneSkipLast, pr, NULL, false, kCGRenderingIntentDefault);
-                CGImageSourceRef src = CGImageSourceCreateWithURL((__bridge CFURLRef)[NSURL fileURLWithPath:file], NULL);
-                NSDictionary *old = src ? CFBridgingRelease(CGImageSourceCopyPropertiesAtIndex(src, 0, NULL)) : @{};
-                NSMutableDictionary *meta = [NSMutableDictionary new]; // keep when, where and how it was shot
-                for (NSString *k in @[ (id)kCGImagePropertyExifDictionary, (id)kCGImagePropertyGPSDictionary, (id)kCGImagePropertyTIFFDictionary, (id)kCGImagePropertyExifAuxDictionary ])
-                    if (old[k]) meta[k] = [old[k] mutableCopy];
-                NSMutableDictionary *tiff = meta[(id)kCGImagePropertyTIFFDictionary] ?: [NSMutableDictionary new];
-                tiff[(id)kCGImagePropertyTIFFOrientation] = @1;
-                tiff[(id)kCGImagePropertyTIFFSoftware] = name.length ? [@"GR Transfer Film Lab: " stringByAppendingString:name] : @"GR Transfer";
-                meta[(id)kCGImagePropertyTIFFDictionary] = tiff;
-                NSMutableDictionary *exif = meta[(id)kCGImagePropertyExifDictionary];
-                exif[(id)kCGImagePropertyExifPixelXDimension] = @(w); exif[(id)kCGImagePropertyExifPixelYDimension] = @(h);
-                [exif removeObjectForKey:(id)kCGImagePropertyExifMakerNote];
-                meta[(id)kCGImagePropertyOrientation] = @1;
-                meta[(id)kCGImageDestinationLossyCompressionQuality] = @0.95;
-                NSURL *tmp = [NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:[NSString stringWithFormat:@"gr-lab-%d-%u.jpg", getpid(), s]]];
-                CGImageDestinationRef out = CGImageDestinationCreateWithURL((__bridge CFURLRef)tmp, CFSTR("public.jpeg"), 1, NULL);
-                if (out && im) { CGImageDestinationAddImage(out, im, (__bridge CFDictionaryRef)meta); ok = CGImageDestinationFinalize(out) && publish_new(tmp, to); }
-                if (out) CFRelease(out);
-                if (src) CFRelease(src);
-                CGImageRelease(im); CGDataProviderRelease(pr);
-            }
+            BOOL ok = lab_write(d, rw, rh, web, file, name, to, 0);
             finish_job(s, ok ? 1 : -1, nil, 0, 0);
         }
     });
@@ -436,4 +448,34 @@ uint64_t lab_pick_folder(uint8_t *out, size_t cap) {
     const char *u = o.URL.path.UTF8String; size_t n = strlen(u);
     if (n > cap) return 0;
     memcpy(out, u, n); return n;
+}
+
+// ---------------------------------------------------------------- What sheet.m uses
+uint32_t lab_job_new(void) { return new_job(); }
+BOOL lab_job_wanted(uint32_t id) { return wanted(id); }
+void lab_job_done(uint32_t id, int state, NSData *pixels, uint32_t w, uint32_t h) { finish_job(id, state, pixels, w, h); }
+dispatch_queue_t lab_queue(BOOL exporting) { return exporting ? export_q : thumb_q; }
+CGColorSpaceRef lab_space(BOOL web) { return web ? srgb : p3; }
+NSData *lab_params(const float *p, size_t n) { return copy_params(p, n); }
+NSData *lab_shape(const float *g, size_t n) { return n >= GEOMETRY ? [NSData dataWithBytes:g length:n * sizeof(float)] : nil; }
+BOOL lab_shape_web(NSData *g) { return ((const float *)g.bytes)[G_SRGB] > 0.5f; }
+CGSize lab_shape_canvas(NSData *g) { const float *f = g.bytes; return CGSizeMake(f[G_OUTW], f[G_OUTH]); }
+
+// One developed picture, cropped and straightened but with nothing around it. `fit` turns its own size into the size wanted.
+// The decoded photo leaves the cache again when `keep` is NO, so a long sheet holds one at a time.
+NSData *lab_develop(NSString *file, uint32_t edge, NSData *params, NSData *shape, BOOL web, BOOL keep, CGSize (^fit)(CGSize), uint32_t *w, uint32_t *h) {
+    if (!shape) return nil;
+    float g[GEOMETRY];
+    memcpy(g, shape.bytes, sizeof g);
+    g[G_BORDER] = g[G_ASPECT] = g[G_OUTW] = g[G_OUTH] = 0;
+    // A tight crop needs a bigger decode to stay sharp, in doublings so the cache is reused.
+    uint32_t need = edge;
+    for (float part = MAX(g[G_W], g[G_H]); need && part < 0.55f && need < 16000; part *= 2) need *= 2;
+    id<MTLTexture> t = load(file, need);
+    if (!t) return nil;
+    CGSize own = CGSizeMake(MAX(1, round(g[G_W] * t.width)), MAX(1, round(g[G_H] * t.height))), size = fit(own);
+    g[G_OUTW] = size.width; g[G_OUTH] = size.height;
+    NSData *d = safely(t, params.bytes, g, CGRectZero, web ? &TO_SRGB : &TO_P3, w, h);
+    if (!keep) [cache removeObjectForKey:cache_key(file, need, [NSFileManager.defaultManager attributesOfItemAtPath:file error:nil][NSFileModificationDate])];
+    return d;
 }
