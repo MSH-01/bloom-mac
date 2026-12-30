@@ -16,6 +16,7 @@ pub enum LoupeMsg { Toggle, Close, At { seat: Seat, x: f32, y: f32 }, Leave, Zoo
 @derive(Copy, Eq) pub struct Patch { x: f64 = 0.0, y: f64 = 0.0, w: f64 = 0.0, h: f64 = 0.0 }
 
 pub struct Loupe {
+    covered: bool = false // the shortcuts panel is over it, and a lens behind frosted glass only muddles the text
     open: bool = false
     seat: Seat = .Nowhere
     x: f64 = 0.0 // the ring, in points
@@ -503,7 +504,7 @@ pub fn draw_loupe(l: Lab, mut v: ui.View<Msg>) {
     if l.photos.is_empty() || l.cropping || l.exporting || l.naming { return }
     v.key(.Char { ch: '`' }, ui.Mods {}, loupe_msg(.Toggle))
     let p = l.loupe
-    if !p.open { return }
+    if !p.open || p.covered { return }
     v.key(.Escape, ui.Mods {}, loupe_msg(.Close))
     v.key(.Char { ch: '+' }, ui.Mods {}, loupe_msg(.Zoom { by: 1 }))
     v.key(.Char { ch: '+' }, ui.Mods { shift: true }, loupe_msg(.Zoom { by: 1 }))

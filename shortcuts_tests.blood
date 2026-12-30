@@ -1,0 +1,96 @@
+namespace gr_transfer
+
+priv struct Whole { app: App, asked: Vec<Msg> = [] }
+
+priv fn whole() -> Whole needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let d = desk()?
+    Whole { app: App { root: "/none", cache: "/none", in_lab: true, lab: d.lab } }
+}
+priv fn look(w: Whole, mut v: ui.View<Msg>) { draw(w.app, mut v) }
+priv fn note(mut w: Whole, move m: Msg, move c: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    if m is .Help { w.app.help = !w.app.help }
+    w.asked.push(m)
+    c
+}
+
+test "every shortcut on the panel does something" {
+    provide { std.sys.Host } {
+        for column in shortcut_columns() { for group in column { for k in group.keys {
+            let .Some(key) = k.key else { continue }
+            let d = whole()?
+            d.app.lab.grid = k.name.contains("grid")
+            d.app.lab.loupe.open = group.title == "Loupe"
+            d.app.lab.full = k.name == "Close or cancel"
+            let sh = ui.FakeShell {}
+            let w = ui.Scene.open<Msg>(4096, 1360.0, 880.0)
+            w.step_with(d, mut sh, ui.OutlineText {}, look)
+            w.input_with(mut d, .Key { key, mods: k.mods }, look, note)
+            if d.asked.len() != 1 { let _ = dbg(k.name.clone()) }
+            assert d.asked.len() == 1
+        } } }
+    }
+}
+
+test "the shortcuts fit, keep other keys and clicks out, and close three ways" {
+    provide { std.sys.Host } {
+        for size in [(1040.0f32, 680.0f32), (1360.0, 880.0), (2560.0, 1410.0)] {
+            for in_lab in [true, false] {
+                let d = whole()?
+                d.app.in_lab = in_lab
+                let sh = ui.FakeShell {}
+                let w = ui.Scene.open<Msg>(4096, size.0, size.1)
+                w.step_with(d, mut sh, ui.OutlineText {}, look)
+                let before = spot(w, ui.key("window").child("root").child("toolbar"))
+                for way in 0..3u64 {
+                    d.asked.clear()
+                    w.input_with(mut d, .Key { key: .Char { ch: '?' }, mods: ui.Mods { shift: true } }, look, note)
+                    assert d.app.help
+                    w.step_with(d, mut sh, ui.OutlineText {}, look) // the first frame: nothing has faded in yet
+                    let p = spot(w, ui.key("window").child("shortcuts").child("mid").child("panel"))
+                    assert p.x >= 20.0 && p.y >= 20.0 && right_edge(p) <= size.0 - 20.0 && bottom(p) <= size.1 - 20.0
+                    assert near_enough(p.x + p.w / 2.0, size.0 / 2.0) && near_enough(p.y + p.h / 2.0, size.1 / 2.0)
+                    assert near_enough(spot(w, ui.key("window").child("root").child("toolbar")).y, before.y)
+                    w.input_with(mut d, .Key { key: .Backspace }, look, note)
+                    w.input_with(mut d, .Key { key: .Char { ch: 'g' } }, look, note)
+                    w.input_with(mut d, .Key { key: .Char { ch: '1' }, mods: ui.Mods { cmd: true } }, look, note)
+                    assert d.asked.len() == 1 // only the ? so far
+                    if way == 0 { w.input_with(mut d, .Key { key: .Char { ch: '?' }, mods: ui.Mods { shift: true } }, look, note) }
+                    else if way == 1 { w.input_with(mut d, .Key { key: .Escape }, look, note) }
+                    else { w.input_with(mut d, .Down { x: 30.0, y: 20.0 }, look, note); w.input_with(mut d, .Up { x: 30.0, y: 20.0 }, look, note) }
+                    assert !d.app.help && d.asked.len() == 2
+                    w.step_with(d, mut sh, ui.OutlineText {}, look)
+                }
+            }
+        }
+        // Naming a look, ? is only a character.
+        let d = whole()?
+        d.app.lab.naming = true
+        let sh = ui.FakeShell {}
+        let w = ui.Scene.open<Msg>(4096, 1360.0, 880.0)
+        w.step_with(d, mut sh, ui.OutlineText {}, look)
+        w.input_with(mut d, .Key { key: .Char { ch: '?' }, mods: ui.Mods { shift: true } }, look, note)
+        assert !d.app.help
+    }
+}
+
+test "over a loupe, a crop or an export, Esc closes only the shortcuts" {
+    provide { std.sys.Host } {
+        for state in ["loupe", "crop", "export", "brush", "full"] {
+            let d = whole()?
+            if state == "loupe" { d.app.lab.loupe.open = true }
+            if state == "crop" { d.app.lab.cropping = true }
+            if state == "export" { d.app.lab.exporting = true; for _ in 0..SIZES { d.app.lab.shapes.push(Tile { image: ui.ImageId { raw: 1 }, w: 400, h: 500, state: .Ready }) } }
+            if state == "brush" { d.app.lab.brush = 1 }
+            if state == "full" { d.app.lab.full = true }
+            let sh = ui.FakeShell {}
+            let w = ui.Scene.open<Msg>(4096, 1360.0, 880.0)
+            w.step_with(d, mut sh, ui.OutlineText {}, look)
+            w.input_with(mut d, .Key { key: .Char { ch: '?' }, mods: ui.Mods { shift: true } }, look, note)
+            assert d.app.help
+            w.step_with(d, mut sh, ui.OutlineText {}, look)
+            w.input_with(mut d, .Key { key: .Enter }, look, note)
+            w.input_with(mut d, .Key { key: .Escape }, look, note)
+            assert !d.app.help && d.asked.len() == 2
+        }
+    }
+}

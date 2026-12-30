@@ -1,0 +1,145 @@
+/// Press ? for every keyboard shortcut, on a frosted panel over the window as an iPad shows them.
+namespace gr_transfer
+
+/// `sign` is what the panel shows. `key` is None for the ones the menu bar owns.
+pub struct Shortcut { name: str, sign: str, key: Option<ui.KeyIn>, mods: ui.Mods = ui.Mods {} }
+
+pub struct ShortcutGroup { title: str, keys: Vec<Shortcut> }
+
+fn plain(name: str, sign: str, key: ui.KeyIn) -> Shortcut { Shortcut { name: name.clone(), sign: sign.clone(), key: .Some(key) } }
+fn cmd(name: str, sign: str, key: ui.KeyIn) -> Shortcut { Shortcut { name: name.clone(), sign: sign.clone(), key: .Some(key), mods: ui.Mods { cmd: true } } }
+
+/// Three columns of groups. A test presses each one, so the panel can't promise a key that does nothing.
+pub fn shortcut_columns() -> Vec<Vec<ShortcutGroup>> {
+    let photos: Vec<Shortcut> = [
+        plain("Previous photo", "←", .Left), plain("Next photo", "→", .Right)
+        plain("Row above in grid", "↑", .Up), plain("Row below in grid", "↓", .Down), plain("Open from grid", "↩", .Enter)
+        plain("Favourite", ".", .Char { ch: '.' }), plain("Remove", "⌫", .Backspace), cmd("Select all", "⌘ A", .Char { ch: 'a' })
+    ]
+    let view: Vec<Shortcut> = [
+        plain("Grid", "G", .Char { ch: 'g' }), plain("Original", "B", .Char { ch: 'b' })
+        plain("Actual size", "Z", .Char { ch: 'z' }), plain("Full view", "F", .Char { ch: 'f' })
+    ]
+    let edit: Vec<Shortcut> = [
+        plain("Crop", "C", .Char { ch: 'c' }), cmd("Undo", "⌘ Z", .Char { ch: 'z' })
+        Shortcut { name: "Redo", sign: "⇧ ⌘ Z", key: .Some(.Char { ch: 'z' }), mods: ui.Mods { cmd: true, shift: true } }
+        cmd("Export", "⌘ E", .Char { ch: 'e' })
+    ]
+    let loupe: Vec<Shortcut> = [
+        plain("Loupe", "`", .Char { ch: '`' }), plain("Zoom in", "+", .Char { ch: '+' }), plain("Zoom out", "−", .Char { ch: '-' })
+        plain("Larger lens", "]", .Char { ch: ']' }), plain("Smaller lens", "[", .Char { ch: '[' })
+    ]
+    let app: Vec<Shortcut> = [
+        cmd("Import", "⌘ 1", .Char { ch: '1' }), cmd("Film Lab", "⌘ 2", .Char { ch: '2' }), plain("Close or cancel", "esc", .Escape)
+        plain("Keyboard shortcuts", "?", .Char { ch: '?' }), Shortcut { name: "Quit", sign: "⌘ Q", key: .None }
+    ]
+    [
+        [ShortcutGroup { title: "Photos", keys: photos }]
+        [ShortcutGroup { title: "View", keys: view }, ShortcutGroup { title: "Edit", keys: edit }]
+        [ShortcutGroup { title: "Loupe", keys: loupe }, ShortcutGroup { title: "GR Transfer", keys: app }]
+    ]
+}
+
+const SHORTCUT_COL: f32 = 236.0
+
+/// ? opens it; ?, Esc or a click anywhere closes it. While it is up the backdrop keeps every other key from the app.
+/// Call it last in a stack that fills the window.
+pub fn draw_shortcuts(open: bool, mut v: ui.View<Msg>) {
+    if !open { help_key(mut v); return }
+    // A see-through layer blocks nothing, so the one that keeps keys out never fades; what is drawn in it does.
+    let guard = v.style(ui.Style { overlay: true, fade_exit: true })
+    let shade = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x000000, 0.28)), fade_enter: true, fade_exit: true })
+    let panel = v.style(ui.Style {
+        overlay: true, blocks_input: false, frost: 1.0, radius: 20.0, bg: .Some(ui.Color.from_rgb(0x2a2a2a, 0.80)), border_w: 1.0, border: .Some(ui.Color.from_rgb(0xffffff, 0.13))
+        shadow_blur: 44.0, shadow_dy: 14.0, shadow_alpha: 0.5, fade_enter: true, fade_exit: true
+    })
+    let head = text_style(mut v, 13.0, ui.FACE_SEMIBOLD, WHITE)
+    let name = text_style(mut v, 13.0, ui.FACE_REGULAR, 0xdedede)
+    let sign = v.style(ui.Style { font: ui.Font.aligned(13.0, ui.FACE_MEDIUM, .Right), color: .Some(rgb(0xb8b8b8)) })
+    let speck = v.style(ui.Style { font: ui.Font.aligned(19.0, ui.FACE_SEMIBOLD, .Right), color: .Some(rgb(0xd0d0d0)) }) // a dot or a backtick is easy to miss
+    v.stack("shortcuts", ui.Box { w: .Fill, h: .Fill, style: guard }) { mut v =>
+        v.rect("shade", ui.Box { w: .Fill, h: .Fill, style: shade })
+        help_key(mut v)
+        v.key(.Escape, ui.Mods {}, Msg.Help)
+        v.col("mid", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            v.row("panel", ui.Box { w: .Hug, h: .Hug, gap: 40.0, pad: ui.Insets.xy(32.0, 26.0), style: panel }) { mut v =>
+                let columns = shortcut_columns()
+                for c in 0..columns.len() {
+                    v.col("c$c", ui.Box { w: .Fixed(SHORTCUT_COL), h: .Hug, gap: 20.0 }) { mut v =>
+                        for g in columns[c] {
+                            v.col(g.title, ui.Box { h: .Hug }) { mut v =>
+                                v.row("head", ui.Box { h: .Fixed(28.0), align: .Center }) { mut v => v.text_box("t", g.title, .Fill, .Hug, head) }
+                                for k in g.keys {
+                                    v.row(k.name, ui.Box { h: .Fixed(28.0), align: .Center }) { mut v =>
+                                        v.text_box("n", k.name, .Fill, .Hug, name)
+                                        v.text_box("k", k.sign, .Hug, .Hug, if k.sign == "." || k.sign == "`" { speck } else { sign })
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        v.on_input(|move e| match e.kind { .Down { .. } => .Send(Msg.Help), _ => .Pass })
+    }
+}
+
+/// Typed with Shift on most keyboards, without on some.
+fn help_key(mut v: ui.View<Msg>) {
+    v.key(.Char { ch: '?' }, ui.Mods { shift: true }, Msg.Help)
+    v.key(.Char { ch: '?' }, ui.Mods {}, Msg.Help)
+}
+
+/// GR_LABTEST=shortcuts opens the panel over the Lab, the grid and Import at two sizes, and saves pictures in /tmp/gr-keys-shots.
+pub fn walk_shortcuts(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut pixels: Vec<u8>) needs { Cam, Dark, Hand, std.sys.Fs, ui.WindowHost } {
+    std.sys.Fs.make_dir_all("/tmp/gr-keys-shots") ?? ()
+    a.on(Msg.Tab { ix: 1 })
+    run_for(mut r, mut a, mut pixels, 2500)
+    for size in [("normal", 1360u32, 880u32), ("small", 1040u32, 680u32)] {
+        Cam.test_resize(size.1, size.2)
+        run_for(mut r, mut a, mut pixels, 800)
+        for place in ["lab", "grid", "import"] {
+            if place == "grid" { a.on(lab_msg(LabMsg.Grid)) }
+            if place == "import" { a.on(lab_msg(LabMsg.Grid)); a.on(Msg.Tab { ix: 0 }) }
+            run_for(mut r, mut a, mut pixels, 500)
+            Hand.press("?", 44)
+            run_for(mut r, mut a, mut pixels, 700)
+            if !a.help { Cam.log("failed: ? did not open the shortcuts over $place") }
+            // Nothing beneath hears a key meanwhile.
+            let was = (a.lab.focus, a.lab.grid, a.lab.zoom, a.lab.photos.len())
+            for k in [("g", 5u32), ("z", 6u32), (".", 47u32)] { Hand.press(k.0, k.1) }
+            run_for(mut r, mut a, mut pixels, 300)
+            if was != (a.lab.focus, a.lab.grid, a.lab.zoom, a.lab.photos.len()) { Cam.log("failed: a key got past the shortcuts over $place") }
+            keys_shot(mut r, "${size.0}-$place")
+            if place == "grid" { Hand.mouse(1, 30.0, 400.0) } else if place == "lab" { Hand.press("\x1b", 53) } else { Hand.press("?", 44) }
+            run_for(mut r, mut a, mut pixels, 700)
+            if a.help { Cam.log("failed: the shortcuts did not close over $place") }
+            if place == "lab" { keys_shot(mut r, "${size.0}-closed") }
+        }
+        a.on(Msg.Tab { ix: 1 })
+        a.on(loupe_msg(.Toggle))
+        run_for(mut r, mut a, mut pixels, 900)
+        Hand.press("?", 44)
+        run_for(mut r, mut a, mut pixels, 700)
+        keys_shot(mut r, "${size.0}-loupe")
+        Hand.press("\x1b", 53)
+        run_for(mut r, mut a, mut pixels, 500)
+        if a.help || !a.lab.loupe.open { Cam.log("failed: Esc did not close just the shortcuts over the loupe") }
+        a.on(loupe_msg(.Toggle))
+    }
+    Cam.log("shortcuts: finished")
+    a.quit = true
+}
+
+fn run_for(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut pixels: Vec<u8>, ms: u64) needs { Cam, Dark, Hand, std.sys.Fs, ui.WindowHost } {
+    let from = Hand.us()
+    while Hand.us() - from < ms * 1000 {
+        let _ = turn(mut r, mut a, false)
+        after_turn(mut r, mut a, mut pixels)
+    }
+}
+
+fn keys_shot(mut r: ui.app.Runner<ui.app.Main, Msg>, name: str) needs { ui.WindowHost } {
+    let _ = r.with_window(ui.app.MAIN, |mut sh| { let _ = sh.screenshot("/tmp/gr-keys-shots/$name.png") })
+}
