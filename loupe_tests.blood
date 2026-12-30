@@ -56,7 +56,7 @@ test "the loupe follows the pointer over the viewer and the filmstrip" {
         assert d.lab.loupe.parked && d.lab.loupe.seat == .Strip
         // A click under the lens still selects.
         press(mut w, mut d, ui.Rect { x: strip.x + 12.0 + 112.0, y: strip.y + 10.0, w: 100.0, h: 67.0 })
-        assert d.asked.any { m => m is .Lab { m: .Click { at: 1, .. } } }
+        assert d.asked.any { m => m is .Lab { m: .Lib { m: .Press { at: 1, .. } } } }
         w.step_with(d, mut sh, ui.OutlineText {}, show)
         d.lab.full = true // Esc closes the loupe before it leaves full view
         w.step_with(d, mut sh, ui.OutlineText {}, show)
@@ -109,7 +109,7 @@ test "grid tiles report the photo under the ring" {
         let sh = ui.FakeShell {}
         let w = ui.Scene.open<Msg>(4096, 1360.0, 880.0)
         w.step_with(d, mut sh, ui.OutlineText {}, show)
-        let tile = spot(w, ui.key("root").child("grid").child("rows").index(0).index(2).child("p"))
+        let tile = spot(w, ui.key("root").child("lab").child("grid").child("rows").index(0).index(2).child("p"))
         hover(mut w, mut d, tile.x + tile.w * 0.2, tile.y + tile.h * 0.6)
         if d.lab.loupe_spot() is .Some(s) { assert s.at == 2 && close_to(s.x, 0.2, 0.01) && close_to(s.y, 0.6, 0.01) } else { assert false }
     }

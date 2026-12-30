@@ -1,0 +1,282 @@
+namespace gr_transfer
+
+/// Six photos: three within a few seconds, two the next day, one much later.
+priv fn six() -> Lab {
+    let l = Lab.new("/none", "/none", "/none")
+    l.files = ["/p/F.JPG", "/p/E.JPG", "/p/D.JPG", "/p/C.JPG", "/p/B.JPG", "/p/A.JPG"]
+    let base: i64 = 1767225600 // midnight on 1 January 2026
+    let at: Vec<(str, i64)> = [("A", 100), ("B", 104), ("C", 110), ("D", 90000), ("E", 90300), ("F", 864000)]
+    for (n, s) in at { l.facts.insert("/p/$n.JPG", Facts { when: base + s, camera: "RICOH GR IV HDF" }) }
+    l.today = base + 864000 + 60
+    l.ready = true
+    l.relist()
+    l
+}
+priv fn roll_names(l: Lab) -> str { let s = ""; for p in l.photos { s.push(p.name) }; s }
+priv fn choose(mut l: Lab, which: str) { for i in 0..l.photos.len() { l.photos[i].marked = which.contains(l.photos[i].name) }; for i in 0..l.photos.len() { if l.photos[i].marked { l.focus = i } } }
+
+test "stars rate, rejects hide, and undo brings them back" {
+    provide { std.sys.Host, Dark } {
+        let l = six()
+        assert roll_names(l) == "FEDCBA"
+        choose(mut l, "FE")
+        l.lib(.Stars { n: 4 })
+        choose(mut l, "A")
+        l.lib(.Stars { n: REJECTED })
+        assert roll_names(l) == "FEDCB" && l.count(REJECTS) == 1 && l.count(ANY_STAR) == 2
+        l.lib(.Source { filter: REJECTS, group: 0 })
+        assert roll_names(l) == "A"
+        l.lib(.Source { filter: ALL, group: 0 })
+        l.lib(.MinStars { n: 4 })
+        assert roll_names(l) == "FE"
+        l.lib(.ClearSearch)
+        l.on(LabMsg.Undo)
+        assert roll_names(l) == "FEDCBA" && l.stars("/p/A.JPG") == 0
+        l.on(LabMsg.Undo)
+        assert l.stars("/p/F.JPG") == 0
+        l.on(LabMsg.Redo)
+        assert l.stars("/p/F.JPG") == 4
+        choose(mut l, "F")
+        l.lib(.StarBy { by: 1 })
+        l.lib(.StarBy { by: 1 })
+        assert l.stars("/p/F.JPG") == 5
+    }
+}
+
+test "a photo is in one project but any number of albums, and folders show what they hold" {
+    provide { std.sys.Host, Dark } {
+        let l = six()
+        choose(mut l, "ABC")
+        l.lib(.New { kind: PROJECT, fill: true })
+        l.typed("Lisbon")
+        l.on(LabMsg.Named)
+        let lisbon = l.group
+        assert roll_names(l) == "CBA" && l.shelf.groups[0].name == "Lisbon"
+        l.lib(.Source { filter: ALL, group: 0 })
+        choose(mut l, "CD")
+        l.lib(.New { kind: PROJECT, fill: true })
+        l.on(LabMsg.Named)
+        let other = l.group
+        assert roll_names(l) == "DC"
+        l.lib(.Source { filter: GROUP, group: lisbon })
+        assert roll_names(l) == "BA"
+        choose(mut l, "A")
+        l.lib(.New { kind: ALBUM, fill: true })
+        l.on(LabMsg.Named)
+        assert l.shelf.groups.len() == 3 && l.inside(lisbon).len() == 2
+        l.lib(.New { kind: FOLDER, fill: false })
+        l.on(LabMsg.Named)
+        let folder = l.group
+        l.lib(.MoveInto { id: lisbon, to: folder })
+        l.lib(.MoveInto { id: other, to: folder })
+        l.lib(.Source { filter: GROUP, group: folder })
+        assert l.photos.len() == 4
+        l.lib(.MoveInto { id: folder, to: lisbon }) // a folder can't go inside what it holds
+        assert l.shelf.groups[l.group_at(folder) ?? 99].within == 0
+        l.lib(.Drop { id: folder })
+        assert l.shelf.groups.is_empty() && l.filter == ALL && l.photos.len() == 6
+        l.on(LabMsg.Undo)
+        assert l.shelf.groups.len() == 4
+    }
+}
+
+test "search, filters and smart albums agree" {
+    provide { std.sys.Host, Dark } {
+        let l = six()
+        choose(mut l, "BD")
+        l.toggle_word("Street")
+        choose(mut l, "D")
+        l.lib(.Stars { n: 3 })
+        l.lib(.Type { what: TYPE_CAPTION })
+        l.typed("Tram at dusk")
+        l.on(LabMsg.Named)
+        l.lib(.Type { what: TYPE_SEARCH })
+        l.typed("stre")
+        assert roll_names(l) == "DB" && l.naming
+        l.typed("dusk tram")
+        assert roll_names(l) == "D"
+        l.typed("street")
+        l.lib(.MinStars { n: 3 })
+        assert roll_names(l) == "D"
+        l.lib(.Keep)
+        l.on(LabMsg.Named)
+        assert l.filter == GROUP && roll_names(l) == "D"
+        l.lib(.Hud { ix: HUD_RULES })
+        l.lib(.RuleStars { n: 0 })
+        assert roll_names(l) == "DB"
+        l.lib(.Source { filter: LAST_WEEK, group: 0 })
+        assert roll_names(l) == "F"
+        // Nothing but the caption goes when a caption is undone.
+        l.lib(.Source { filter: ALL, group: 0 })
+    }
+}
+
+test "photos taken close together stack, open, close, and take a pick" {
+    provide { std.sys.Host, Dark } {
+        let l = six()
+        l.lib(.Hud { ix: HUD_AUTO })
+        l.lib(.Gap { value: 5.0 })
+        assert l.shelf.stacks.len() == 1 && l.shelf.stacks[0].photos.len() == 2
+        l.lib(.Gap { value: 10.0 })
+        assert l.shelf.stacks.len() == 1 && l.shelf.stacks[0].photos.len() == 3
+        l.lib(.Gap { value: 0.0 })
+        assert l.shelf.stacks.is_empty()
+        l.lib(.Gap { value: 10.0 })
+        l.lib(.Hud { ix: HUD_AUTO })
+        l.lib(.Piles { open: false })
+        assert l.photos.len() == 4
+        l.lib(.Piles { open: true })
+        choose(mut l, "B")
+        l.lib(.Pick)
+        l.lib(.Piles { open: false })
+        assert roll_names(l).contains("B") && !roll_names(l).contains("A") && !roll_names(l).contains("C")
+        choose(mut l, "B")
+        l.lib(.Unstack)
+        assert l.photos.len() == 6
+        l.on(LabMsg.Undo)
+        assert l.photos.len() == 4
+        l.on(LabMsg.Undo)
+        l.on(LabMsg.Undo) // the whole slider session is one step
+        assert l.shelf.stacks.is_empty() && l.photos.len() == 6
+    }
+}
+
+test "projects by day, and importing into one" {
+    provide { std.sys.Host, Dark } {
+        let l = six()
+        l.lib(.ByDay)
+        assert l.filter == PROJECTS && l.decks.len() == 3 && l.decks[0].name == "11 January 2026" && l.decks[2].photos.len() == 3
+        l.lib(.ByDay)
+        assert l.decks.len() == 3
+        let first = l.decks[0].id
+        l.adopt(first, ["/p/E.JPG", "/p/film.MOV"])
+        assert l.inside(first).len() == 2
+        // By day: only the imported ones are filed, at once when their dates are known and otherwise as they arrive.
+        let k = six()
+        k.adopt(BY_DAY, ["/p/D.JPG", "/p/E.JPG"])
+        assert k.shelf.groups.len() == 1 && k.shelf.groups[0].photos.len() == 2 && k.shelf.groups[0].name == "2 January 2026"
+        k.unknown = 1
+        k.adopt(BY_DAY, ["/p/F.JPG"])
+        assert k.shelf.groups.len() == 1 && k.by_day_later.contains("/p/F.JPG")
+    }
+}
+
+test "the library survives saving" {
+    provide { std.sys.Host, Dark } {
+        let t = std.r#test.TempDir.with_prefix("gr-shelf")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let l = six()
+        l.store = t.path().clone()
+        choose(mut l, "AB")
+        l.lib(.Stars { n: 2 })
+        l.toggle_word("Lisbon")
+        l.lib(.New { kind: ALBUM, fill: true })
+        l.typed("Best \"of\" it")
+        l.on(LabMsg.Named)
+        l.lib(.Stack)
+        l.unsaved = true
+        l.save()
+        let text = std.sys.Fs.read_text("${l.store}/lab.json")?
+        let back = std.json.decode<SavedLab>(text)?
+        assert back.tags.len() == 2 && back.shelf == l.shelf && back.shelf.groups[0].name == "Best \"of\" it" && back.tags[0].words.contains("Lisbon")
+    }
+}
+
+test "a photo can be dragged from the filmstrip onto an album" {
+    provide { std.sys.Host, Dark } {
+        let d = desk()?
+        d.lab.left = 0
+        d.lab.shelf.groups.push(Group { id: 7, kind: ALBUM, name: "Prints" })
+        d.lab.win_w = 1360.0
+        d.lab.win_h = 880.0
+        d.lab.recount()
+        let sh = ui.FakeShell {}
+        let w = ui.Scene.open<Msg>(4096, 1360.0, 880.0)
+        w.step_with(d, mut sh, ui.OutlineText {}, show)
+        let strip = spot(w, ui.key("root").child("strip"))
+        let at = (d.lab.side_rows().find_index { r => r.group == 7 }) ?? 99
+        let line = spot(w, ui.key("root").child("lab").child("films").child("side").child("rows").index(at))
+        if d.lab.row_under(line.x + 40.0, line.y + line.h / 2.0) is .Some(r) { assert r.group == 7 } else { assert false }
+        w.input_with(mut d, .Down { x: strip.x + 12.0 + 112.0 + 50.0, y: strip.y + 40.0 }, show, act)
+        w.input_with(mut d, .Move { x: strip.x + 160.0, y: strip.y - 90.0 }, show, act)
+        assert d.lab.carry.moving
+        w.input_with(mut d, .Move { x: line.x + 40.0, y: line.y + line.h / 2.0 }, show, act)
+        w.input_with(mut d, .Up { x: line.x + 40.0, y: line.y + line.h / 2.0 }, show, act)
+        assert !d.lab.carry.down && d.lab.shelf.groups[0].photos == ["/B.JPG"]
+    }
+}
+priv fn act(mut d: Desk, move m: Msg, move c: ui.Cmds<Msg>) -> ui.Cmds<Msg> needs { Dark, std.sys.Fs } { if m is .Lab { m: x } { d.lab.on(x) }; c }
+
+test "the library panel, details, projects and floating panels fit the smallest window" {
+    provide { std.sys.Host, Dark } {
+        for size in [(1040.0f32, 680.0f32), (1360.0, 880.0), (2560.0, 1410.0)] {
+            for scene in ["plain", "grid", "projects", "compare", "words", "auto", "rules", "info", "bare", "filtered", "naming", "empty"] {
+                let d = desk()?
+                let l = d.lab.clone()
+                l.left = 0
+                l.win_w = size.0
+                l.win_h = size.1
+                l.files = ["/A.JPG", "/B.JPG", "/C.JPG"]
+                for i in 0..30u64 { l.shelf.groups.push(Group { id: i + 1, kind: i % 4, name: "A rather long name for number $i", within: if i % 4 == 1 { i } else { 0 } }) }
+                l.shelf.groups[1].photos = ["/A.JPG", "/B.JPG"]
+                l.vocab = ["Street", "Travel"]
+                l.relist()
+                if scene == "grid" { l.grid = true }
+                if scene == "projects" { l.lib(.Source { filter: PROJECTS, group: 0 }) }
+                if scene == "compare" { l.held = "/B.JPG" }
+                if scene == "words" { l.hud = HUD_WORDS }
+                if scene == "auto" { l.hud = HUD_AUTO }
+                if scene == "rules" { l.lib(.Source { filter: GROUP, group: 4 }); l.hud = HUD_RULES }
+                if scene == "info" { l.right = 1; let t = l.tag("/C.JPG"); t.words = ["Street", "Lisbon", "A very long keyword indeed", "Night"]; l.tags.insert("/C.JPG", t) }
+                if scene == "bare" { l.bare = true }
+                if scene == "filtered" { l.query.text = "a"; l.query.fav = true; l.query.stars = 0; l.sort = 1 }
+                if scene == "naming" { l.start_rename(2) }
+                if scene == "empty" { l.lib(.Source { filter: FAVOURITES, group: 0 }) }
+                let hud = l.hud_on()
+                d.lab = move l
+                let sh = ui.FakeShell {}
+                let w = ui.Scene.open<Msg>(16384, size.0, size.1)
+                w.step_with(d, mut sh, ui.OutlineText {}, show)
+                let bar = spot(w, ui.key("root").child("status"))
+                if right_edge(bar) > size.0 + 0.5 || bottom(bar) > size.1 + 0.5 { let _ = dbg("$scene at ${size.0}") }
+                assert right_edge(bar) <= size.0 + 0.5 && bottom(bar) <= size.1 + 0.5
+                if scene != "projects" && scene != "empty" { let s = spot(w, ui.key("root").child("status").child("search")); if right_edge(s) > size.0 { let _ = dbg("$scene search ${size.0}") }; assert right_edge(s) <= size.0 }
+                if hud { let p = spot(w, ui.key("root").child("hud").child("over").child("at").child("panel")); assert bottom(p) <= size.1 && right_edge(p) <= size.0 }
+            }
+        }
+    }
+}
+
+test "a shortcut that starts typing always shows its field" {
+    provide { std.sys.Host, Dark } {
+        for state in ["plain", "crop", "export", "full", "grid", "bare", "trash", "projects", "empty", "films", "no panels"] {
+            for (name, m) in [("search", LibMsg.Type { what: TYPE_SEARCH }), ("project", LibMsg.New { kind: PROJECT, fill: false }), ("words", LibMsg.Hud { ix: HUD_WORDS })] {
+                if name == "words" && (state == "projects" || state == "empty") { continue }
+                let d = whole()?
+                let l = d.app.lab.clone()
+                l.win_w = 1360.0
+                l.win_h = 880.0
+                l.relist()
+                if state == "crop" { l.on(LabMsg.Crop) }
+                if state == "export" { l.exporting = true }
+                if state == "full" { l.full = true }
+                if state == "grid" { l.grid = true }
+                if state == "bare" { l.bare = true }
+                if state == "trash" { l.trashing = true }
+                if state == "projects" { l.lib(.Source { filter: PROJECTS, group: 0 }) }
+                if state == "empty" { l.lib(.Source { filter: FAVOURITES, group: 0 }) }
+                if state == "films" { l.left = 1 }
+                if state == "no panels" { l.panels = false }
+                l.on(LabMsg.Lib { m })
+                let id = l.field_id()
+                let typing = l.naming
+                d.app.lab = move l
+                let sh = ui.FakeShell {}
+                let w = ui.Scene.open<Msg>(8192, 1360.0, 880.0)
+                w.step_with(d, mut sh, ui.OutlineText {}, look)
+                if !typing || w.rect_of(id).is_none() { let _ = dbg("$name in $state") }
+                assert typing && w.rect_of(id).is_some()
+            }
+        }
+    }
+}

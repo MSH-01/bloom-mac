@@ -77,7 +77,7 @@ test "looks survive filters, order and undo out of view" {
 }
 
 test "library marks are saved, and a removed name doesn't hide a new photo" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, Dark } {
         let t = std.r#test.TempDir.with_prefix("gr-library")?
         defer std.r#test.TempDir.close_quiet(move t)
         let base = t.path().clone()

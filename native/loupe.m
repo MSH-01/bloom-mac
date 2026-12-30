@@ -181,7 +181,7 @@ uint64_t lab_loupe_pointer(void) {
 // ---------------------------------------------------------------- For the lab test (GR_LABTEST=loupe)
 // Events are queued for our own window. The real pointer never moves, and the window ignores it.
 static NSWindow *stage(void) { for (NSWindow *x in NSApp.windows) if (x.isVisible && x.styleMask & NSWindowStyleMaskResizable) return x; return nil; }
-// kind 0 move, 1 click
+// kind 0 move, 1 click, 2 press, 3 drag, 4 let go, 5 right click, 6 double click
 void lab_test_mouse(int32_t kind, float x, float y) {
     NSWindow *w = stage(); if (!w) return;
     w.ignoresMouseEvents = YES;
@@ -191,9 +191,10 @@ void lab_test_mouse(int32_t kind, float x, float y) {
     }
     NSPoint p = NSMakePoint(x, w.contentView.bounds.size.height - y);
     NSTimeInterval now = NSProcessInfo.processInfo.systemUptime;
-    NSEventType all[2][2] = { { NSEventTypeMouseMoved, 0 }, { NSEventTypeLeftMouseDown, NSEventTypeLeftMouseUp } };
-    for (int i = 0; i < 2; i++) if (all[kind][i])
-        [NSApp postEvent:[NSEvent mouseEventWithType:all[kind][i] location:p modifierFlags:0 timestamp:now windowNumber:w.windowNumber context:nil eventNumber:0 clickCount:kind pressure:kind] atStart:NO];
+    NSEventType all[7][4] = { { NSEventTypeMouseMoved }, { NSEventTypeLeftMouseDown, NSEventTypeLeftMouseUp }, { NSEventTypeLeftMouseDown }, { NSEventTypeLeftMouseDragged }, { NSEventTypeLeftMouseUp },
+        { NSEventTypeRightMouseDown, NSEventTypeRightMouseUp }, { NSEventTypeLeftMouseDown, NSEventTypeLeftMouseUp, NSEventTypeLeftMouseDown, NSEventTypeLeftMouseUp } };
+    for (int i = 0; i < 4; i++) if (all[kind][i])
+        [NSApp postEvent:[NSEvent mouseEventWithType:all[kind][i] location:p modifierFlags:0 timestamp:now windowNumber:w.windowNumber context:nil eventNumber:0 clickCount:kind ? 1 + i / 2 : 0 pressure:kind != 0] atStart:NO];
 }
 void lab_test_press(const uint8_t *p, size_t n, uint32_t code) {
     NSString *k = [[NSString alloc] initWithBytes:p length:n encoding:NSUTF8StringEncoding];

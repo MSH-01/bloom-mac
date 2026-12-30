@@ -357,6 +357,7 @@ NSData *lab_pixels(uint32_t s, uint32_t *w, uint32_t *h) { // the same hand-over
     return d;
 }
 
+void library_describe(NSString *path, NSMutableDictionary *meta); // library.m
 // Writes finished pixels as a JPEG under a free name. `file` is the photo whose shooting data it keeps, or nil.
 BOOL lab_write(NSData *d, uint32_t rw, uint32_t rh, BOOL web, NSString *file, NSString *name, NSString *to, double dpi) {
     BOOL ok = NO;
@@ -380,6 +381,7 @@ BOOL lab_write(NSData *d, uint32_t rw, uint32_t rh, BOOL web, NSString *file, NS
         [exif removeObjectForKey:(id)kCGImagePropertyExifMakerNote];
         meta[(id)kCGImagePropertyOrientation] = @1;
         if (dpi > 0) meta[(id)kCGImagePropertyDPIWidth] = meta[(id)kCGImagePropertyDPIHeight] = @(dpi);
+        library_describe(file, meta);
         meta[(id)kCGImageDestinationLossyCompressionQuality] = @0.95;
         NSURL *tmp = [NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:[NSString stringWithFormat:@"gr-lab-%d-%u.jpg", getpid(), s]]];
         CGImageDestinationRef out = CGImageDestinationCreateWithURL((__bridge CFURLRef)tmp, CFSTR("public.jpeg"), 1, NULL);

@@ -11,12 +11,16 @@ priv fn desk() -> Desk needs { std.sys.Fs } fails { std.sys.IoError, std.Malform
     for n in ["A", "B", "C"] {
         l.photos.push(Photo { path: "/$n.JPG", name: n.clone(), raw: false, look: Look { film: "kodak_portra_400" }, tile: Tile.empty() })
     }
+    l.files = ["/A.JPG", "/B.JPG", "/C.JPG"]
     l.photos[0].marked = true
     Desk { lab: l }
 }
 
 priv fn show(d: Desk, mut v: ui.View<Msg>) { v.col("root", ui.Box { h: .Fill }) { mut v => draw_lab(d.lab, mut v) } }
-priv fn hear(mut d: Desk, move m: Msg, move c: ui.Cmds<Msg>) -> ui.Cmds<Msg> { d.asked.push(m); c }
+priv fn hear(mut d: Desk, move m: Msg, move c: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    if !(m is .Lab { m: .Lib { m: .Over { .. } } } || m is .Lab { m: .Lib { m: .Off { .. } } }) { d.asked.push(m) } // the pointer passing over a photo asks for nothing
+    c
+}
 
 priv fn spot(w: ui.Scene<Msg>, id: ui.Id) -> ui.Rect {
     let r = w.rect_of(id)
@@ -75,7 +79,7 @@ test "films, papers, sections, filmstrip and toolbar all answer a click" {
         w.step_with(d, mut sh, ui.OutlineText {}, show)
         let strip = spot(w, ui.key("root").child("strip"))
         press(mut w, mut d, ui.Rect { x: strip.x + 12.0 + 112.0, y: strip.y + 10.0, w: 100.0, h: 67.0 })
-        assert d.asked[0] is .Lab { m: .Click { at: 1, cmd: false, shift: false } }
+        assert d.asked[0] is .Lab { m: .Lib { m: .Press { at: 1, .. } } }
         press(mut w, mut d, spot(w, row("p3", "kodak_2383").child("hit")))
         assert d.asked[1] is .Lab { m: .Paper { .. } }
         press(mut w, mut d, spot(w, ui.key("root").child("lab").child("adjust").child("parts").child("list").child("Film").child("fold").child("hit")))

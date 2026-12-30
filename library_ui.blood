@@ -1,0 +1,612 @@
+/// The library on screen: the panel of places, projects and albums, the Projects view, photo details, and the floating panels.
+namespace gr_transfer
+
+const TABS_H: f32 = 41.0
+const ROW_H: f32 = 23.0
+const SIDE_FOOT: f32 = 37.0
+const HUD_W: f32 = 264.0
+const HELD: u32 = 0x6fb65c
+
+/// A line of the library panel.
+pub struct SideRow { head: bool = false, root: bool = false, label: str, symbol: str = "", depth: u64 = 0, filter: u64 = 0, group: u64 = 0, kind: u64 = 0, count: u64 = 0, folds: bool = false, open: bool = true }
+
+fn Lab.add_rows(l: Lab, within: u64, depth: u64, mut out: Vec<SideRow>) {
+    if depth > 12 { return }
+    for i in 0..l.shelf.groups.len() {
+        let g = l.shelf.groups[i]
+        if g.within != within { continue }
+        let folds = g.kind <= PROJECT && (l.shelf.groups.any { c => c.within == g.id })
+        let symbol = ["folder", "square.stack", "rectangle.on.rectangle", "gearshape"][g.kind]
+        out.push(SideRow { label: g.name.clone(), symbol: symbol.clone(), depth, filter: GROUP, group: g.id, kind: g.kind, count: if i < l.sizes_of.len() { l.sizes_of[i] } else { 0 }, folds, open: g.open })
+        if folds && g.open { l.add_rows(g.id, depth + 1, mut out) }
+    }
+}
+
+fn Lab.place_row(l: Lab, f: u64, symbol: str) -> SideRow { SideRow { label: PLACE_NAMES[f].clone(), symbol: symbol.clone(), filter: f, count: if f < l.tally.len() { l.tally[f] } else { 0 } } }
+
+pub fn Lab.side_rows(l: Lab) -> Vec<SideRow> {
+    let out: Vec<SideRow> = [SideRow { head: true, label: "Library" }]
+    out.push(SideRow { label: "Projects", symbol: "square.stack.3d.up", filter: PROJECTS, count: 0 })
+    out.push(l.place_row(ALL, "photo.on.rectangle"))
+    out.push(l.place_row(FAVOURITES, "heart"))
+    out.push(l.place_row(REMOVED, "minus.circle"))
+    out.push(SideRow { head: true, label: "Smart albums" })
+    out.push(l.place_row(FIVE_STARS, "star.fill"))
+    out.push(l.place_row(ANY_STAR, "star"))
+    out.push(l.place_row(REJECTS, "xmark"))
+    out.push(l.place_row(EDITED, "slider.horizontal.3"))
+    out.push(l.place_row(LAST_WEEK, "clock"))
+    out.push(l.place_row(LAST_MONTH, "calendar"))
+    out.push(SideRow { head: true, root: true, label: "Projects and albums" })
+    l.add_rows(0, 0, mut out)
+    out
+}
+
+/// How many lines of the panel fit in a window this tall.
+fn Lab.side_fit(l: Lab, h: f32) -> u64 {
+    let below = if l.grid || l.bare || l.filter == PROJECTS { STATUS_H + 1.0 } else { STATUS_H + STRIP_H + 1.0 }
+    std.num.max((h - TOOLBAR_H - TABS_H - SIDE_FOOT - below - 6.0) / ROW_H, 1.0f32).to_f64().to_u64()
+}
+
+/// Scrolls the panel, and opens what it takes, to bring a line into view.
+fn Lab.side_to(mut l: Lab, id: u64) {
+    l.left = 0
+    l.panels = true
+    let up = if l.group_at(id) is .Some(ix) { l.shelf.groups[ix].within } else { 0 }
+    let steps: u64 = 0
+    while up != 0 && steps < 20 { if l.group_at(up) is .Some(ix) { l.shelf.groups[ix].open = true; up = l.shelf.groups[ix].within } else { break }; steps += 1 }
+    let at = (l.side_rows().find_index { r => r.group == id && r.filter == GROUP }) ?? return
+    let fit = l.side_fit(l.win_h)
+    if at < l.side_first { l.side_first = at }
+    if at >= l.side_first + fit { l.side_first = at + 1 - fit }
+}
+
+/// The line of the panel under a point in the window.
+pub fn Lab.row_under(l: Lab, x: f32, y: f32) -> Option<SideRow> {
+    if l.left != 0 || !l.panels || l.full || x < 0.0 || x > FILMS_W || y < TOOLBAR_H + TABS_H { return .None }
+    let n = ((y - TOOLBAR_H - TABS_H) / ROW_H).to_f64().to_u64()
+    if n >= l.side_fit(l.win_h) { return .None }
+    l.side_rows().get_cloned(l.side_first + n)
+}
+
+fn takes(l: Lab, r: SideRow) -> bool {
+    if l.carry.row > 0 { return (r.filter == GROUP && l.can_move(l.carry.row, r.group)) || (r.root && l.can_move(l.carry.row, 0)) }
+    if r.head { return false }
+    if r.filter == GROUP { return r.kind == PROJECT || r.kind == ALBUM }
+    r.filter == FAVOURITES || r.filter == REMOVED || r.filter == FIVE_STARS || r.filter == REJECTS
+}
+
+/// Text that turns into a field when clicked. Only one is ever live, so letters typed elsewhere stay shortcuts.
+fn typing_box(l: Lab, mut v: ui.View<Msg>, key: str, what: u64, label: str, text: str, empty: str, w: ui.Sizing, h: f32) {
+    let live = l.naming && l.typing == what
+    let box = v.style(ui.Style { radius: 4.0, bg: .Some(rgb(WELL)), color: .Some(rgb(TEXT)), border_w: 1.0, border: .Some(rgb(if live { 0x6a6a6a } else { 0x3a3a3a })), pad: ui.Insets.xy(7.0, 2.0) })
+    if live { v.field(key, label, text, ui.FieldSpec { w, h: .Fixed(h), font: .Some(ui.Font.sized(11.5, ui.FACE_REGULAR)), style: box }, |move t| Msg.NameLook { text: t }); return }
+    let ink = text_style(mut v, 11.5, ui.FACE_REGULAR, if text.is_empty() { FAINT } else { TEXT })
+    v.stack(key, ui.Box { w, h: .Fixed(h), style: box }) { mut v =>
+        v.row("r", ui.Box { h: .Fill, align: .Center }) { mut v => v.text_box("t", if text.is_empty() { empty } else { text }, .Fill, .Hug, ink) }
+        hit(mut v, label, 4.0, false, lib_msg(.Type { what }))
+    }
+}
+
+/// Where the live field is, so the window can hand it the keyboard.
+pub fn Lab.field_id(l: Lab) -> ui.Id {
+    let root = ui.key("window").child("root")
+    match l.typing {
+        1 => {
+            let at = (l.side_rows().find_index { r => r.group == l.renaming && r.filter == GROUP }) ?? 0
+            root.child("lab").child("films").child("side").child("rows").index(at).child("r").child("name")
+        }
+        2 => root.child("status").child("search")
+        3 => root.child("hud").child("over").child("at").child("panel").child("body").child("word")
+        4 => root.child("lab").child("adjust").child("about").child("list").child("caption")
+        5 => root.child("hud").child("over").child("at").child("panel").child("body").child("text").child("rule")
+        _ => root.child("lab").child("films").child("saved").child("rows").child("name")
+    }
+}
+
+/// Ends typing when the empty space around things is clicked.
+fn Lab.quiet(l: Lab, e: ui.InputEvent) -> bool { l.naming && (match e.kind { .Down { .. } => true, _ => false }) }
+
+pub fn draw_side(l: Lab, mut v: ui.View<Msg>) {
+    let rows = l.side_rows()
+    let first = std.num.min(l.side_first, rows.len())
+    let last = std.num.min(first + l.side_fit(v.vp().h), rows.len())
+    let head = text_style(mut v, 10.5, ui.FACE_SEMIBOLD, FAINT)
+    let clip = v.style(ui.Style { clip_children: true })
+    let target: Option<SideRow> = if l.carry.moving { l.row_under(l.carry.x, l.carry.y) } else { .None }
+    v.col("side", ui.Box { h: .Fill, style: clip }) { mut v =>
+        v.col("rows", ui.Box { h: .Fill }) { mut v =>
+            for i in first..last {
+                let r = rows[i]
+                if r.head {
+                    let aim = r.root && l.carry.moving && l.carry.row > 0 && target is .Some(t) && t.root && takes(l, r)
+                    let bar = v.style(ui.Style { bg: .Some(if aim { rgb(0x4a5a6c) } else { ui.Color.clear() }) })
+                    v.row_ix(i, ui.Box { h: .Fixed(ROW_H), align: .End, pad: ui.Insets { left: 12.0, bottom: 4.0 }, style: bar }) { mut v => v.text_box("t", r.label, .Fill, .Hug, head) }
+                    continue
+                }
+                let on = r.filter == l.filter && (r.filter != GROUP || r.group == l.group)
+                let aim = target is .Some(t) && !t.head && t.filter == r.filter && t.group == r.group && takes(l, r)
+                let bar = v.style(ui.Style { radius: 4.0, bg: .Some(if aim { rgb(0x4a5a6c) } else if on { rgb(0x4a4a4a) } else { ui.Color.clear() }), hover_bg: .Some(if aim { rgb(0x4a5a6c) } else if on { rgb(0x4a4a4a) } else { rgb(0x303030) }) })
+                let ink = if on || aim { WHITE } else { 0xc8c8c8u32 }
+                let name = text_style(mut v, 11.5, if on { ui.FACE_MEDIUM } else { ui.FACE_REGULAR }, ink)
+                let num = v.style(ui.Style { font: ui.Font.aligned(10.5, ui.FACE_TABULAR_MONO, .Right), color: .Some(rgb(if on { 0xc8c8c8 } else { FAINT })) })
+                let renaming = l.naming && l.typing == TYPE_GROUP && r.filter == GROUP && r.group == l.renaming
+                v.row_ix(i, ui.Box { h: .Fixed(ROW_H), pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
+                    v.row("r", ui.Box { h: .Fill, align: .Center, gap: 5.0, pad: ui.Insets { left: 4.0 + r.depth.to_f64().to_f32() * 14.0, right: 7.0 }, style: bar }) { mut v =>
+                        v.stack("fold", ui.Box { w: .Fixed(12.0), h: .Fill }) { mut v =>
+                            if r.folds {
+                                v.col("c", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => v.system_symbol("tri", if r.open { "chevron.down" } else { "chevron.right" }, 10.0, 7.5, 2u8, .Color { color: rgb(SOFT) }) }
+                                hit(mut v, if r.open { "Close ${r.label}" } else { "Open ${r.label}" }, 2.0, false, lib_msg(.Fold { id: r.group }))
+                            }
+                        }
+                        v.system_symbol("s", r.symbol, 16.0, 11.5, 1u8, .Color { color: rgb(if on { WHITE } else { 0xa0a0a0 }) })
+                        if renaming { typing_box(l, mut v, "name", TYPE_GROUP, l.spare_name, r.label, "", .Fill, 20.0) } else {
+                            v.text_box("n", ui.tokens.fit(if r.label.is_empty() { "Untitled" } else { r.label }, 24 - std.num.min(r.depth * 2, 12), .Right), .Fill, .Hug, name)
+                            if r.count > 0 { v.text_box("c", "${r.count}", .Hug, .Hug, num) }
+                        }
+                    }
+                    v.on_input(|move e| match e.kind {
+                        _ if renaming => .Pass
+                        .Down { button, clicks } => if button != .Left { .Take } else if r.filter != GROUP { .Send(lib_msg(.Source { filter: r.filter, group: 0 })) } else if clicks >= 2 { .Send(lib_msg(.Rename { id: r.group })) } else { .Send(lib_msg(.RowPress { id: r.group, x: e.x + e.rect.x, y: e.y + e.rect.y })) }
+                        .Move => if l.carry.down { .Send(lib_msg(.Carry { x: e.x + e.rect.x, y: e.y + e.rect.y })) } else { .Pass }
+                        .Up { .. } => if l.carry.down { .Send(lib_msg(.LetGo { x: e.x + e.rect.x, y: e.y + e.rect.y })) } else { .Pass }
+                        .Wheel { dy, .. } => .Send(lib_msg(.SideScroll { by: dy }))
+                        _ => .Pass
+                    })
+                }
+            }
+            if l.shelf.groups.is_empty() && last == rows.len() {
+                let hint = text_style(mut v, 11.0, ui.FACE_REGULAR, FAINT)
+                v.col("hint", ui.Box { gap: 2.0, pad: ui.Insets.xy(12.0, 4.0) }) { mut v => v.text("h1", "Click New to make a project or", hint); v.text("h2", "album, then drag photos onto it.", hint) }
+            }
+        }
+        v.on_input(|move e| match e.kind { .Wheel { dy, .. } => .Send(lib_msg(.SideScroll { by: dy })), .Down { .. } if l.naming => .Send(lab_msg(LabMsg.Named)), _ => .Pass })
+        hairline_h(mut v, "foot line")
+        v.row("foot", ui.Box { h: .Fixed(SIDE_FOOT - 1.0), align: .Center, gap: 6.0, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
+            small_button(mut v, "New", false, lib_msg(.NewMenu))
+            small_button(mut v, "Add folder", false, lab_msg(LabMsg.AddFolder))
+            small_button(mut v, "Exports", false, Msg.RevealLab)
+        }
+    }
+}
+
+// ------------------------------------------------------------------ Marks on photos
+
+/// Rating, favourite, reject and stack marks over a small picture.
+fn draw_marks(l: Lab, mut v: ui.View<Msg>, i: u64, w: f32, h: f32) {
+    let p = l.photos[i]
+    if p.stars > 0 {
+        let shade = v.style(ui.Style { radius: 3.0, bg: .Some(ui.Color.from_rgb(0x101010, 0.62)), pad: ui.Insets.xy(4.0, 1.0) })
+        let ink = text_style(mut v, 9.5, ui.FACE_MEDIUM, 0xf4f4f4)
+        v.col("stars", ui.Box { w: .Fixed(w), h: .Fixed(h), justify: .End, pad: ui.Insets.xy(5.0, 5.0) }) { mut v => v.row("b", ui.Box { w: .Hug, style: shade }) { mut v => v.text_box("t", star_row(p.stars), .Hug, .Hug, ink) } }
+    }
+    if p.stars == REJECTED {
+        let dim = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x101010, 0.5)), radius: 3.0 })
+        v.col("no", ui.Box { w: .Fixed(w), h: .Fixed(h), align: .Center, justify: .Center, style: dim }) { mut v => v.system_symbol("x", "xmark", 26.0, 20.0, 2u8, .Color { color: rgb(0xe8e8e8) }) }
+    }
+    if p.fav { heart(mut v, w, h) }
+    if p.pile > 0 && p.pile_n > 0 {
+        let n = p.pile_n
+        let chip = v.style(ui.Style { radius: 3.0, bg: .Some(ui.Color.from_rgb(0x101010, 0.78)), border_w: 1.0, border: .Some(ui.Color.from_rgb(0xffffff, 0.28)) })
+        let ink = v.style(ui.Style { font: ui.Font.aligned(10.0, ui.FACE_SEMIBOLD, .Center), color: .Some(rgb(WHITE)) })
+        v.col("pile", ui.Box { w: .Fixed(w), h: .Fixed(h), pad: ui.Insets.xy(5.0, 5.0) }) { mut v =>
+            v.stack("chip", ui.Box { w: .Fixed(if n > 9 { 24.0 } else { 19.0 }), h: .Fixed(16.0), style: chip }) { mut v =>
+                v.col("c", ui.Box { h: .Fill, justify: .Center }) { mut v => v.text_box("n", "$n", .Fill, .Hug, ink) }
+                hit(mut v, if p.pile_open { "Close stack of $n" } else { "Open stack of $n" }, 3.0, false, lib_msg(.Pile { at: i }))
+            }
+        }
+    }
+}
+
+/// The band behind an open stack, so its photos read as one thing.
+fn Lab.pile_band(l: Lab, mut v: ui.View<Msg>, i: u64) -> ui.StyleId {
+    let p = l.photos[i]
+    if p.pile == 0 { return v.style(ui.Style {}) }
+    let a: f32 = if p.pile_n > 0 { 6.0 } else { 0.0 }
+    let b: f32 = if p.pile_end { 6.0 } else { 0.0 }
+    v.style(ui.Style { bg: .Some(rgb(0x363636)), radii: .Some(ui.CornerRadii { tl: a, bl: a, tr: b, br: b }) })
+}
+
+/// Clicks, drags and right-clicks on a small picture. Everything else is the Loupe's.
+fn Lab.photo_hears(l: Lab, e: ui.InputEvent, i: u64, opens: bool, seat: Seat) -> ui.Reply<Msg> {
+    let x = e.x + e.rect.x
+    let y = e.y + e.rect.y
+    match e.kind {
+        .Down { button, clicks } => {
+            if button != .Left { return .Take }
+            if opens && clicks >= 2 { return .Send(lab_msg(LabMsg.Open { at: i })) }
+            if e.mods.cmd || e.mods.shift { return .Send(lab_msg(LabMsg.Click { at: i, cmd: e.mods.cmd, shift: e.mods.shift })) }
+            .Send(lib_msg(.Press { at: i, x, y }))
+        }
+        .Up { .. } => if l.carry.down { .Send(lib_msg(.LetGo { x, y })) } else { .Pass }
+        .Move if l.carry.down => .Send(lib_msg(.Carry { x, y }))
+        .Move if !l.loupe.open => if l.over != i { .Send(lib_msg(.Over { at: i })) } else { .Pass }
+        .Leave if !l.loupe.open => .Send(lib_msg(.Off { at: i }))
+        _ => l.loupe_hears(e, seat)
+    }
+}
+
+// ------------------------------------------------------------------ The bar under the picture
+
+/// Five stars to click, and a cross to reject.
+fn draw_stars(mut v: ui.View<Msg>, now: i64, off: bool) {
+    v.row("stars", ui.Box { w: .Hug, h: .Fill, align: .Center }) { mut v =>
+        for i in 0..5u64 {
+            let n = i.to_i64() + 1
+            let lit = now >= n
+            v.stack_ix(i, ui.Box { w: .Fixed(17.0), h: .Fixed(20.0) }) { mut v =>
+                v.col("c", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => v.system_symbol("s", if lit { "star.fill" } else { "star" }, 14.0, 11.0, 1u8, .Color { color: rgb(if off { 0x4c4c4c } else if lit { WHITE } else { 0x808080 }) }) }
+                // Clicking the last lit star takes the rating away.
+                hit(mut v, if n == 1 { "1 star" } else { "$n stars" }, 3.0, off, lib_msg(.Stars { n: if now == n { 0 } else { n } }))
+            }
+        }
+        v.spacer("g", .Fixed(4.0), .Fixed(1.0))
+        v.stack("reject", ui.Box { w: .Fixed(18.0), h: .Fixed(20.0) }) { mut v =>
+            let no = now == REJECTED
+            v.col("c", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => v.system_symbol("s", if no { "xmark.circle.fill" } else { "xmark.circle" }, 14.0, 11.0, 1u8, .Color { color: rgb(if off { 0x4c4c4c } else if no { SAFELIGHT } else { 0x808080 }) }) }
+            hit(mut v, if no { "Stop rejecting" } else { "Reject" }, 3.0, off, lib_msg(.Stars { n: if no { 0 } else { REJECTED } }))
+        }
+    }
+}
+
+/// A small button that stays lit while what it opened is open.
+fn lit_button(mut v: ui.View<Msg>, label: str, on: bool, msg: Msg) {
+    if !on { small_button(mut v, label, false, msg); return }
+    let st = v.style(ui.Style {
+        font: ui.Font.aligned(11.0, ui.FACE_MEDIUM, .Center), color: .Some(rgb(0x1a1a1a)), radius: 4.0, pad: ui.Insets.xy(9.0, 3.0)
+        bg: .Some(rgb(0xc9c9c9)), hover_bg: .Some(rgb(0xdadada)), pressed_bg: .Some(rgb(0xa8a8a8)), border_w: 1.0, border: .Some(rgb(0x1c1c1c)), focus_for: v.scope_id().child(label)
+    })
+    v.button_box(label, label, .Hug, .Fixed(21.0), st, msg.clone())
+}
+
+fn draw_status(l: Lab, mut v: ui.View<Msg>) {
+    let bg = fill(mut v, 0x2c2c2c)
+    let dim = text_style(mut v, 11.0, ui.FACE_REGULAR, SOFT)
+    let n = l.marked()
+    let all = l.photos.len()
+    let decks = l.filter == PROJECTS && !l.exporting
+    v.row("status", ui.Box { h: .Fixed(STATUS_H), align: .Center, gap: 7.0, pad: ui.Insets.xy(10.0, 0.0), style: bg }) { mut v =>
+        if l.trashing {
+            v.text_box("ask", if n == 1 { "Move this photo to the Trash?" } else { "Move $n photos to the Trash?" }, .Fill, .Hug, text_style(mut v, 11.0, ui.FACE_MEDIUM, AMBER))
+            small_button(mut v, "Cancel", false, lab_msg(LabMsg.TrashNo))
+            small_button(mut v, "Move to Trash", false, lab_msg(LabMsg.Trash))
+            return
+        }
+        let calm = l.batch.is_empty() && !l.exporting
+        if calm && !decks {
+            draw_stars(mut v, if all == 0 { 0 } else { l.photos[l.focus].stars }, all == 0)
+            v.spacer("g", .Fixed(1.0), .Fixed(1.0))
+            if l.filter == REMOVED { small_button(mut v, "Move to Trash", all == 0, lab_msg(LabMsg.Trash)) } else {
+                lit_button(mut v, "Keywords", l.hud == HUD_WORDS, lib_msg(.Hud { ix: HUD_WORDS }))
+                lit_button(mut v, "Compare", l.comparing(), lib_msg(.Compare))
+                if n > 1 { small_button(mut v, "Stack", false, lib_msg(.Stack)) } else { lit_button(mut v, "Auto-stack", l.hud == HUD_AUTO, lib_msg(.Hud { ix: HUD_AUTO })) }
+            }
+        }
+        if decks { small_button(mut v, "Projects for each day", false, lib_msg(.ByDay)) }
+        let count = if decks { let d = l.decks.len(); if d == 1 { "1 project" } else { "$d projects" } } else if l.exporting { "$n of $all to export" } else if !l.batch.is_empty() { "$n of $all" } else if n > 1 { "$n of $all selected" } else { things(all) }
+        v.text_box("count", if !l.note.is_empty() && l.batch.is_empty() { l.note } else { count }, .Fill, .Hug, if !l.note.is_empty() && l.batch.is_empty() { text_style(mut v, 11.0, ui.FACE_MEDIUM, AMBER) } else { dim })
+        if !l.batch.is_empty() {
+            let (doing, part) = l.progress()
+            v.text_box("prog", doing, .Hug, .Hug, dim)
+            let groove = v.style(ui.Style { radius: 2.0, bg: .Some(rgb(0x161616)), clip_children: true })
+            let bar = v.style(ui.Style { radius: 2.0, bg: .Some(rgb(SAFELIGHT)) })
+            let done: f32 = 100.0f32 * part
+            v.row("bar", ui.Box { w: .Fixed(100.0), h: .Fixed(4.0), style: groove }) { mut v => v.rect("b", ui.Box { w: .Fixed(done), h: .Fill, style: bar }) }
+            small_button(mut v, "Stop", false, lab_msg(LabMsg.Stop))
+        }
+        if l.exporting { small_button(mut v, if n == all && all > 1 { "Only this one" } else { "Select all" }, all < 2, lab_msg(LabMsg.MarkAll)) }
+        if decks || l.exporting { return }
+        small_button(mut v, if l.sort > 0 { SORTS[l.sort + 1] } else if l.oldest_first { SORTS[1] } else { SORTS[0] }, false, lib_msg(.SortMenu))
+        let q = l.query
+        let more = q.days > 0 || !q.film.is_empty() || q.fav || q.edited
+        lit_button(mut v, if more { "Filtered" } else if q.stars == 0 && l.shows_rejects() { "Any rating" } else { stars_name(q.stars) }, more || q.stars != 0, lib_msg(.RateMenu))
+        typing_box(l, mut v, "search", TYPE_SEARCH, "Search", l.query.text, "Search", .Fixed(130.0), 21.0)
+        if l.filtering() { small_button(mut v, "Clear", false, lib_msg(.ClearSearch)) }
+    }
+}
+
+// ------------------------------------------------------------------ Projects
+
+fn Lab.cover_of(l: Lab, d: Deck) -> str { if l.skimming && l.skim == d.id && l.skim_at < d.photos.len() { d.photos[l.skim_at].clone() } else { d.key.clone() } }
+
+/// One tile per project. Moving the pointer across one leafs through its photos; double-click opens it.
+fn draw_projects(l: Lab, mut v: ui.View<Msg>) {
+    let bg = fill(mut v, VIEWER)
+    let side = if l.panels { FILMS_W + 1.0 } else { 0.0f32 }
+    let room = v.vp().w - side - 48.0
+    let gap: f32 = 22.0
+    let cols = std.num.max(((room + gap) / (170.0f32 + gap)).to_f64().to_u64(), 2)
+    let w = std.num.min((room - gap * (cols - 1).to_f64().to_f32()) / cols.to_f64().to_f32(), 230.0f32)
+    let title = v.style(ui.Style { font: ui.Font.aligned(12.0, ui.FACE_SEMIBOLD, .Center), color: .Some(rgb(TEXT)) })
+    let note = v.style(ui.Style { font: ui.Font.aligned(11.0, ui.FACE_REGULAR, .Center), color: .Some(rgb(SOFT)) })
+    if l.decks.is_empty() {
+        v.col("decks", ui.Box { h: .Fill, align: .Center, justify: .Center, style: bg }) { mut v => v.text_box("none", "No projects yet", .Hug, .Hug, text_style(mut v, 13.0, ui.FACE_REGULAR, SOFT)) }
+        return
+    }
+    v.scroll("decks", ui.Box { h: .Fill, pad: ui.Insets.xy(24.0, 24.0), style: bg }) { mut v =>
+        v.col("rows", ui.Box { gap: 24.0 }) { mut v =>
+            for r in 0..(l.decks.len() + cols - 1) / cols {
+                v.row_ix(r, ui.Box { gap }) { mut v =>
+                    for i in r * cols..std.num.min((r + 1) * cols, l.decks.len()) {
+                        let d = l.decks[i]
+                        let n = d.photos.len()
+                        let path = l.cover_of(d)
+                        let face = v.style(ui.Style { radius: 8.0, clip_children: true, bg: .Some(rgb(0x262626)), border_w: 1.0, border: .Some(rgb(0x3c3c3c)), shadow_blur: 12.0, shadow_dy: 4.0, shadow_alpha: 0.4 })
+                        v.col_ix(i, ui.Box { w: .Fixed(w), gap: 3.0 }) { mut v =>
+                            v.stack("face", ui.Box { w: .Fixed(w), h: .Fixed(w), style: face }) { mut v =>
+                                if (l.covers.find_index { c => c.path == path }) is .Some(c) { if !l.covers[c].tile.image.is_none() { v.image("i", ui.Size { w, h: w }, l.covers[c].tile.image) } }
+                                if n == 0 { v.col("e", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => v.system_symbol("s", "square.stack", 44.0, 34.0, 0u8, .Color { color: rgb(0x555555) }) } }
+                            }
+                            v.spacer("g", .Fill, .Fixed(4.0))
+                            v.text_box("t", ui.tokens.fit(d.name, 26, .Right), .Fill, .Hug, title)
+                            v.text_box("n", things(n), .Fill, .Hug, note)
+                            { let days = span_name(d.from, d.to); if days != d.name { v.text_box("d", days, .Fill, .Hug, note) } }
+                        }
+                        v.on_input(|move e| match e.kind {
+                            .Move => {
+                                let at = if n == 0 { 99999 } else { std.num.min((std.f32.clamp(e.x / e.rect.w, 0.0, 0.999) * n.to_f64().to_f32()).to_f64().to_u64(), n - 1) }
+                                if l.skimming && l.skim == d.id && l.skim_at == at { .Pass } else { .Send(lib_msg(.Skim { id: d.id, at })) }
+                            }
+                            .Leave => .Send(lib_msg(.Skim { id: d.id, at: 99999 }))
+                            .Down { button, clicks } => if button == .Left && clicks >= 2 && d.id > 0 { .Send(lib_msg(.Source { filter: GROUP, group: d.id })) } else { .Take }
+                            _ => .Pass
+                        })
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ------------------------------------------------------------------ Two at once
+
+/// The photo being held against the rest on the left, in green; the current one on the right.
+fn draw_compare(l: Lab, mut v: ui.View<Msg>, width: f32, height: f32) {
+    let gap: f32 = 14.0
+    let w = (width - gap * 3.0) / 2.0
+    let h = height - 70.0
+    let current = l.shown == l.photos[l.focus].path
+    v.row("two", ui.Box { h: .Fill, align: .Center, gap, pad: ui.Insets.xy(gap, 0.0) }) { mut v =>
+        for side in 0..2u64 {
+            let held = side == 0
+            let t = if held { l.held_tile } else { l.main }
+            let path = if held { l.held } else { l.photos[l.focus].path }
+            let ready = !t.image.is_none() && (held || current)
+            let k = std.num.min(w / t.w.to_f64().to_f32(), h / t.h.to_f64().to_f32())
+            let iw = t.w.to_f64().to_f32() * k
+            let ih = t.h.to_f64().to_f32() * k
+            let edge = v.style(ui.Style { border_w: 2.0, border: .Some(rgb(if held { HELD } else { WHITE })), bg: .Some(rgb(0x101010)), pad: ui.Insets.xy(2.0, 2.0) })
+            let name = v.style(ui.Style { font: ui.Font.aligned(11.0, ui.FACE_MEDIUM, .Center), color: .Some(rgb(if held { HELD } else { TEXT })) })
+            v.col_ix(side, ui.Box { w: .Fixed(w), h: .Fill, align: .Center, justify: .Center, gap: 8.0 }) { mut v =>
+                if ready { v.stack("p", ui.Box { w: .Fixed(iw), h: .Fixed(ih), style: edge }) { mut v => v.image("i", ui.Size { w: iw - 4.0, h: ih - 4.0 }, t.image) } }
+                else { v.col("p", ui.Box { w: .Fixed(w), h: .Fixed(w * 0.66), align: .Center, justify: .Center }) { mut v => if l.waited > 12 || held { ui.kit.spinner(mut v, "spin", 22.0, rgb(0x9a9a9a)) } } }
+                let s = l.stars(path)
+                v.text_box("n", if s > 0 { "${stem(path)}  ${star_row(s)}" } else { stem(path) }, .Fill, .Hug, name)
+            }
+        }
+    }
+    let hint = v.style(ui.Style { font: ui.Font.aligned(11.0, ui.FACE_REGULAR, .Center), color: .Some(rgb(FAINT)) })
+    v.col("keys", ui.Box { h: .Fill, justify: .End, pad: ui.Insets { bottom: 12.0 } }) { mut v => v.text_box("t", "Arrow keys change the right photo. Return keeps it on the left instead. Esc stops comparing.", .Fill, .Hug, hint) }
+}
+
+// ------------------------------------------------------------------ Photo details
+
+fn size_name(bytes: u64) -> str { let tenth = bytes / 100000; "${tenth / 10}.${tenth % 10} MB" }
+
+fn fact(mut v: ui.View<Msg>, name: str, value: str) {
+    if value.is_empty() { return }
+    let left = v.style(ui.Style { font: ui.Font.aligned(11.0, ui.FACE_REGULAR, .Right), color: .Some(rgb(FAINT)) })
+    let right = text_style(mut v, 11.0, ui.FACE_REGULAR, TEXT)
+    v.row(name, ui.Box { h: .Fixed(19.0), align: .Center, gap: 9.0 }) { mut v => v.text_box("n", name, .Fixed(62.0), .Hug, left); v.text_box("v", ui.tokens.fit(value, 27, .Middle), .Fill, .Hug, right) }
+}
+
+pub fn draw_info(l: Lab, mut v: ui.View<Msg>) {
+    let p = l.photos[l.focus]
+    let f = l.facts.lookup(p.path) ?? Facts {}
+    let t = l.tag(p.path)
+    let n = l.marked()
+    let label = text_style(mut v, 11.0, ui.FACE_SEMIBOLD, SOFT)
+    let well = v.style(ui.Style { radius: 5.0, bg: .Some(rgb(0x1b1b1b)), border_w: 1.0, border: .Some(rgb(0x383838)) })
+    let cell = v.style(ui.Style { font: ui.Font.aligned(11.0, ui.FACE_MEDIUM, .Center), color: .Some(rgb(0xd0d0d0)) })
+    let camera = v.style(ui.Style { font: ui.Font.aligned(12.0, ui.FACE_SEMIBOLD, .Center), color: .Some(rgb(TEXT)) })
+    v.scroll("about", ui.Box { h: .Fill, pad: ui.Insets { left: 14.0, top: 12.0, right: 14.0, bottom: 12.0 } }) { mut v =>
+        v.col("list", ui.Box { gap: 7.0 }) { mut v =>
+            // The camera's own settings, set out like the display on its top plate.
+            v.col("plate", ui.Box { gap: 6.0, pad: ui.Insets.xy(8.0, 9.0), style: well }) { mut v =>
+                v.text_box("cam", if f.camera.is_empty() { "Unknown camera" } else { f.camera }, .Fill, .Hug, camera)
+                v.row("set", ui.Box {}) { mut v => for (key, x) in [("iso", f.iso), ("f", f.f), ("t", f.t), ("mm", f.mm)] { v.text_box(key, if x.is_empty() { "–" } else { x }, .Fixed(58.0), .Hug, cell) } }
+            }
+            v.row("rate", ui.Box { h: .Fixed(24.0), justify: .Center }) { mut v => draw_stars(mut v, p.stars, false) }
+            v.text("l1", "Caption", label)
+            typing_box(l, mut v, "caption", TYPE_CAPTION, "Caption", t.caption, "Add a caption", .Fill, 26.0)
+            v.spacer("g1", .Fill, .Fixed(2.0))
+            v.text("l2", if n > 1 { "Keywords on this photo" } else { "Keywords" }, label)
+            if !t.words.is_empty() {
+                // Laid out in lines by a rough width, because the panel never changes size.
+                let lines: Vec<Vec<u64>> = [[]]
+                let used: f32 = 0.0
+                for i in 0..t.words.len() {
+                    let w = v.measure_text(t.words[i], ui.Font.sized(11.0, ui.FACE_REGULAR)) + 34.0
+                    if used + w > 246.0 && used > 0.0 { lines.push([]); used = 0.0 }
+                    lines[lines.len() - 1].push(i)
+                    used += w
+                }
+                let chip = v.style(ui.Style { radius: 9.0, bg: .Some(rgb(0x3b3b3b)) })
+                let ink = text_style(mut v, 11.0, ui.FACE_REGULAR, TEXT)
+                for r in 0..lines.len() {
+                    v.row_ix(r, ui.Box { gap: 5.0 }) { mut v =>
+                        for i in lines[r] {
+                            let word = t.words[i]
+                            v.row_ix(i, ui.Box { w: .Hug, h: .Fixed(19.0), align: .Center, pad: ui.Insets { left: 8.0, right: 2.0 }, style: chip }) { mut v =>
+                                v.text_box("t", ui.tokens.fit(word, 30, .Right), .Hug, .Hug, ink)
+                                v.stack("x", ui.Box { w: .Fixed(17.0), h: .Fill }) { mut v =>
+                                    v.col("c", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => v.system_symbol("s", "xmark", 9.0, 7.0, 2u8, .Color { color: rgb(SOFT) }) }
+                                    hit(mut v, "Take off $word", 8.0, false, lib_msg(.WordOff { ix: i }))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            v.row("add", ui.Box {}) { mut v => lit_button(mut v, "Keywords", l.hud == HUD_WORDS, lib_msg(.Hud { ix: HUD_WORDS })) }
+            v.spacer("g2", .Fill, .Fixed(4.0))
+            hairline_h(mut v, "line")
+            v.col("facts", ui.Box {}) { mut v =>
+                fact(mut v, "Name", if p.raw { "${p.name} RAW" } else { p.name })
+                fact(mut v, "Taken", if f.when > 0 { time_name(f.when) } else { "" })
+                fact(mut v, "Size", if f.w > 0 { "${f.w} x ${f.h}" } else { "" })
+                fact(mut v, "File", if f.bytes > 0 { size_name(f.bytes) } else { "" })
+                fact(mut v, "Lens", f.lens)
+                fact(mut v, "Film", if l.pack.film(p.look.film) is .Some(ix) { l.pack.films[ix].name.clone() } else { "" })
+                for g in l.shelf.groups { if g.kind == PROJECT && g.photos.contains(p.path) { fact(mut v, "Project", g.name) } }
+                let albums: Vec<str> = []
+                for g in l.shelf.groups { if g.kind == ALBUM && g.photos.contains(p.path) { albums.push(g.name.clone()) } }
+                if !albums.is_empty() { fact(mut v, if albums.len() == 1 { "Album" } else { "Albums" }, join(albums, ", ")) }
+            }
+        }
+    }
+}
+
+// ------------------------------------------------------------------ Floating panels
+
+fn draw_words(l: Lab, mut v: ui.View<Msg>) {
+    let n = l.marked()
+    typing_box(l, mut v, "word", TYPE_WORD, "Find or add a keyword", l.word, "Find or add a keyword", .Fill, 25.0)
+    let shown = l.words_shown()
+    let list = v.style(ui.Style { radius: 4.0, bg: .Some(ui.Color.from_rgb(0x121212, 0.55)) })
+    let soft = text_style(mut v, 11.0, ui.FACE_REGULAR, SOFT)
+    v.scroll("list", ui.Box { h: .Fixed(230.0), style: list }) { mut v =>
+        v.col("rows", ui.Box {}) { mut v =>
+            for r in 0..shown.len() {
+                let i = shown[r]
+                let w = l.vocab[i]
+                let have: u64 = 0
+                for p in l.photos { if p.marked && l.has_word(p.path, w) { have += 1 } }
+                let band = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0xffffff, if r % 2 == 1 { 0.04 } else { 0.0 })) })
+                let ink = text_style(mut v, 11.5, if have > 0 { ui.FACE_MEDIUM } else { ui.FACE_REGULAR }, if have > 0 { WHITE } else { 0xc4c4c4 })
+                v.stack_ix(i, ui.Box { h: .Fixed(21.0), style: band }) { mut v =>
+                    v.row("r", ui.Box { h: .Fill, align: .Center, gap: 6.0, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+                        v.col("tick", ui.Box { w: .Fixed(13.0), h: .Fill, align: .Center, justify: .Center }) { mut v => if have > 0 { v.system_symbol("s", if have == n { "checkmark" } else { "minus" }, 11.0, 9.0, 2u8, .Color { color: rgb(WHITE) }) } }
+                        v.text_box("t", ui.tokens.fit(w, 30, .Right), .Fill, .Hug, ink)
+                    }
+                    hit(mut v, w, 0.0, l.photos.is_empty(), lib_msg(.Word { ix: i }))
+                    // Out of the way of the word itself; the photos that have it keep it.
+                    v.row("del", ui.Box { h: .Fill, align: .Center, justify: .End, pad: ui.Insets { right: 6.0 } }) { mut v =>
+                        v.stack("x", ui.Box { w: .Fixed(18.0), h: .Fixed(18.0) }) { mut v =>
+                            v.col("c", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => v.system_symbol("s", "minus.circle", 11.0, 9.0, 1u8, .Color { color: rgb(0x6c6c6c) }) }
+                            hit(mut v, "Take $w off the list", 9.0, false, lib_msg(.WordDrop { ix: i }))
+                        }
+                    }
+                }
+            }
+            if shown.is_empty() { v.row("none", ui.Box { pad: ui.Insets.xy(9.0, 8.0) }) { mut v => v.text_box("t", "Press Return to add it", .Hug, .Hug, soft) } }
+        }
+    }
+    v.text_box("to", if l.photos.is_empty() { "Select a photo first" } else { let what = things(n); "Click a keyword to put it on $what" }, .Fill, .Hug, soft)
+}
+
+fn draw_auto(l: Lab, mut v: ui.View<Msg>) {
+    let soft = text_style(mut v, 11.0, ui.FACE_REGULAR, SOFT)
+    let made = l.shelf.stacks.len() - std.num.min(l.auto_from.stacks.len(), l.shelf.stacks.len())
+    let g = l.gap
+    adjust(mut v, "Seconds apart", g.to_f64(), if g == 0 { "Off" } else if g == 60 { "1:00" } else { "0:${two(g)}" }, 0.0, 60.0, 0.0, false, |x| lib_msg(.Gap { value: x }), lib_msg(.Gap { value: 0.0 }))
+    v.text_box("made", if g == 0 { "Photos taken close together become a stack." } else if made == 0 { "Nothing was taken that close together." } else if made == 1 { "1 new stack" } else { "$made new stacks" }, .Fill, .Hug, soft)
+    v.row("all", ui.Box { gap: 6.0 }) { mut v =>
+        small_button(mut v, "Open all", l.shelf.stacks.is_empty(), lib_msg(.Piles { open: true }))
+        small_button(mut v, "Close all", l.shelf.stacks.is_empty(), lib_msg(.Piles { open: false }))
+    }
+}
+
+fn draw_rules(l: Lab, mut v: ui.View<Msg>) {
+    let ix = l.group_at(l.group) ?? return
+    let q = l.shelf.groups[ix].query
+    let left = text_style(mut v, 11.5, ui.FACE_REGULAR, SOFT)
+    let film = if l.pack.film(q.film) is .Some(f) { l.pack.films[f].name.clone() } else { "Any film" }
+    for (key, name, value, m) in [("stars", "Rating", stars_name(q.stars), LibMsg.StarsMenu), ("days", "Taken", days_name(q.days), LibMsg.DaysMenu), ("film", "Film", film, LibMsg.FilmMenu)] {
+        v.row(key, ui.Box { h: .Fixed(25.0), align: .Center }) { mut v => v.text_box("n", name, .Fixed(74.0), .Hug, left); small_button(mut v, value, false, lib_msg(m)) }
+    }
+    v.row("text", ui.Box { h: .Fixed(25.0), align: .Center }) { mut v => v.text_box("n", "Text", .Fixed(74.0), .Hug, left); typing_box(l, mut v, "rule", TYPE_RULE, "Text", q.text, "Any keyword or name", .Fill, 22.0) }
+    v.row("only", ui.Box { h: .Fixed(25.0), align: .Center, gap: 6.0 }) { mut v =>
+        v.text_box("n", "Only", .Fixed(68.0), .Hug, left)
+        lit_button(mut v, "Favourites", q.fav, lib_msg(.RuleFav))
+        lit_button(mut v, "Edited", q.edited, lib_msg(.RuleEdited))
+    }
+    let n = if ix < l.sizes_of.len() { l.sizes_of[ix] } else { 0 }
+    v.text_box("n", if n == 1 { "1 photo matches" } else { "$n photos match" }, .Fill, .Hug, text_style(mut v, 11.0, ui.FACE_REGULAR, SOFT))
+}
+
+pub fn Lab.hud_on(l: Lab) -> bool { l.hud > 0 && !l.full && !l.cropping && !l.exporting && (l.hud != HUD_RULES || l.filter == GROUP) }
+
+/// Whatever floats above the window: a dark panel that can be dragged about, and photos being carried.
+pub fn draw_floating(l: Lab, mut v: ui.View<Msg>) {
+    let over = v.style(ui.Style { overlay: true, blocks_input: false, transition: .Snap })
+    if l.hud_on() {
+        let panel = v.style(ui.Style { overlay: true, frost: 1.0, radius: 9.0, bg: .Some(ui.Color.from_rgb(0x222222, 0.88)), border_w: 1.0, border: .Some(ui.Color.from_rgb(0xffffff, 0.16)), shadow_blur: 26.0, shadow_dy: 9.0, shadow_alpha: 0.5, clip_children: true })
+        let title = v.style(ui.Style { font: ui.Font.aligned(11.5, ui.FACE_SEMIBOLD, .Center), color: .Some(rgb(0xdadada)) })
+        let left = std.f32.clamp(l.hud_x, 0.0, std.num.max(v.vp().w - HUD_W, 0.0f32))
+        let top = std.f32.clamp(l.hud_y, TOOLBAR_H, std.num.max(v.vp().h - 60.0, TOOLBAR_H))
+        v.stack("hud", ui.Box { w: .Fixed(0.0), h: .Fixed(0.0) }) { mut v =>
+            v.stack("over", ui.Box { w: .Fixed(v.vp().w), h: .Fixed(v.vp().h), style: over }) { mut v =>
+                v.col("at", ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left, top } }) { mut v =>
+                    v.col("panel", ui.Box { w: .Fixed(HUD_W), h: .Hug, style: panel }) { mut v =>
+                        v.stack("title", ui.Box { h: .Fixed(27.0) }) { mut v =>
+                            v.col("c", ui.Box { h: .Fill, justify: .Center }) { mut v => v.text_box("t", if l.hud == HUD_WORDS { "Keywords" } else if l.hud == HUD_AUTO { "Auto-stack" } else { "Smart album" }, .Fill, .Hug, title) }
+                            v.rect("grab", ui.Box { h: .Fill })
+                            v.on_drag(|e| { let kind = e.kind; .Some(lib_msg(.HudDrag { kind, dx: e.x - e.start_x, dy: e.y - e.start_y })) })
+                            v.row("x", ui.Box { w: .Hug, h: .Fill, align: .Center, pad: ui.Insets { left: 7.0 } }) { mut v =>
+                                v.stack("b", ui.Box { w: .Fixed(18.0), h: .Fixed(18.0) }) { mut v =>
+                                    v.col("c", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => v.system_symbol("s", "xmark.circle.fill", 14.0, 11.5, 1u8, .Color { color: rgb(0x9a9a9a) }) }
+                                    hit(mut v, "Close panel", 9.0, false, lib_msg(.Hud { ix: l.hud }))
+                                }
+                            }
+                        }
+                        v.col("body", ui.Box { gap: 8.0, pad: ui.Insets { left: 11.0, top: 2.0, right: 11.0, bottom: 11.0 } }) { mut v =>
+                            if l.hud == HUD_WORDS { draw_words(l, mut v) } else if l.hud == HUD_AUTO { draw_auto(l, mut v) } else { draw_rules(l, mut v) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if l.carry.moving {
+        let pill = v.style(ui.Style { radius: 10.0, bg: .Some(ui.Color.from_rgb(0xe9e9e9, 0.95)), pad: ui.Insets.xy(9.0, 3.0), shadow_blur: 10.0, shadow_dy: 3.0, shadow_alpha: 0.5 })
+        let ink = text_style(mut v, 11.0, ui.FACE_SEMIBOLD, 0x1a1a1a)
+        let what = if l.carry.row > 0 { if l.group_at(l.carry.row) is .Some(ix) { l.shelf.groups[ix].name.clone() } else { "" } } else { things(l.chosen().len()) }
+        v.stack("carry", ui.Box { w: .Fixed(0.0), h: .Fixed(0.0) }) { mut v =>
+            v.stack("over", ui.Box { w: .Fixed(v.vp().w), h: .Fixed(v.vp().h), style: over }) { mut v =>
+                v.col("at", ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left: std.num.max(l.carry.x + 12.0, 0.0f32), top: std.num.max(l.carry.y + 6.0, 0.0f32) } }) { mut v => v.row("pill", ui.Box { w: .Hug, style: pill }) { mut v => v.text_box("t", what, .Hug, .Hug, ink) } }
+            }
+        }
+    }
+}
+
+/// Keys that belong to the library.
+fn library_keys(l: Lab, mut v: ui.View<Msg>) {
+    let digits: Vec<(u32, i64)> = [('0', 0), ('1', 1), ('2', 2), ('3', 3), ('4', 4), ('5', 5), ('9', REJECTED)]
+    for (ch, n) in digits { v.key(.Char { ch }, ui.Mods {}, lib_msg(.Stars { n })) }
+    if !l.loupe.open {
+        v.key(.Char { ch: '+' }, ui.Mods { shift: true }, lib_msg(.StarBy { by: 1 }))
+        v.key(.Char { ch: '+' }, ui.Mods {}, lib_msg(.StarBy { by: 1 }))
+        v.key(.Char { ch: '=' }, ui.Mods {}, lib_msg(.StarBy { by: 1 }))
+        v.key(.Char { ch: '-' }, ui.Mods {}, lib_msg(.StarBy { by: -1 }))
+    }
+    v.key(.Char { ch: '/' }, ui.Mods {}, lab_msg(LabMsg.Favourite))
+    v.key(.Char { ch: 'k' }, ui.Mods {}, lib_msg(.Hud { ix: HUD_WORDS }))
+    v.key(.Char { ch: 'k' }, ui.Mods { cmd: true }, lib_msg(.Stack))
+    v.key(.Char { ch: 'k' }, ui.Mods { cmd: true, shift: true }, lib_msg(.Unstack))
+    v.key(.Char { ch: 'K' }, ui.Mods { cmd: true, shift: true }, lib_msg(.Unstack))
+    v.key(.Char { ch: '\\' }, ui.Mods { cmd: true }, lib_msg(.Pick))
+    v.key(.Char { ch: 'o' }, ui.Mods {}, lib_msg(.Compare))
+    v.key(.Char { ch: 'i' }, ui.Mods {}, lib_msg(.Panels))
+    v.key(.Char { ch: 'v' }, ui.Mods {}, lib_msg(.Layout))
+    v.key(.Left, ui.Mods { shift: true }, lib_msg(.StepMore { by: -1 }))
+    v.key(.Right, ui.Mods { shift: true }, lib_msg(.StepMore { by: 1 }))
+}
+
+/// Keys that work wherever you are in the library, even with nothing on show.
+fn shelf_keys(l: Lab, mut v: ui.View<Msg>) {
+    v.key(.Char { ch: 'n' }, ui.Mods { cmd: true }, lib_msg(.New { kind: PROJECT, fill: false }))
+    v.key(.Char { ch: 'l' }, ui.Mods { cmd: true }, lib_msg(.New { kind: ALBUM, fill: false }))
+    v.key(.Char { ch: 'f' }, ui.Mods { cmd: true }, lib_msg(.Type { what: TYPE_SEARCH }))
+    v.key(.Char { ch: 'w' }, ui.Mods {}, lib_msg(.Side { ix: 1 - std.num.min(l.left, 1) }))
+}

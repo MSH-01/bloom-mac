@@ -1,0 +1,632 @@
+/// What each library command does, and the menus that offer them.
+namespace gr_transfer
+
+/// One line of a pop-up menu. Lines with nothing to send are headings, dividers or submenu titles.
+pub struct Choice { label: str, m: Option<LabMsg> = .None }
+
+fn say(label: str) -> Choice { Choice { label: label.clone() } }
+fn offer(label: str, m: LibMsg) -> Choice { Choice { label: label.clone(), m: .Some(LabMsg.Lib { m }) } }
+fn ticked(on: bool, label: str) -> str { if on { "*$label" } else { label.clone() } }
+/// Names come from people, and the menu reads its first letters as marks.
+fn plain_name(name: str) -> str { let s = std.text.trim(std.text.replace(name, "\n", " ")); if s.is_empty() { "Untitled" } else if s.starts_with("*") || s.starts_with("#") || s.starts_with("!") || s == "-" { "\u{200b}$s" } else { s } }
+
+fn Lab.ask(mut l: Lab, move list: Vec<Choice>) needs { Dark, std.sys.Fs } {
+    let text = ""
+    for i in 0..list.len() { if i > 0 { text.push("\n") }; text.push(list[i].label) }
+    let at = Dark.menu(text)
+    if at < 0 || at.to_u64() >= list.len() { return }
+    if list[at.to_u64()].m is .Some(m) { l.on(m) }
+}
+
+fn stars_name(n: i64) -> str {
+    match n {
+        -1 => "Show all"
+        -2 => "Rejected only"
+        -3 => "Unrated only"
+        0 => "All but rejected"
+        5 => "★★★★★"
+        _ => { let s = star_row(n); "$s or better" }
+    }
+}
+fn star_row(n: i64) -> str { let s = ""; for _ in 0..std.num.max(n, 0i64).to_u64() { s.push("★") }; s }
+fn days_name(n: i64) -> str { match n { 0 => "Any time", 1 => "Last 24 hours", 365 => "Last year", _ => "Last $n days" } }
+
+fn star_choices(now: i64) -> Vec<Choice> {
+    let out: Vec<Choice> = []
+    let order: Vec<i64> = [ANY_STARS, 0, 1, 2, 3, 4, 5, ONLY_UNRATED, ONLY_REJECTS]
+    for n in order { out.push(offer(ticked(n == now, stars_name(n)), .RuleStars { n })) }
+    out
+}
+fn day_choices(now: i64) -> Vec<Choice> {
+    let out: Vec<Choice> = []
+    let order: Vec<i64> = [0, 1, 7, 30, 90, 365]
+    for n in order { out.push(offer(ticked(n == now, days_name(n)), .RuleDays { n })) }
+    out
+}
+fn Lab.film_choices(l: Lab, now: str) -> Vec<Choice> {
+    let out: Vec<Choice> = [offer(ticked(now.is_empty(), "Any film"), .RuleFilm { ix: 99999 })]
+    for i in 0..l.pack.films.len() { out.push(offer(ticked(l.pack.films[i].id == now, l.pack.films[i].name), .RuleFilm { ix: i })) }
+    out
+}
+fn under(move list: Vec<Choice>, mut out: Vec<Choice>) { for c in list { out.push(Choice { label: "\t${c.label}", m: c.m }) } }
+
+/// Everything a right-click on a photo offers.
+fn Lab.photo_choices(l: Lab) -> Vec<Choice> {
+    let out: Vec<Choice> = []
+    if l.photos.is_empty() { return out }
+    let p = l.photos[l.focus]
+    let n = l.marked()
+    out.push(say("Rating"))
+    let rates: Vec<Choice> = []
+    for i in 0..6i64 { let k = 5 - i; rates.push(offer(ticked(p.stars == k, if k == 0 { "None" } else { star_row(k) }), .Stars { n: k })) }
+    rates.push(say("-"))
+    rates.push(offer(ticked(p.stars == REJECTED, "Reject"), .Stars { n: REJECTED }))
+    under(rates, mut out)
+    out.push(Choice { label: if p.fav { "Not a favourite" } else { "Favourite" }, m: .Some(LabMsg.Favourite) })
+    out.push(offer("Keywords...", .Hud { ix: HUD_WORDS }))
+    out.push(say("-"))
+    for (title, kind) in [("Add to album", ALBUM), ("Move to project", PROJECT)] {
+        out.push(say(title))
+        let list: Vec<Choice> = []
+        for g in l.shelf.groups { if g.kind == kind { list.push(offer(ticked(g.photos.contains(p.path), plain_name(g.name)), .Put { id: g.id })) } }
+        if !list.is_empty() { list.push(say("-")) }
+        list.push(offer(if kind == ALBUM { "New album" } else { "New project" }, .New { kind, fill: true }))
+        under(list, mut out)
+    }
+    if l.filter == GROUP && l.group_at(l.group) is .Some(ix) {
+        let g = l.shelf.groups[ix]
+        if g.kind == PROJECT || g.kind == ALBUM { let name = plain_name(g.name); out.push(offer("Take out of $name", .TakeOut)) }
+        if g.kind == PROJECT { out.push(offer("Use as the project's cover", .KeyPhoto)) }
+    }
+    out.push(say("-"))
+    out.push(if n > 1 { offer("Stack", .Stack) } else { say("!Stack") })
+    if p.pile > 0 {
+        out.push(offer("Unstack", .Unstack))
+        if p.pile_n == 0 { out.push(offer("Make this the pick", .Pick)) }
+        out.push(offer(if p.pile_open { "Close stack" } else { "Open stack" }, .Pile { at: l.focus }))
+    }
+    out.push(offer(if l.comparing() { "Stop comparing" } else { "Compare" }, .Compare))
+    out.push(say("-"))
+    out.push(Choice { label: if l.filter == REMOVED { "Put back" } else { "Remove from library" }, m: .Some(LabMsg.Remove) })
+    out
+}
+
+fn new_choices(some: bool) -> Vec<Choice> {
+    [
+        offer("Project", .New { kind: PROJECT, fill: false }), offer("Folder", .New { kind: FOLDER, fill: false }), offer("Album", .New { kind: ALBUM, fill: false }), offer("Smart album", .New { kind: SMART, fill: false })
+        say("-")
+        if some { offer("Project from selected photos", .New { kind: PROJECT, fill: true }) } else { say("!Project from selected photos") }
+        if some { offer("Album from selected photos", .New { kind: ALBUM, fill: true }) } else { say("!Album from selected photos") }
+        say("-")
+        offer("Projects for each day", .ByDay)
+    ]
+}
+
+fn Lab.row_choices(l: Lab, id: u64) -> Vec<Choice> {
+    let out: Vec<Choice> = []
+    let ix = l.group_at(id) ?? return out
+    let g = l.shelf.groups[ix]
+    let sort = KINDS[g.kind]
+    out.push(offer("Rename", .Rename { id }))
+    if g.kind == SMART { out.push(offer("Edit rules...", .Hud { ix: HUD_RULES })) }
+    let to: Vec<Choice> = []
+    if l.can_move(id, 0) { to.push(offer("Top of the library", .MoveInto { id, to: 0 })) }
+    for f in l.shelf.groups { if l.can_move(id, f.id) { to.push(offer(plain_name(f.name), .MoveInto { id, to: f.id })) } }
+    if !to.is_empty() { out.push(say("Move into")); under(to, mut out) }
+    if g.kind <= PROJECT {
+        out.push(say("-"))
+        for kind in [PROJECT, FOLDER, ALBUM, SMART] { if l.can_hold(id, kind) { let what = KINDS[kind]; out.push(offer("New $what here", .NewIn { kind, id })) } }
+    }
+    out.push(say("-"))
+    out.push(offer("Delete $sort", .Drop { id }))
+    out
+}
+
+/// Changes the rules of the smart album being edited, or the filter bar.
+fn Lab.tune(mut l: Lab, change: |mut Query| -> ()) {
+    if l.hud == HUD_RULES && !l.tune_bar && l.group_at(l.group) is .Some(ix) {
+        l.hold_shelf()
+        change(mut l.shelf.groups[ix].query)
+    } else { change(mut l.query) }
+    l.relist()
+}
+
+pub fn Lab.comparing(l: Lab) -> bool { !l.held.is_empty() }
+
+fn Lab.let_go_of_held(mut l: Lab) {
+    l.held = ""
+    if l.held_tile.state == .Loading { l.dropped.push(l.held_tile.req) }
+    if !l.held_tile.image.is_none() { l.stale.push(l.held_tile.image) }
+    l.held_tile = Tile.empty()
+}
+
+fn Lab.close_covers(mut l: Lab) {
+    for c in l.covers { if c.tile.state == .Loading { l.dropped.push(c.tile.req) }; if !c.tile.image.is_none() { l.stale.push(c.tile.image) } }
+    l.covers.clear()
+}
+
+/// Leaves whatever hides the panels and the status bar, so a field about to be typed in can be seen.
+fn Lab.make_room(mut l: Lab) {
+    if l.cropping { l.end_crop() }
+    if l.full || l.exporting { l.full = false; l.exporting = false; l.main_dirty = true; l.resized = SETTLE }
+    l.trashing = false
+}
+
+/// Starts typing into one of the fields.
+fn Lab.type_into(mut l: Lab, what: u64) { l.naming = true; l.typing = what; l.want_focus = 3 }
+
+/// Text arriving from whichever field is in use.
+pub fn Lab.typed(mut l: Lab, text: str) {
+    if !l.naming { return }
+    match l.typing {
+        1 => { if l.group_at(l.renaming) is .Some(ix) { l.shelf.groups[ix].name = text.clone(); l.unsaved = true; for i in 0..l.decks.len() { if l.decks[i].id == l.renaming { l.decks[i].name = text.clone() } } } }
+        2 => { l.query.text = text.clone(); l.sift() }
+        3 => l.word = text.clone()
+        4 => {
+            if l.focus >= l.photos.len() { return }
+            let t = l.tag(l.photos[l.focus].path)
+            t.caption = text.clone()
+            l.tags.insert(t.path.clone(), t.clone())
+            l.unsaved = true
+        }
+        5 => { if l.group_at(l.group) is .Some(ix) { l.shelf.groups[ix].query.text = text.clone(); l.unsaved = true; l.relist() } }
+        _ => l.rename(text)
+    }
+}
+
+/// Typing goes on through these; anything else ends it.
+fn keeps_typing(m: LabMsg) -> bool { m is .Loupe { .. } || m is .Lib { m: .WordEnter } || m is .Lib { m: .Word { .. } } || m is .Lib { m: .HudDrag { .. } } || m is .Lib { m: .Carry { .. } } || m is .Lib { m: .Skim { .. } } || m is .Lib { m: .Over { .. } } || m is .Lib { m: .Off { .. } } }
+
+fn Lab.stop_typing(mut l: Lab) {
+    if l.naming && l.typing == TYPE_GROUP && l.group_at(l.renaming) is .Some(ix) {
+        if std.text.trim(l.shelf.groups[ix].name).is_empty() { l.shelf.groups[ix].name = l.spare_name.clone() }
+        l.relist()
+    }
+    if l.naming && l.typing == TYPE_CAPTION { l.relist() }
+    l.naming = false
+}
+
+fn Lab.start_rename(mut l: Lab, id: u64) {
+    l.renaming = id
+    l.side_to(id)
+    l.type_into(TYPE_GROUP)
+}
+
+fn things(n: u64) -> str { if n == 1 { "1 photo" } else { "$n photos" } }
+
+pub fn Lab.lib(mut l: Lab, m: LibMsg) needs { Dark, std.sys.Fs } {
+    match m {
+        .Source { filter, group } => {
+            if l.cropping { l.end_crop() }
+            if l.filter == PROJECTS && filter != PROJECTS { l.close_covers() }
+            if l.filter == filter && l.group == group { return }
+            l.filter = filter
+            l.group = if filter == GROUP { group } else { 0 }
+            l.query = Query {}
+            l.zoom = false
+            l.let_go_of_held()
+            if l.hud == HUD_RULES || l.hud == HUD_AUTO { l.hud = 0 }
+            l.exporting = false
+            l.first = 0
+            l.relist()
+        }
+        .Side { ix } => { l.left = ix; l.unsaved = true }
+        .Info { ix } => { l.right = ix; l.unsaved = true }
+        .Panels => { l.panels = !l.panels; l.resized = SETTLE }
+        .Layout => {
+            // The whole roll, then a photo with the filmstrip, then the photo alone.
+            if l.cropping { l.end_crop() }
+            l.full = false
+            l.zoom = false
+            l.exporting = false
+            if l.grid { l.grid = false; l.bare = false } else if !l.bare { l.bare = true } else { l.bare = false; l.grid = true; l.brush = 0; l.let_go_of_held() }
+            l.show_focus()
+            l.main_dirty = true
+            l.resized = SETTLE
+        }
+        .StepMore { by } => {
+            let to = l.focus.to_i64() + by
+            if to < 0 || to >= l.photos.len().to_i64() { return }
+            l.photos[to.to_u64()].marked = true
+            l.go(to.to_u64())
+        }
+        .Stars { n } => {
+            if l.photos.is_empty() { return }
+            let count = l.marked()
+            l.flag { mut f => f.tag.stars = n }
+            if n == REJECTED && !l.shows_rejects() { let what = things(count); l.note = "Rejected $what" }
+        }
+        .StarBy { by } => { if l.photos.is_empty() { return }; l.flag { mut f => f.tag.stars = std.num.clamp(f.tag.stars + by, REJECTED, 5i64) } }
+        .MinStars { n } => { l.query.stars = n; l.sift() }
+        .Sort { ix } => { l.sort = if ix >= 2 { ix - 1 } else { 0 }; l.oldest_first = ix == 1; l.unsaved = true; l.sift() }
+        .SortMenu => {
+            let now = if l.sort > 0 { l.sort + 1 } else if l.oldest_first { 1 } else { 0 }
+            let list: Vec<Choice> = []
+            for i in 0..4u64 { list.push(offer(ticked(i == now, SORTS[i]), .Sort { ix: i })) }
+            l.ask(list)
+        }
+        .RateMenu => {
+            let list = star_choices(l.query.stars)
+            list.push(say("-"))
+            list.push(say("Taken"))
+            under(day_choices(l.query.days), mut list)
+            list.push(say("Film"))
+            under(l.film_choices(l.query.film), mut list)
+            list.push(offer(ticked(l.query.fav, "Favourites only"), .RuleFav))
+            list.push(offer(ticked(l.query.edited, "Edited only"), .RuleEdited))
+            list.push(say("-"))
+            // A smart album can look through a project or folder, but not through an album.
+            let in_album = l.filter == GROUP && (l.shelf.groups.any { g => g.id == l.group && g.kind == ALBUM })
+            list.push(if l.filtering() && !in_album { offer("Save as smart album", .Keep) } else { say("!Save as smart album") })
+            list.push(if l.filtering() { offer("Clear filter", .ClearSearch) } else { say("!Clear filter") })
+            l.tune_bar = true
+            l.ask(list)
+            l.tune_bar = false
+        }
+        .StarsMenu => { if l.group_at(l.group) is .Some(ix) { l.ask(star_choices(l.shelf.groups[ix].query.stars)) } }
+        .DaysMenu => { if l.group_at(l.group) is .Some(ix) { l.ask(day_choices(l.shelf.groups[ix].query.days)) } }
+        .FilmMenu => { if l.group_at(l.group) is .Some(ix) { let list = l.film_choices(l.shelf.groups[ix].query.film); l.ask(list) } }
+        .RuleStars { n } => l.tune { mut q => q.stars = n }
+        .RuleDays { n } => l.tune { mut q => q.days = n }
+        .RuleFilm { ix } => { let id = if ix < l.pack.films.len() { l.pack.films[ix].id.clone() } else { "" }; l.tune { mut q => q.film = id.clone() } }
+        .RuleFav => l.tune { mut q => q.fav = !q.fav }
+        .RuleEdited => l.tune { mut q => q.edited = !q.edited }
+        .ClearSearch => { l.query = Query {}; l.sift() }
+        .Keep => {
+            // The filter becomes a smart album looking through the place it was used in.
+            let q = l.query.clone()
+            let place = l.filter
+            l.hold_shelf()
+            if place == FAVOURITES { q.fav = true }
+            if place == EDITED { q.edited = true }
+            if place == LAST_WEEK { q.days = 7 }
+            if place == LAST_MONTH { q.days = 30 }
+            if place == FIVE_STARS && q.stars == 0 { q.stars = 5 }
+            if place == ANY_STAR && q.stars == 0 { q.stars = 1 }
+            if place == REJECTS { q.stars = ONLY_REJECTS }
+            if place == GROUP && l.group_at(l.group) is .Some(ix) {
+                let had = l.shelf.groups[ix].query.clone()
+                if l.shelf.groups[ix].kind == SMART {
+                    if q.stars == 0 { q.stars = had.stars }
+                    if q.days == 0 { q.days = had.days }
+                    if q.film.is_empty() { q.film = had.film.clone() }
+                    if !had.text.is_empty() { q.text = std.text.trim("${had.text} ${q.text}") }
+                    q.fav = q.fav || had.fav
+                    q.edited = q.edited || had.edited
+                }
+            }
+            let name = if !std.text.trim(q.text).is_empty() { std.text.trim(q.text) } else if q.stars != 0 { stars_name(q.stars) } else { "Smart album" }
+            let id = l.add_group(SMART, name, [])
+            if l.group_at(id) is .Some(ix) { l.shelf.groups[ix].query = q }
+            l.lib(.Source { filter: GROUP, group: id })
+            if l.group_at(id) is .Some(ix) { l.spare_name = l.shelf.groups[ix].name.clone() }
+            l.start_rename(id)
+        }
+        .Over { at } => l.over = at
+        .Off { at } => { if l.over == at { l.over = NOWHERE } }
+        .NewMenu => l.ask(new_choices(!l.photos.is_empty() && l.filter != PROJECTS))
+        .PhotoMenu { at } => {
+            if at >= l.photos.len() || l.cropping { return }
+            if !l.photos[at].marked { for i in 0..l.photos.len() { l.photos[i].marked = i == at } }
+            l.go(at)
+            l.ask(l.photo_choices())
+        }
+        .RowMenu { id } => { l.lib(.Source { filter: GROUP, group: id }); l.ask(l.row_choices(id)) }
+        .New { kind, fill } => {
+            l.make_room()
+            l.hold_shelf()
+            let photos = if fill { l.chosen() } else { [] }
+            let name = match kind {
+                1 => { let day = if photos.is_empty() { 0i64 } else { l.when(photos[0]) }; if day > 0 { day_name(day) } else { "New project" } }
+                2 => "New album"
+                3 => "New smart album"
+                _ => "New folder"
+            }
+            let id = l.add_group(kind, name, photos)
+            if l.group_at(id) is .Some(ix) { l.spare_name = std.mem.take(mut l.shelf.groups[ix].name) }
+            l.left = 0
+            l.panels = true
+            if !fill || kind == PROJECT { l.lib(.Source { filter: GROUP, group: id }) }
+            l.relist()
+            l.start_rename(id)
+            if kind == SMART { l.hud = HUD_RULES }
+        }
+        .NewIn { kind, id } => {
+            l.lib(.Source { filter: GROUP, group: id })
+            if l.group_at(id) is .Some(ix) { l.shelf.groups[ix].open = true }
+            l.lib(.New { kind, fill: false })
+        }
+        .Rename { id } => { if l.group_at(id) is .Some(ix) { l.hold_shelf(); l.spare_name = l.shelf.groups[ix].name.clone(); l.start_rename(id) } }
+        .Drop { id } => {
+            let ix = l.group_at(id) ?? return
+            let name = l.shelf.groups[ix].name.clone()
+            let what = KINDS[l.shelf.groups[ix].kind]
+            l.hold_shelf()
+            l.drop_group(id)
+            if l.hud == HUD_RULES { l.hud = 0 }
+            l.relist()
+            l.note = "Deleted the $what $name. The photos are kept."
+        }
+        .Fold { id } => { if l.group_at(id) is .Some(ix) { l.shelf.groups[ix].open = !l.shelf.groups[ix].open; l.unsaved = true } }
+        .Put { id } => {
+            let photos = l.chosen()
+            let ix = l.group_at(id) ?? return
+            if photos.is_empty() || l.shelf.groups[ix].kind == FOLDER || l.shelf.groups[ix].kind == SMART { return }
+            l.hold_shelf()
+            l.put(id, photos)
+            let name = l.shelf.groups[ix].name.clone()
+            let what = things(photos.len())
+            l.note = if l.shelf.groups[ix].kind == PROJECT { "Moved $what to $name" } else { "Added $what to $name" }
+            l.relist()
+        }
+        .TakeOut => {
+            let ix = l.group_at(l.group) ?? return
+            if l.filter != GROUP { return }
+            let out = set_of(l.chosen())
+            l.hold_shelf()
+            l.shelf.groups[ix].photos = without(l.shelf.groups[ix].photos, out)
+            l.relist()
+        }
+        .KeyPhoto => { let ix = l.group_at(l.group) ?? return; if l.photos.is_empty() { return }; l.hold_shelf(); l.shelf.groups[ix].key = l.photos[l.focus].path.clone(); l.redeck(); l.note = "New cover chosen" }
+        .MoveInto { id, to } => {
+            if !l.can_move(id, to) { return }
+            l.hold_shelf()
+            if l.group_at(id) is .Some(ix) { l.shelf.groups[ix].within = to }
+            if l.group_at(to) is .Some(ix) { l.shelf.groups[ix].open = true }
+            l.relist()
+        }
+        .ByDay => {
+            l.hold_shelf()
+            let n = l.by_day(Set.new())
+            l.relist()
+            l.note = if n == 0 { "Every photo already has a project" } else if n == 1 { "Made 1 project" } else { "Made $n projects" }
+            l.lib(.Source { filter: PROJECTS, group: 0 })
+        }
+        .Stack => {
+            let photos = l.chosen()
+            if photos.len() < 2 { return }
+            l.hold_shelf()
+            // The photo on screen is the one you were looking at, so it stands for the others.
+            let lead = l.photos[l.focus].path.clone()
+            unpile(mut l.shelf, set_of(photos))
+            let run: Vec<str> = []
+            if photos.contains(lead) { run.push(lead.clone()) }
+            for p in photos { if p != lead { run.push(p.clone()) } }
+            l.shelf.stacks.push(Stack { photos: move run })
+            l.relist()
+        }
+        .Unstack => {
+            let going: Set<u64> = Set.new()
+            for p in l.photos { if p.marked && p.pile > 0 { going.insert(p.pile - 1) } }
+            if going.is_empty() { return }
+            l.hold_shelf()
+            let i: u64 = 0
+            l.shelf.stacks.retain { _k => { i += 1; !going.contains(i - 1) } }
+            l.relist()
+        }
+        .Pick => {
+            if l.photos.is_empty() || l.photos[l.focus].pile == 0 { return }
+            let at = l.photos[l.focus].pile - 1
+            let lead = l.photos[l.focus].path.clone()
+            l.hold_shelf()
+            let run: Vec<str> = [lead.clone()]
+            for p in l.shelf.stacks[at].photos { if p != lead { run.push(p.clone()) } }
+            l.shelf.stacks[at].photos = move run
+            l.relist()
+        }
+        .Pile { at } => {
+            if at >= l.photos.len() || l.photos[at].pile == 0 { return }
+            let k = l.photos[at].pile - 1
+            l.shelf.stacks[k].open = !l.shelf.stacks[k].open
+            l.unsaved = true
+            l.sift()
+        }
+        .Piles { open } => { for i in 0..l.shelf.stacks.len() { l.shelf.stacks[i].open = open }; l.unsaved = true; l.sift() }
+        .Gap { value } => {
+            if l.gap == 0 && value > 0.0 && l.auto_from == l.shelf { l.hold_shelf() }
+            l.gap = std.f32.round(value).to_f64().to_i64()
+            l.auto_stack(l.gap)
+            l.unsaved = true
+            l.relist()
+        }
+        .Compare => {
+            if l.comparing() { l.let_go_of_held(); l.main_dirty = true; return }
+            if l.photos.len() < 2 || l.cropping { return }
+            l.held = l.photos[l.focus].path.clone()
+            l.grid = false
+            l.full = false
+            l.zoom = false
+            l.before = false
+            l.brush = 0
+            l.exporting = false
+            // Next to it goes the next photo, or the one before at the end of the roll.
+            let next = if l.focus + 1 < l.photos.len() { l.focus + 1 } else { l.focus - 1 }
+            for i in 0..l.photos.len() { l.photos[i].marked = i == next }
+            l.go(next)
+            l.main_dirty = true
+        }
+        .Hold => {
+            if !l.comparing() || l.photos.is_empty() { return }
+            l.let_go_of_held()
+            l.held = l.photos[l.focus].path.clone()
+            if l.focus + 1 < l.photos.len() { l.on(LabMsg.Step { by: 1 }) }
+        }
+        .Hud { ix } => {
+            l.make_room()
+            l.hud = if l.hud == ix { 0 } else { ix }
+            l.gap = 0
+            if l.hud == HUD_AUTO { l.auto_from = l.shelf.clone() }
+            if l.hud == HUD_WORDS { l.word = ""; l.type_into(TYPE_WORD) }
+        }
+        .HudDrag { kind, dx, dy } => {
+            if kind == .Start { l.hud_x0 = l.hud_x; l.hud_y0 = l.hud_y }
+            l.hud_x = std.f32.clamp(l.hud_x0 + dx, 0.0, std.num.max(l.win_w - HUD_W, 0.0f32))
+            l.hud_y = std.f32.clamp(l.hud_y0 + dy, TOOLBAR_H, std.num.max(l.win_h - 60.0, TOOLBAR_H))
+        }
+        .Word { ix } => { if ix < l.vocab.len() { let w = l.vocab[ix].clone(); l.toggle_word(w) } }
+        .WordOff { ix } => {
+            if l.photos.is_empty() { return }
+            let t = l.tag(l.photos[l.focus].path)
+            if ix < t.words.len() { let w = t.words[ix].clone(); l.flag { mut f => f.tag.words = without_word(f.tag.words, w) } }
+        }
+        .WordEnter => {
+            let typed = std.text.trim(l.word)
+            if typed.is_empty() { l.naming = false; return }
+            // Enter takes the word itself if it's listed, then the only match, and otherwise adds a new one.
+            let shown = l.words_shown()
+            let same = l.vocab.any { x => std.text.lower(x) == std.text.lower(typed) }
+            let w = if shown.len() == 1 && !same { l.vocab[shown[0]].clone() } else { l.learn(typed) }
+            if (l.photos.any { p => p.marked && !l.has_word(p.path, w) }) { l.toggle_word(w) }
+            l.word = ""
+        }
+        .WordDrop { ix } => { if ix < l.vocab.len() { let _ = try l.vocab.remove(ix); l.unsaved = true } }
+        .Type { what } => {
+            l.make_room()
+            if what == TYPE_SEARCH && (l.filter == PROJECTS || l.photos.is_empty()) && !l.filtering() { l.lib(.Source { filter: ALL, group: 0 }) }
+            if what == TYPE_CAPTION {
+                if l.photos.is_empty() { return }
+                let at = l.focus
+                l.undo.push(Undo { looks: [], flags: [l.flag_of(l.photos[at].path)] })
+                l.trim_undo()
+                l.redo.clear()
+            }
+            if what == TYPE_RULE { l.hold_shelf() }
+            l.type_into(what)
+        }
+        .Press { at, x, y } => {
+            if at >= l.photos.len() { return }
+            l.carry = Carry { down: true, at, x0: x, y0: y, x, y }
+            // Pressing a photo that is already chosen may be the start of a drag, so the rest stay chosen until it proves to be a click.
+            if !l.photos[at].marked { l.on(LabMsg.Click { at, cmd: false, shift: false }); l.carry.down = true }
+        }
+        .RowPress { id, x, y } => { l.lib(.Source { filter: GROUP, group: id }); l.carry = Carry { down: true, row: id, x0: x, y0: y, x, y } }
+        .Carry { x, y } => {
+            if !l.carry.down { return }
+            l.carry.x = x
+            l.carry.y = y
+            if std.f32.abs(x - l.carry.x0) + std.f32.abs(y - l.carry.y0) > 6.0 && l.left == 0 && l.panels && !l.full && !l.cropping { l.carry.moving = true }
+        }
+        .LetGo { x, y } => {
+            let c = l.carry
+            l.carry = Carry {}
+            if !c.down { return }
+            if !c.moving { if c.row == 0 && l.marked() > 1 { l.on(LabMsg.Click { at: c.at, cmd: false, shift: false }) }; return }
+            l.carry.x = x
+            l.carry.y = y
+            let to = l.row_under(x, y) ?? return
+            l.drop_on(to, c.row)
+        }
+        .SideScroll { by } => {
+            l.side_scroll += by
+            let n = (std.f32.abs(l.side_scroll) / ROW_H).to_f64().to_u64()
+            if n == 0 { return }
+            let rows = l.side_rows().len()
+            let fit = l.side_fit(l.win_h)
+            let last = if rows > fit { rows - fit } else { 0 }
+            l.side_first = if l.side_scroll > 0.0 { std.num.min(l.side_first + n, last) } else if l.side_first > n { l.side_first - n } else { 0 }
+            l.side_scroll = 0.0
+        }
+        .Skim { id, at } => { l.skim = id; l.skim_at = at; l.skimming = at != 99999 }
+    }
+}
+
+/// What dropping photos, or a line of the library, on a line does.
+fn Lab.drop_on(mut l: Lab, to: SideRow, row: u64) needs { Dark, std.sys.Fs } {
+    if row > 0 {
+        if to.filter == GROUP { l.lib(.MoveInto { id: row, to: to.group }) } else if to.root { l.lib(.MoveInto { id: row, to: 0 }) }
+        return
+    }
+    if to.head { return }
+    match to.filter {
+        100 => l.lib(.Put { id: to.group })
+        1 => l.flag { mut f => f.fav = true }
+        3 => l.on(LabMsg.Remove)
+        4 => l.lib(.Stars { n: 5 })
+        6 => l.lib(.Stars { n: REJECTED })
+        _ => {}
+    }
+}
+
+const SORTS: [str; 4] = ["Newest first", "Oldest first", "Best rated first", "By name"]
+
+/// Paths the Projects view wants a picture of: each project's cover, and whichever photo is under the pointer.
+fn Lab.covers_wanted(l: Lab) -> Vec<str> {
+    let out: Vec<str> = []
+    if l.filter != PROJECTS || l.exporting { return out }
+    for d in l.decks { if out.len() < 150 && !d.key.is_empty() { out.push(d.key.clone()) } }
+    if l.skimming && (l.decks.find_index { d => d.id == l.skim }) is .Some(i) { let p = l.cover_of(l.decks[i]); if !p.is_empty() && !out.contains(p) { out.push(p) } }
+    out
+}
+
+fn Lab.covers_due(l: Lab) -> bool {
+    if (l.covers.any { c => c.tile.state == .Loading }) { return true }
+    for p in l.covers_wanted() { if !(l.covers.any { c => c.path == p }) { return true } }
+    false
+}
+
+fn Lab.held_due(l: Lab) -> bool { l.comparing() && (l.held_tile.state == .Loading || l.held_tile.state == .Stale || l.held_edge != l.wanted_edge()) }
+
+fn Lab.photo_of(l: Lab, path: str) -> Photo { Photo { path: path.clone(), name: stem(path), raw: photo_kind(path) == 2, look: l.looks.lookup(path) ?? Look {}, tile: Tile.empty() } }
+
+/// Moves along the pictures of the Projects view and the photo held for comparing.
+fn Lab.pump_pictures(mut l: Lab, mut sh: ui.Window, mut pixels: Vec<u8>) -> bool needs { Dark, ui.WindowHost } {
+    let changed = false
+    let flying: u64 = 0
+    for i in 0..l.covers.len() { if l.covers[i].tile.state == .Loading { if collect_tile(mut l.covers[i].tile, mut sh, mut pixels) { changed = true } else { flying += 1 } } }
+    let want = l.covers_wanted()
+    for p in want {
+        if flying >= 3 { break }
+        if (l.covers.any { c => c.path == p }) { continue }
+        let ph = l.photo_of(p)
+        let t = Tile.empty()
+        t.req = Dark.render(1, p, l.recipe(ph, ph.look.film), geometry(ph.look, 1.0, 0, 0, 0, false, false), 460u32, 0u32, 0u32, 0.5f32, 0.5f32)
+        t.state = .Loading
+        l.covers.push(Cover { path: p.clone(), tile: move t })
+        flying += 1
+    }
+    // Skimmed photos are kept for a while, so going back over a project is instant.
+    while l.covers.len() > want.len() + 80 {
+        let at = (l.covers.find_index { c => c.tile.state != .Loading && !want.contains(c.path) }) ?? break
+        if !l.covers[at].tile.image.is_none() { l.stale.push(l.covers[at].tile.image) }
+        let _ = try l.covers.remove(at)
+    }
+    if l.comparing() {
+        if l.held_tile.state == .Loading {
+            if collect_tile(mut l.held_tile, mut sh, mut pixels) { changed = true }
+        } else if l.held_tile.state == .Stale || l.held_edge != l.wanted_edge() {
+            let ph = l.photo_of(l.held)
+            l.held_edge = l.wanted_edge()
+            l.held_tile.req = Dark.render(1, l.held, l.recipe(ph, ph.look.film), geometry(ph.look, 0.0, 0, 0, 0, false, false), l.held_edge.to_u32(), 0u32, 0u32, 0.5f32, 0.5f32)
+            l.held_tile.state = .Loading
+        }
+    }
+    changed
+}
+
+/// Which project new photos go into, offered before an import.
+pub fn Lab.pick_project(mut l: Lab, now: u64) -> u64 needs { Dark, std.sys.Fs } {
+    let text = if now == 0 { "*No project" } else { "No project" }
+    let ids: Vec<u64> = [0]
+    text.push("\n-\nNew project named by day")
+    ids.push(0)
+    ids.push(BY_DAY)
+    if now == BY_DAY { text = std.text.replace(text, "\nNew", "\n*New") }
+    for g in l.shelf.groups { if g.kind == PROJECT { if ids.len() == 3 { text.push("\n-"); ids.push(0) }; let name = plain_name(g.name); text.push(if g.id == now { "\n*$name" } else { "\n$name" }); ids.push(g.id) } }
+    let at = Dark.menu(text)
+    if at < 0 || at.to_u64() >= ids.len() { now } else { ids[at.to_u64()] }
+}
+const BY_DAY: u64 = 999999999
+
+pub fn Lab.project_name(l: Lab, id: u64) -> str { if id == BY_DAY { "day projects" } else if l.group_at(id) is .Some(ix) { l.shelf.groups[ix].name.clone() } else { "no project" } }
+
+/// Opens the menu for whatever was right-clicked. A project's tile counts as its line in the panel.
+pub fn Lab.right_clicked(mut l: Lab, x: f32, y: f32) needs { Dark, std.sys.Fs } {
+    if !l.problem.is_empty() || l.files.is_empty() || l.exporting || l.cropping || l.trashing { return }
+    if l.row_under(x, y) is .Some(r) { if r.filter == GROUP { l.on(LabMsg.Lib { m: .RowMenu { id: r.group } }) }; return }
+    if l.filter == PROJECTS { if l.skimming && l.skim > 0 { l.on(LabMsg.Lib { m: .RowMenu { id: l.skim } }) }; return }
+    let at = if l.loupe.open { if l.loupe_spot() is .Some(s) { s.at } else { NOWHERE } } else { l.over }
+    let (w, h) = l.viewer()
+    let left = l.viewer_x()
+    if !l.grid && !l.comparing() && x >= left && x < left + w && y > TOOLBAR_H && y < TOOLBAR_H + h { at = l.focus }
+    if at < l.photos.len() { l.on(LabMsg.Lib { m: .PhotoMenu { at } }) }
+}

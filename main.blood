@@ -47,7 +47,7 @@ pub enum Phase { Idle, Pairing, StartingWifi, JoiningWifi, Reading, Ready, Leavi
 pub enum Msg {
     Tick, Connect, Disconnect, Toggle { at: u64 }, SelectNew, SelectNone
     PickFormat { ix: u64 }, Import, Cancel, Reveal, PrevPage, NextPage
-    Quit, Tab { ix: u64 }, Lab { m: LabMsg }, LabTick, RevealLab, DevelopFresh, Help, NameLook { text: str }, Resize { w: f32, h: f32, scale: f32 }
+    Quit, Tab { ix: u64 }, Lab { m: LabMsg }, LabTick, RevealLab, DevelopFresh, Settle, IntoMenu, Help, NameLook { text: str }, Resize { w: f32, h: f32, scale: f32 }
 }
 
 @derive(Copy, Eq)
@@ -91,6 +91,7 @@ pub struct App {
     in_lab: bool = false
     help: bool = false // the keyboard shortcuts are up
     fresh: Vec<str> = [] // copied in the last import, to open in the Film Lab
+    into: u64 = 0 // the project imports go into
     lab: Lab
 }
 
@@ -240,7 +241,7 @@ fn App.selected(a: App) -> u64 {
     n
 }
 
-fn App.step_jobs(mut a: App) needs { Cam, std.sys.Fs } {
+fn App.step_jobs(mut a: App) needs { Cam, Dark, std.sys.Fs } {
     if a.active_jobs() == 0 { return }
     let running: u64 = 0
     let now: u64 = 0
@@ -284,7 +285,7 @@ fn App.step_jobs(mut a: App) needs { Cam, std.sys.Fs } {
     if a.active_jobs() == 0 { a.finish_jobs() }
 }
 
-fn App.finish_jobs(mut a: App) needs { Cam, std.sys.Fs } {
+fn App.finish_jobs(mut a: App) needs { Cam, Dark, std.sys.Fs } {
     let bad: Set<u64> = Set.new()
     let here: u64 = 0
     a.fresh.clear()
@@ -298,6 +299,7 @@ fn App.finish_jobs(mut a: App) needs { Cam, std.sys.Fs } {
         if j.skipped { here += 1 }
     }
     a.refresh_saved()
+    if a.into > 0 && !a.fresh.is_empty() { a.lab.open(); a.lab.adopt(a.into, a.fresh) }
     for j in a.jobs { if !bad.contains(j.shot) { a.shots[j.shot].selected = false } }
     let done = a.count_jobs(.Done) - here
     let failed = a.count_jobs(.Failed)
@@ -353,7 +355,7 @@ fn App.step_usb(mut a: App) needs { Cam } {
     }
 }
 
-fn App.step_connection(mut a: App) needs { Cam, std.sys.Fs } {
+fn App.step_connection(mut a: App) needs { Cam, Dark, std.sys.Fs } {
     match a.phase {
         .Pairing => {
             let st = Cam.ble_state()
@@ -405,8 +407,10 @@ fn App.on(mut a: App, msg: Msg) needs { Cam, Dark, std.sys.Fs } {
         .Help => { a.help = !a.help; a.lab.loupe.covered = a.help }
         .Tab { ix } => { a.in_lab = ix == 1; if a.in_lab { a.lab.open() } else { a.lab.save() } }
         .Lab { m } => a.lab.on(m)
-        .NameLook { text } => a.lab.rename(text)
+        .NameLook { text } => a.lab.typed(text)
         .LabTick => a.lab.loupe.tick()
+        .Settle => {}
+        .IntoMenu => { a.lab.open(); a.into = a.lab.pick_project(a.into) }
         .Quit => {
             // Work in progress gets a chance to finish; asking twice means now.
             if a.leaving || (a.lab.batch.is_empty() && a.active_jobs() == 0) { a.quit = true; return }
@@ -544,8 +548,8 @@ fn draw_library(a: App, mut v: ui.View<Msg>) {
         } else {
             small_button(mut v, "Select new", total == 0, Msg.SelectNew)
             small_button(mut v, "Select none", picked == 0, Msg.SelectNone)
-            if !a.problem.is_empty() { v.text_box("problem", a.problem, .Hug, .Hug, text_style(mut v, 11.0, ui.FACE_MEDIUM, AMBER)) }
-            v.text_box("note", if picked > 0 { "$picked selected" } else { a.note }, .Fill, .Hug, dim)
+            if !a.problem.is_empty() { v.text_box("problem", a.problem, .Fill, .Hug, text_style(mut v, 11.0, ui.FACE_MEDIUM, AMBER)) }
+            else { v.text_box("note", if picked > 0 { "$picked selected" } else { a.note }, .Fill, .Hug, dim) }
             if a.pages() > 1 {
                 let here = a.page + 1
                 let pages = a.pages()
@@ -553,7 +557,9 @@ fn draw_library(a: App, mut v: ui.View<Msg>) {
                 v.text_box("page", "$here of $pages", .Hug, .Hug, dim)
                 small_button(mut v, "Older", here == pages, Msg.NextPage)
             }
-            if !a.fresh.is_empty() { small_button(mut v, "Open in Film Lab", false, Msg.DevelopFresh) }
+            if !a.fresh.is_empty() && a.problem.is_empty() { small_button(mut v, "Open in Film Lab", false, Msg.DevelopFresh) }
+            v.text_box("into", "Into", .Hug, .Hug, dim)
+            small_button(mut v, ui.tokens.fit(a.lab.project_name(a.into), 23, .Right), false, Msg.IntoMenu)
             v.text_box("copy", "Copy", .Hug, .Hug, dim)
             choices(mut v, "format", ["RAW + JPEG", "JPEG", "RAW"], match a.format { .Both => 0u64, .Jpeg => 1u64, .Raw => 2u64 }, 252.0, |ix| Msg.PickFormat { ix })
         }
@@ -708,7 +714,7 @@ fn librarytest(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut step: u64
     r.invalidate(ui.app.MAIN)
 }
 
-/// GR_LABTEST walks the Film Lab with the photos already on this Mac and saves a picture of each step.
+/// GR_LABTEST walks the Film Lab with five photos or more in /tmp/gr-roll and saves a picture of each step.
 fn labtest(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut step: u64) needs { Cam, Dark, std.sys.Fs, ui.WindowHost } {
     if step == 0 { a.on(Msg.Tab { ix: 1 }); step = 1; return }
     if step >= 60 { filmtest(mut r, mut a, mut step); return }
@@ -794,13 +800,19 @@ fn turn(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, small: bool) -> bool
             sh.every("tick", std.time.millis(100), Msg.Tick)
         },
         |_w, a, mut v| draw(a, mut v),
-        |mut a, move m, mut _c| a.on(m),
+        |mut a, move m, mut c| {
+            a.on(m)
+            // A field appears on the next draw, so asking for the keyboard has to outlast this turn.
+            if a.lab.want_focus > 0 { a.lab.want_focus -= 1; if a.lab.want_focus == 0 { c.focus(a.lab.field_id()) } else { c.after(std.time.millis(12), Msg.Settle) } }
+        },
     )
 }
 
 /// The work between turns: finished pictures go up to the window.
 fn after_turn(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut pixels: Vec<u8>) needs { Cam, Dark, std.sys.Fs, ui.WindowHost } {
     upload_thumbs(mut r, mut a, mut pixels)
+    let click = Dark.right_click()
+    if click > 0 && a.in_lab && !a.help { a.lab.right_clicked((click >> 32).to_f64().to_f32(), (click & 0xffffffff).to_f64().to_f32()); r.invalidate(ui.app.MAIN) }
     if a.in_lab {
         let changed = false
         r.with_window(ui.app.MAIN, |mut sh| { changed = a.lab.pump(mut sh, mut pixels) })
@@ -820,8 +832,10 @@ pub fn main() -> u8 {
         let _ = std.sys.Fs.make_dir_all(a.cache) ?? ()
         let test_mode = Cam.is_autotest() == 1
         let step: u64 = if Cam.is_labtest() == 3 { 60 } else if Cam.is_labtest() == 2 { 30 } else { 0 }
-        if step >= 30 { a.lab.root = "/tmp/gr-roll"; a.on(Msg.Tab { ix: 1 }) }
+        if Cam.is_labtest() > 0 && Cam.is_labtest() < 4 { a.lab.root = "/tmp/gr-roll" }
+        if step >= 30 { a.on(Msg.Tab { ix: 1 }) }
         if Cam.is_labtest() == 5 { a.lab.root = "/tmp/gr-loupe-roll"; a.lab.store = "/tmp/gr-loupe-state"; a.lab.out = "/tmp/gr-loupe-state/out" }
+        if Cam.is_labtest() == 7 { a.root = "/tmp/gr-shelf-roll"; a.lab.root = "/tmp/gr-shelf-roll"; a.lab.store = "/tmp/gr-shelf-state"; a.lab.out = "/tmp/gr-shelf-state/out" }
         if Cam.is_labtest() == 6 { a.root = "/tmp/gr-keys-roll"; a.lab.root = "/tmp/gr-keys-roll"; a.lab.store = "/tmp/gr-keys-state"; a.lab.out = "/tmp/gr-keys-state/out" }
         let pixels: Vec<u8> = Vec.filled(PIXELS, 0u8)
         let small = Cam.is_small() == 1
@@ -837,6 +851,7 @@ pub fn main() -> u8 {
             if test_mode { autotest(mut r, mut a, mut step) }
             if Cam.is_sizetest() == 1 { sizetest(mut r, mut a, mut step) }
             if Cam.is_labtest() == 5 { walk_loupe(mut r, mut a, mut pixels); break }
+            if Cam.is_labtest() == 7 { walk_shelf(mut r, mut a, mut pixels); break }
             if Cam.is_labtest() == 6 { walk_shortcuts(mut r, mut a, mut pixels); break }
             if Cam.is_labtest() == 4 { sheettest(mut r, mut a, mut step) } else if Cam.is_labtest() > 0 { labtest(mut r, mut a, mut step) }
         }

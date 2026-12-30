@@ -9,22 +9,29 @@ pub struct ShortcutGroup { title: str, keys: Vec<Shortcut> }
 fn plain(name: str, sign: str, key: ui.KeyIn) -> Shortcut { Shortcut { name: name.clone(), sign: sign.clone(), key: .Some(key) } }
 fn cmd(name: str, sign: str, key: ui.KeyIn) -> Shortcut { Shortcut { name: name.clone(), sign: sign.clone(), key: .Some(key), mods: ui.Mods { cmd: true } } }
 
-/// Three columns of groups. A test presses each one, so the panel can't promise a key that does nothing.
+fn shifted(name: str, sign: str, key: ui.KeyIn, cmd: bool) -> Shortcut { Shortcut { name: name.clone(), sign: sign.clone(), key: .Some(key), mods: ui.Mods { cmd, shift: true } } }
+
+/// Four columns of groups. A test presses each one, so the panel can't promise a key that does nothing.
 pub fn shortcut_columns() -> Vec<Vec<ShortcutGroup>> {
     let photos: Vec<Shortcut> = [
-        plain("Previous photo", "←", .Left), plain("Next photo", "→", .Right)
+        plain("Previous photo", "←", .Left), plain("Next photo", "→", .Right), shifted("Select more", "⇧ →", .Right, false)
         plain("Row above in grid", "↑", .Up), plain("Row below in grid", "↓", .Down), plain("Open from grid", "↩", .Enter)
-        plain("Favourite", ".", .Char { ch: '.' }), plain("Remove", "⌫", .Backspace), cmd("Select all", "⌘ A", .Char { ch: 'a' })
+        cmd("Select all", "⌘ A", .Char { ch: 'a' }), plain("Remove", "⌫", .Backspace)
+    ]
+    let stacks: Vec<Shortcut> = [cmd("Stack", "⌘ K", .Char { ch: 'k' }), shifted("Unstack", "⇧ ⌘ K", .Char { ch: 'k' }, true), cmd("Choose the pick", "⌘ \\", .Char { ch: '\\' })]
+    let rating: Vec<Shortcut> = [
+        plain("1 to 5 stars", "1 – 5", .Char { ch: '5' }), plain("No rating", "0", .Char { ch: '0' }), plain("Reject", "9", .Char { ch: '9' })
+        plain("One star more", "+", .Char { ch: '+' }), plain("One star fewer", "−", .Char { ch: '-' }), plain("Favourite", ".", .Char { ch: '.' })
+    ]
+    let library: Vec<Shortcut> = [
+        cmd("New project", "⌘ N", .Char { ch: 'n' }), cmd("New album", "⌘ L", .Char { ch: 'l' }), cmd("Search", "⌘ F", .Char { ch: 'f' })
+        plain("Keywords", "K", .Char { ch: 'k' }), plain("Library or Films", "W", .Char { ch: 'w' })
     ]
     let view: Vec<Shortcut> = [
-        plain("Grid", "G", .Char { ch: 'g' }), plain("Original", "B", .Char { ch: 'b' })
-        plain("Actual size", "Z", .Char { ch: 'z' }), plain("Full view", "F", .Char { ch: 'f' })
+        plain("Grid", "G", .Char { ch: 'g' }), plain("Change layout", "V", .Char { ch: 'v' }), plain("Side panels", "I", .Char { ch: 'i' }), plain("Compare", "O", .Char { ch: 'o' })
+        plain("Original", "B", .Char { ch: 'b' }), plain("Actual size", "Z", .Char { ch: 'z' }), plain("Full view", "F", .Char { ch: 'f' })
     ]
-    let edit: Vec<Shortcut> = [
-        plain("Crop", "C", .Char { ch: 'c' }), cmd("Undo", "⌘ Z", .Char { ch: 'z' })
-        Shortcut { name: "Redo", sign: "⇧ ⌘ Z", key: .Some(.Char { ch: 'z' }), mods: ui.Mods { cmd: true, shift: true } }
-        cmd("Export", "⌘ E", .Char { ch: 'e' })
-    ]
+    let edit: Vec<Shortcut> = [plain("Crop", "C", .Char { ch: 'c' }), cmd("Undo", "⌘ Z", .Char { ch: 'z' }), shifted("Redo", "⇧ ⌘ Z", .Char { ch: 'z' }, true), cmd("Export", "⌘ E", .Char { ch: 'e' })]
     let loupe: Vec<Shortcut> = [
         plain("Loupe", "`", .Char { ch: '`' }), plain("Zoom in", "+", .Char { ch: '+' }), plain("Zoom out", "−", .Char { ch: '-' })
         plain("Larger lens", "]", .Char { ch: ']' }), plain("Smaller lens", "[", .Char { ch: '[' })
@@ -34,13 +41,14 @@ pub fn shortcut_columns() -> Vec<Vec<ShortcutGroup>> {
         plain("Keyboard shortcuts", "?", .Char { ch: '?' }), Shortcut { name: "Quit", sign: "⌘ Q", key: .None }
     ]
     [
-        [ShortcutGroup { title: "Photos", keys: photos }]
+        [ShortcutGroup { title: "Photos", keys: photos }, ShortcutGroup { title: "Stacks", keys: stacks }]
+        [ShortcutGroup { title: "Rating", keys: rating }, ShortcutGroup { title: "Library", keys: library }]
         [ShortcutGroup { title: "View", keys: view }, ShortcutGroup { title: "Edit", keys: edit }]
         [ShortcutGroup { title: "Loupe", keys: loupe }, ShortcutGroup { title: "GR Transfer", keys: app }]
     ]
 }
 
-const SHORTCUT_COL: f32 = 236.0
+const SHORTCUT_COL: f32 = 206.0
 
 /// ? opens it; ?, Esc or a click anywhere closes it. While it is up the backdrop keeps every other key from the app.
 /// Call it last in a stack that fills the window.
@@ -62,7 +70,7 @@ pub fn draw_shortcuts(open: bool, mut v: ui.View<Msg>) {
         help_key(mut v)
         v.key(.Escape, ui.Mods {}, Msg.Help)
         v.col("mid", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
-            v.row("panel", ui.Box { w: .Hug, h: .Hug, gap: 40.0, pad: ui.Insets.xy(32.0, 26.0), style: panel }) { mut v =>
+            v.row("panel", ui.Box { w: .Hug, h: .Hug, gap: 34.0, pad: ui.Insets.xy(30.0, 26.0), style: panel }) { mut v =>
                 let columns = shortcut_columns()
                 for c in 0..columns.len() {
                     v.col("c$c", ui.Box { w: .Fixed(SHORTCUT_COL), h: .Hug, gap: 20.0 }) { mut v =>

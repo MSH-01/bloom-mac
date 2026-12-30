@@ -45,7 +45,7 @@ fn tool(mut v: ui.View<Msg>, symbol: str, label: str, on: bool, off: bool, msg: 
     let ink = if off { 0x5c5c5cu32 } else if on { WHITE } else { 0xc4c4c4u32 }
     let base = v.style(ui.Style { radius: 6.0, bg: .Some(if on { rgb(0x1f1f1f) } else { ui.Color.clear() }) })
     let name = v.style(ui.Style { font: ui.Font.aligned(10.0, ui.FACE_REGULAR, .Center), color: .Some(rgb(ink)) })
-    v.stack(label, ui.Box { w: .Fixed(50.0), h: .Fixed(44.0), style: base }) { mut v =>
+    v.stack(label, ui.Box { w: .Fixed(if label.len() > 9 { 60.0 } else { 50.0 }), h: .Fixed(44.0), style: base }) { mut v =>
         v.col("c", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 2.0 }) { mut v =>
             v.system_symbol("s", symbol, 20.0, 15.0, 1u8, .Color { color: rgb(ink) })
             v.text_box("n", label, .Hug, .Hug, name)
