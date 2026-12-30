@@ -47,7 +47,7 @@ pub enum Phase { Idle, Pairing, StartingWifi, JoiningWifi, Reading, Ready, Leavi
 pub enum Msg {
     Tick, Connect, Disconnect, Toggle { at: u64 }, SelectNew, SelectNone
     PickFormat { ix: u64 }, Import, Cancel, Reveal, PrevPage, NextPage
-    Quit, Tab { ix: u64 }, Lab { m: LabMsg }, LabTick, RevealLab, DevelopFresh, NameLook { text: str }, Resize { w: f32, h: f32, scale: f32 }
+    Quit, Tab { ix: u64 }, Lab { m: LabMsg }, LabTick, RevealLab, DevelopFresh, Help, NameLook { text: str }, Resize { w: f32, h: f32, scale: f32 }
 }
 
 @derive(Copy, Eq)
@@ -89,6 +89,7 @@ pub struct App {
     leaving: bool = false
     quit: bool = false
     in_lab: bool = false
+    help: bool = false // the keyboard shortcuts are up
     fresh: Vec<str> = [] // copied in the last import, to open in the Film Lab
     lab: Lab
 }
@@ -401,6 +402,7 @@ fn App.clear_wifi_previews(a: App) needs { std.sys.Fs } {
 
 fn App.on(mut a: App, msg: Msg) needs { Cam, Dark, std.sys.Fs } {
     match msg {
+        .Help => a.help = !a.help
         .Tab { ix } => { a.in_lab = ix == 1; if a.in_lab { a.lab.open() } else { a.lab.save() } }
         .Lab { m } => a.lab.on(m)
         .NameLook { text } => a.lab.rename(text)
@@ -562,22 +564,26 @@ fn draw(a: App, mut v: ui.View<Msg>) {
     v.key(.Char { ch: '1' }, ui.Mods { cmd: true }, Msg.Tab { ix: 0 })
     v.key(.Char { ch: '2' }, ui.Mods { cmd: true }, Msg.Tab { ix: 1 })
     let bg = fill(mut v, VIEWER)
-    v.col("root", ui.Box { h: .Fill, style: bg }) { mut v =>
-        if a.in_lab { draw_lab(a.lab, mut v); return }
-        let ready = a.phase == .Ready
-        let n = a.shots.len()
-        let b = a.battery
-        let picked = a.selected()
-        let note = if !ready { "" } else if a.usb { "$n shots, USB" } else if b >= 0 { "$n shots, battery $b%" } else { "$n shots" }
-        toolbar(mut v, false, if ready { a.model } else { "" }, note, |mut _v| ()) { mut v =>
-            if ready {
-                tool(mut v, "folder", "In Finder", false, false, Msg.Reveal)
-                if !a.usb { tool(mut v, "wifi.slash", "Disconnect", false, false, Msg.Disconnect) }
-                v.spacer("gap", .Fixed(8.0), .Fixed(1.0))
-                main_button(mut v, if picked == 0 { "Import" } else { "Import $picked" }, picked == 0 || a.active_jobs() > 0, Msg.Import)
+    v.stack("window", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.col("root", ui.Box { h: .Fill, style: bg }) { mut v =>
+            if a.in_lab { draw_lab(a.lab, mut v); return }
+            let ready = a.phase == .Ready
+            let n = a.shots.len()
+            let b = a.battery
+            let picked = a.selected()
+            let note = if !ready { "" } else if a.usb { "$n shots, USB" } else if b >= 0 { "$n shots, battery $b%" } else { "$n shots" }
+            toolbar(mut v, false, if ready { a.model } else { "" }, note, |mut _v| ()) { mut v =>
+                if ready {
+                    tool(mut v, "folder", "In Finder", false, false, Msg.Reveal)
+                    if !a.usb { tool(mut v, "wifi.slash", "Disconnect", false, false, Msg.Disconnect) }
+                    v.spacer("gap", .Fixed(8.0), .Fixed(1.0))
+                    main_button(mut v, if picked == 0 { "Import" } else { "Import $picked" }, picked == 0 || a.active_jobs() > 0, Msg.Import)
+                }
             }
+            if ready { draw_library(a, mut v) } else { draw_welcome(a, mut v) }
         }
-        if ready { draw_library(a, mut v) } else { draw_welcome(a, mut v) }
+        // While a look's name is being typed, ? is just a character.
+        if !(a.in_lab && a.lab.naming) { draw_shortcuts(a.help, mut v) }
     }
 }
 
@@ -816,6 +822,7 @@ pub fn main() -> u8 {
         let step: u64 = if Cam.is_labtest() == 3 { 60 } else if Cam.is_labtest() == 2 { 30 } else { 0 }
         if step >= 30 { a.lab.root = "/tmp/gr-roll"; a.on(Msg.Tab { ix: 1 }) }
         if Cam.is_labtest() == 5 { a.lab.root = "/tmp/gr-loupe-roll"; a.lab.store = "/tmp/gr-loupe-state"; a.lab.out = "/tmp/gr-loupe-state/out" }
+        if Cam.is_labtest() == 6 { a.root = "/tmp/gr-keys-roll"; a.lab.root = "/tmp/gr-keys-roll"; a.lab.store = "/tmp/gr-keys-state"; a.lab.out = "/tmp/gr-keys-state/out" }
         let pixels: Vec<u8> = Vec.filled(PIXELS, 0u8)
         let small = Cam.is_small() == 1
         let menu_done = false
@@ -830,6 +837,7 @@ pub fn main() -> u8 {
             if test_mode { autotest(mut r, mut a, mut step) }
             if Cam.is_sizetest() == 1 { sizetest(mut r, mut a, mut step) }
             if Cam.is_labtest() == 5 { walk_loupe(mut r, mut a, mut pixels); break }
+            if Cam.is_labtest() == 6 { walk_shortcuts(mut r, mut a, mut pixels); break }
             if Cam.is_labtest() == 4 { sheettest(mut r, mut a, mut step) } else if Cam.is_labtest() > 0 { labtest(mut r, mut a, mut step) }
         }
         a.lab.save()

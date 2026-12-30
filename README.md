@@ -12,6 +12,7 @@ Written in [Blood](https://blood-lang.org), with Objective-C for macOS services 
                              # GR_LABTEST=library does the same for the library, on copies in /tmp/gr-roll
                              # tools/sheet_roll.sh PHOTOS..., then GR_LABTEST=sheets, does it for film borders and contact sheets
                              # GR_LABTEST=loupe walks the Loupe over /tmp/gr-loupe-roll, saves /tmp/gr-loupe-shots and logs timings
+                             # GR_LABTEST=shortcuts does the same for the ? panel, with /tmp/gr-keys-roll and /tmp/gr-keys-shots
 
 ## Film Lab
 
@@ -42,6 +43,8 @@ All, Favourites, Edited or Removed, and see everything in the grid. Marks and lo
 Loupe: press the backtick key (or click Loupe) and a lens follows the pointer over the viewer, filmstrip and grid, showing
 real pixels with the photo's film, crop and straightening. Scroll or `+` and `-` for 50 to 400%, `[` and `]` for the lens size,
 Esc to close. Move to a slider and the lens stays on its spot, so you can watch the grain while you adjust it.
+
+Press `?` for a panel of every keyboard shortcut; `?`, Esc or a click closes it.
 
 Keys: arrows change photo, `.` favourite, Delete remove, G grid, C crop, B original, Z actual size, F full view, Cmd-A select all, Cmd-Z undo, Cmd-E export,
 Cmd-1 and Cmd-2 switch halves. Double-click a control's name to reset it.

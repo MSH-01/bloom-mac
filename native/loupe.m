@@ -199,7 +199,7 @@ void lab_test_press(const uint8_t *p, size_t n, uint32_t code) {
     NSString *k = [[NSString alloc] initWithBytes:p length:n encoding:NSUTF8StringEncoding];
     NSWindow *w = stage();
     for (NSNumber *t in @[ @(NSEventTypeKeyDown), @(NSEventTypeKeyUp) ])
-        [NSApp postEvent:[NSEvent keyEventWithType:t.unsignedIntegerValue location:NSZeroPoint modifierFlags:0 timestamp:NSProcessInfo.processInfo.systemUptime
+        [NSApp postEvent:[NSEvent keyEventWithType:t.unsignedIntegerValue location:NSZeroPoint modifierFlags:[k isEqualToString:@"?"] ? NSEventModifierFlagShift : 0 timestamp:NSProcessInfo.processInfo.systemUptime
             windowNumber:w.windowNumber context:nil characters:k charactersIgnoringModifiers:k isARepeat:NO keyCode:code] atStart:NO];
 }
 uint64_t lab_test_us(void) { return (uint64_t)(CACurrentMediaTime() * 1e6); }
