@@ -1,0 +1,128 @@
+/// The light table on screen.
+namespace gr_transfer
+
+const TABLE_DARK: u32 = 0x1e1e1e
+const GUIDE: u32 = 0xf2c230
+
+fn table_msg(m: TableMsg) -> Msg { lib_msg(.Table { m }) }
+
+/// Puts a box anywhere on the table, past its edges as well: the toolkit pins it by the far corner, which can only be on screen.
+fn pin(mut v: ui.View<Msg>, key: str, x: f32, y: f32, w: f32, h: f32, style: ui.StyleId) {
+    if x + w < 0.5 || y + h < 0.5 { return }
+    v.col(key, ui.Box { w: .Fixed(x + w), h: .Fixed(y + h), align: .End, justify: .End }) { mut v => v.stack("p", ui.Box { w: .Fixed(w), h: .Fixed(h), style }) { mut _v => () } }
+}
+
+pub fn draw_table(l: Lab, mut v: ui.View<Msg>) {
+    let g = l.table_group() ?? return
+    let white = l.shelf.groups[g].paper == 1
+    let (width, height) = l.viewer_in(v.vp().w, v.vp().h)
+    let bg = v.style(ui.Style { bg: .Some(rgb(if white { WHITE } else { TABLE_DARK })), clip_children: true })
+    let which = l.picked()
+    let none = v.style(ui.Style {})
+    let wait = v.style(ui.Style { bg: .Some(rgb(if white { 0xdedede } else { 0x303030 })) })
+    let ring = v.style(ui.Style { border_w: 2.0, border: .Some(rgb(0x4a90e2)) })
+    let knob = v.style(ui.Style { bg: .Some(rgb(WHITE)), border_w: 1.0, border: .Some(rgb(0x2d6cb8)), radius: 2.0 })
+    let guide = fill(mut v, GUIDE)
+    let band = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x4a90e2, 0.16)), border_w: 1.0, border: .Some(ui.Color.from_rgb(0x4a90e2, 0.9)) })
+    v.stack("table", ui.Box { h: .Fill, style: bg }) { mut v =>
+        v.stack("photos", ui.Box { h: .Fill }) { mut v =>
+            for i in 0..l.shelf.groups[g].lays.len() {
+                let lay = l.shelf.groups[g].lays[i]
+                if l.photo_at(lay.path).is_none() { continue }
+                let a = l.area(lay)
+                if !l.on_view(a) { continue }
+                let (x, y) = l.to_screen(a.x, a.y)
+                let w = std.num.max((a.w * l.table_zoom).to_f32(), 1.0f32)
+                let h = std.num.max((a.h * l.table_zoom).to_f32(), 1.0f32)
+                let at = l.prints.find_index { p => p.path == lay.path }
+                let ready = if at is .Some(k) { !l.prints[k].tile.image.is_none() } else { false }
+                v.col(lay.path, ui.Box { w: .Fixed(std.num.max(x + w, 0.5f32)), h: .Fixed(std.num.max(y + h, 0.5f32)), align: .End, justify: .End }) { mut v =>
+                    v.stack("p", ui.Box { w: .Fixed(w), h: .Fixed(h), style: if ready { none } else { wait } }) { mut v =>
+                        if at is .Some(k) { if ready { v.image("i", ui.Size { w, h }, l.prints[k].tile.image) } }
+                        if which.contains(i) { v.stack("ring", ui.Box { w: .Fixed(w), h: .Fixed(h), style: ring }) { mut _v => () } }
+                    }
+                }
+            }
+        }
+        if l.laid() == 0 {
+            let ink = if white { 0x555555u32 } else { TEXT }
+            v.col("hint", ui.Box { h: .Fill, gap: 8.0, align: .Center, justify: .Center }) { mut v =>
+                v.text_box("a", "An empty light table", .Hug, .Hug, text_style(mut v, 17.0, ui.FACE_SEMIBOLD, ink))
+                v.text_box("b", if l.bare { "Click Place all to lay the photos out." } else { "Drag photos up from the filmstrip, or click Place all." }, .Hug, .Hug, text_style(mut v, 12.5, ui.FACE_REGULAR, if white { 0x777777 } else { SOFT }))
+            }
+        }
+        if l.tug.moved && l.tug.guide_x is .Some(m) { let (x, _) = l.to_screen(m, 0.0); pin(mut v, "gx", x - 0.5, 0.0, 1.0, height, guide) }
+        if l.tug.moved && l.tug.guide_y is .Some(m) { let (_, y) = l.to_screen(0.0, m); pin(mut v, "gy", 0.0, y - 0.5, width, 1.0, guide) }
+        if !(l.tug.kind == T_MOVE && l.tug.moved) && around(l.areas_of(which)) is .Some(a) {
+            for c in 0..4u64 { let (x, y) = l.to_screen(if c % 2 == 1 { a.x + a.w } else { a.x }, if c >= 2 { a.y + a.h } else { a.y }); pin(mut v, "knob$c", x - 4.5, y - 4.5, 9.0, 9.0, knob) }
+        }
+        if l.tug.kind == T_AREA && l.tug.moved { pin(mut v, "band", std.num.min(l.tug.x, l.tug.x0), std.num.min(l.tug.y, l.tug.y0), std.num.max(std.f32.abs(l.tug.x - l.tug.x0), 1.0f32), std.num.max(std.f32.abs(l.tug.y - l.tug.y0), 1.0f32), band) }
+        v.rect("hit", ui.Box { h: .Fill })
+        v.on_input(|move e| match e.kind {
+            .Down { button, clicks } => if button == .Left { .Send(table_msg(.Down { x: e.x, y: e.y, clicks, more: e.mods.cmd || e.mods.shift })) } else { .Take }
+            .Move => if l.carry.down { .Send(lib_msg(.Carry { x: e.x + e.rect.x, y: e.y + e.rect.y })) } else if l.tug.kind != T_NONE { .Send(table_msg(.Move { x: e.x, y: e.y, free: e.mods.cmd })) } else { .Pass }
+            .Up { .. } => if l.tug.kind != T_NONE { .Send(table_msg(.Up)) } else { .Pass }
+            .Cancel => .Send(table_msg(.Up))
+            .Wheel { dx, dy, .. } => .Send(table_msg(.Wheel { dx, dy, zoom: e.mods.cmd, x: e.x, y: e.y }))
+            _ => .Pass
+        })
+    }
+}
+
+/// The window while a light table is open: its own tools above, the album's photos below.
+fn draw_table_page(l: Lab, mut v: ui.View<Msg>) {
+    let g = l.table_group() ?? return
+    let all = l.photos.len()
+    let laid = l.laid()
+    let some = !l.picked().is_empty()
+    if !l.naming { table_keys(l, mut v) }
+    toolbar(mut v, true, l.shelf.groups[g].name, "$laid of $all on the table", |mut v| {
+        tool(mut v, "square.grid.2x2", "Grid", false, false, lab_msg(LabMsg.Grid))
+        tool(mut v, "arrow.uturn.backward", "Undo", false, l.undo.is_empty(), lab_msg(LabMsg.Undo))
+        tool(mut v, "arrow.uturn.forward", "Redo", false, l.redo.is_empty(), lab_msg(LabMsg.Redo))
+    }) { mut v =>
+        tool(mut v, "square.and.arrow.down.on.square", "Place all", false, laid == all, table_msg(.PlaceAll))
+        tool(mut v, "tray.and.arrow.down", "Put back", false, !some, table_msg(.Off))
+        tool(mut v, "rectangle.3.group", "Arrange", false, laid == 0, table_msg(.Menu))
+        tool(mut v, "circle.lefthalf.filled", "Backdrop", l.shelf.groups[g].paper == 1, false, table_msg(.Paper))
+        tool(mut v, "minus.magnifyingglass", "Smaller", false, false, table_msg(.Zoom { by: 0.8 }))
+        tool(mut v, "plus.magnifyingglass", "Larger", false, false, table_msg(.Zoom { by: 1.25 }))
+        tool(mut v, "arrow.up.left.and.down.right.magnifyingglass", "Show all", false, laid == 0, table_msg(.Fit))
+        v.spacer("gap", .Fixed(8.0), .Fixed(1.0))
+        main_button(mut v, "Export", laid == 0 || !l.batch.is_empty(), table_msg(.Export))
+    }
+    v.row("lab", ui.Box { h: .Fill }) { mut v =>
+        if l.panels { draw_films(l, mut v); hairline_v(mut v, "e1") }
+        draw_table(l, mut v)
+        if l.panels { hairline_v(mut v, "e2"); draw_adjust(l, mut v) }
+    }
+    hairline_h(mut v, "e3")
+    draw_status(l, mut v)
+    if l.bare { return }
+    hairline_h(mut v, "e4")
+    draw_filmstrip(l, mut v)
+}
+
+fn table_keys(l: Lab, mut v: ui.View<Msg>) {
+    library_keys(l, mut v)
+    let ways: Vec<(ui.KeyIn, f64, f64)> = [(ui.KeyIn.Left, -1.0, 0.0), (ui.KeyIn.Right, 1.0, 0.0), (ui.KeyIn.Up, 0.0, -1.0), (ui.KeyIn.Down, 0.0, 1.0)]
+    for (key, x, y) in ways {
+        v.key(key, ui.Mods {}, table_msg(.Nudge { dx: x, dy: y }))
+        v.key(key, ui.Mods { shift: true }, table_msg(.Nudge { dx: x * 10.0, dy: y * 10.0 }))
+    }
+    v.key(.Backspace, ui.Mods {}, table_msg(.Off))
+    v.key(.Delete, ui.Mods {}, table_msg(.Off))
+    v.key(.Char { ch: '+' }, ui.Mods { shift: true }, table_msg(.Zoom { by: 1.25 }))
+    v.key(.Char { ch: '+' }, ui.Mods {}, table_msg(.Zoom { by: 1.25 }))
+    v.key(.Char { ch: '=' }, ui.Mods {}, table_msg(.Zoom { by: 1.25 }))
+    v.key(.Char { ch: '-' }, ui.Mods {}, table_msg(.Zoom { by: 0.8 }))
+    v.key(.Char { ch: 'f' }, ui.Mods {}, table_msg(.Fit))
+    v.key(.Char { ch: '.' }, ui.Mods {}, lab_msg(LabMsg.Favourite))
+    v.key(.Char { ch: 'g' }, ui.Mods {}, lab_msg(LabMsg.Grid))
+    v.key(.Char { ch: 'a' }, ui.Mods { cmd: true }, lab_msg(LabMsg.MarkAll))
+    v.key(.Char { ch: 'e' }, ui.Mods { cmd: true }, table_msg(.Export))
+    v.key(.Char { ch: 'z' }, ui.Mods { cmd: true }, lab_msg(LabMsg.Undo))
+    v.key(.Char { ch: 'z' }, ui.Mods { cmd: true, shift: true }, lab_msg(LabMsg.Redo))
+    v.key(.Char { ch: 'Z' }, ui.Mods { cmd: true, shift: true }, lab_msg(LabMsg.Redo))
+    if l.hud_on() { v.key(.Escape, ui.Mods {}, lib_msg(.Hud { ix: l.hud })) }
+}

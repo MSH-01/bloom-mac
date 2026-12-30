@@ -21,6 +21,7 @@ test "every shortcut on the panel does something" {
             d.app.lab.grid = k.name.contains("grid")
             d.app.lab.loupe.open = group.title == "Loupe"
             d.app.lab.full = k.name == "Close or cancel"
+            if group.title == "Light table" { d.app.lab.shelf.groups.push(Group { id: 1, kind: TABLE, name: "T" }); d.app.lab.filter = GROUP; d.app.lab.group = 1 }
             let sh = ui.FakeShell {}
             let w = ui.Scene.open<Msg>(4096, 1360.0, 880.0)
             w.step_with(d, mut sh, ui.OutlineText {}, look)

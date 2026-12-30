@@ -16,7 +16,7 @@ fn Lab.add_rows(l: Lab, within: u64, depth: u64, mut out: Vec<SideRow>) {
         let g = l.shelf.groups[i]
         if g.within != within { continue }
         let folds = g.kind <= PROJECT && (l.shelf.groups.any { c => c.within == g.id })
-        let symbol = ["folder", "square.stack", "rectangle.on.rectangle", "gearshape"][g.kind]
+        let symbol = ["folder", "square.stack", "rectangle.on.rectangle", "gearshape", "rectangle.3.group"][g.kind]
         out.push(SideRow { label: g.name.clone(), symbol: symbol.clone(), depth, filter: GROUP, group: g.id, kind: g.kind, count: if i < l.sizes_of.len() { l.sizes_of[i] } else { 0 }, folds, open: g.open })
         if folds && g.open { l.add_rows(g.id, depth + 1, mut out) }
     }
@@ -72,7 +72,7 @@ pub fn Lab.row_under(l: Lab, x: f32, y: f32) -> Option<SideRow> {
 fn takes(l: Lab, r: SideRow) -> bool {
     if l.carry.row > 0 { return (r.filter == GROUP && l.can_move(l.carry.row, r.group)) || (r.root && l.can_move(l.carry.row, 0)) }
     if r.head { return false }
-    if r.filter == GROUP { return r.kind == PROJECT || r.kind == ALBUM }
+    if r.filter == GROUP { return r.kind == PROJECT || r.kind == ALBUM || r.kind == TABLE }
     r.filter == FAVOURITES || r.filter == REMOVED || r.filter == FIVE_STARS || r.filter == REJECTS
 }
 
@@ -185,6 +185,7 @@ fn draw_marks(l: Lab, mut v: ui.View<Msg>, i: u64, w: f32, h: f32) {
         v.col("no", ui.Box { w: .Fixed(w), h: .Fixed(h), align: .Center, justify: .Center, style: dim }) { mut v => v.system_symbol("x", "xmark", 26.0, 20.0, 2u8, .Color { color: rgb(0xe8e8e8) }) }
     }
     if p.fav { heart(mut v, w, h) }
+    if l.at_table() && l.is_laid(p.path) { v.row("laid", ui.Box { w: .Fixed(w), h: .Fixed(h), justify: .End, pad: ui.Insets.xy(5.0, 5.0) }) { mut v => v.system_symbol("s", "checkmark.circle.fill", 15.0, 12.0, 1u8, .Color { color: rgb(0x6aa9f0) }) } }
     if p.pile > 0 && p.pile_n > 0 {
         let n = p.pile_n
         let chip = v.style(ui.Style { radius: 3.0, bg: .Some(ui.Color.from_rgb(0x101010, 0.78)), border_w: 1.0, border: .Some(ui.Color.from_rgb(0xffffff, 0.28)) })
@@ -276,6 +277,7 @@ fn draw_status(l: Lab, mut v: ui.View<Msg>) {
         if calm && !decks {
             draw_stars(mut v, if all == 0 { 0 } else { l.photos[l.focus].stars }, all == 0)
             v.spacer("g", .Fixed(1.0), .Fixed(1.0))
+            if l.table_group().is_some() && !l.at_table() && all > 0 { small_button(mut v, "Light table", false, table_msg(.Back)) }
             if l.filter == REMOVED { small_button(mut v, "Move to Trash", all == 0, lab_msg(LabMsg.Trash)) } else {
                 lit_button(mut v, "Keywords", l.hud == HUD_WORDS, lib_msg(.Hud { ix: HUD_WORDS }))
                 lit_button(mut v, "Compare", l.comparing(), lib_msg(.Compare))
@@ -584,7 +586,7 @@ pub fn draw_floating(l: Lab, mut v: ui.View<Msg>) {
 fn library_keys(l: Lab, mut v: ui.View<Msg>) {
     let digits: Vec<(u32, i64)> = [('0', 0), ('1', 1), ('2', 2), ('3', 3), ('4', 4), ('5', 5), ('9', REJECTED)]
     for (ch, n) in digits { v.key(.Char { ch }, ui.Mods {}, lib_msg(.Stars { n })) }
-    if !l.loupe.open {
+    if !l.loupe.open && !l.at_table() {
         v.key(.Char { ch: '+' }, ui.Mods { shift: true }, lib_msg(.StarBy { by: 1 }))
         v.key(.Char { ch: '+' }, ui.Mods {}, lib_msg(.StarBy { by: 1 }))
         v.key(.Char { ch: '=' }, ui.Mods {}, lib_msg(.StarBy { by: 1 }))
@@ -599,8 +601,10 @@ fn library_keys(l: Lab, mut v: ui.View<Msg>) {
     v.key(.Char { ch: 'o' }, ui.Mods {}, lib_msg(.Compare))
     v.key(.Char { ch: 'i' }, ui.Mods {}, lib_msg(.Panels))
     v.key(.Char { ch: 'v' }, ui.Mods {}, lib_msg(.Layout))
-    v.key(.Left, ui.Mods { shift: true }, lib_msg(.StepMore { by: -1 }))
-    v.key(.Right, ui.Mods { shift: true }, lib_msg(.StepMore { by: 1 }))
+    if !l.at_table() {
+        v.key(.Left, ui.Mods { shift: true }, lib_msg(.StepMore { by: -1 }))
+        v.key(.Right, ui.Mods { shift: true }, lib_msg(.StepMore { by: 1 }))
+    }
 }
 
 /// Keys that work wherever you are in the library, even with nothing on show.

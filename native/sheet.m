@@ -357,7 +357,7 @@ static const double DPI = 300, A3_LONG = 420, A3_SHORT = 297, MARGIN = 11, TAIL 
     // Only the export queue touches these.
     Canvas paper, film;
     double left, top, height, gap; // of the strips on the paper, in pixels
-    BOOL laid;
+    BOOL laid, table; // a light table is one sheet of paper with photos anywhere on it
 } @end
 @implementation GRSheet
 - (void)dealloc { if (paper.c) CGContextRelease(paper.c); if (film.c) CGContextRelease(film.c); }
@@ -476,6 +476,40 @@ void lab_sheet_frame(uint32_t id, const uint8_t *path, size_t pn, const float *p
     });
 }
 
+// A light table: paper of this size, then photos where they lie, later ones over earlier. lab_sheet_save finishes it.
+uint32_t lab_table_begin(uint32_t w, uint32_t h, uint32_t white) {
+    uint32_t id = lab_job_new();
+    GRSheet *s = [GRSheet new];
+    s->table = YES; s->work = dispatch_group_create();
+    if (!sheets) sheets = [NSMutableDictionary new];
+    sheets[@(id)] = s;
+    dispatch_group_async(s->work, lab_queue(YES), ^{
+        s->paper = canvas(MIN(w, 12000), MIN(h, 12000), NO);
+        if (s->paper.data) memset(s->paper.data.mutableBytes, white ? 0xff : 0x1e, s->paper.data.length);
+    });
+    return id;
+}
+void lab_table_photo(uint32_t id, const uint8_t *path, size_t pn, const float *p, size_t n, const float *geo, size_t gn, int32_t x, int32_t y, uint32_t w, uint32_t h) {
+    GRSheet *s = sheets[@(id)];
+    if (!s) return;
+    NSString *file = str(path, pn);
+    NSData *params = lab_params(p, n), *shape = lab_shape(geo, gn);
+    dispatch_group_async(s->work, lab_queue(YES), ^{
+        @autoreleasepool {
+            if (!lab_job_wanted(id) || !s->paper.data) return;
+            uint32_t pw = 0, ph = 0;
+            NSData *d = lab_develop(file, MIN(8000, MAX(600, MAX(w, h))), params, shape, NO, NO, ^CGSize(CGSize own) { return CGSizeMake(w, h); }, &pw, &ph);
+            if (d) {
+                uint8_t *to = s->paper.data.mutableBytes; const uint8_t *from = d.bytes;
+                int left = MAX(0, x), right = MIN(s->paper.w, x + (int)pw);
+                for (int r = 0; r < (int)ph && right > left; r++) if (y + r >= 0 && y + r < s->paper.h)
+                    memcpy(to + ((size_t)(y + r) * s->paper.w + left) * 4, from + ((size_t)r * pw + left - x) * 4, (size_t)(right - left) * 4);
+            } else s->blank++;
+            s->done++;
+        }
+    });
+}
+
 void lab_sheet_save(uint32_t id, const uint8_t *dest, size_t dn) {
     GRSheet *s = sheets[@(id)];
     if (!s) return;
@@ -484,7 +518,7 @@ void lab_sheet_save(uint32_t id, const uint8_t *dest, size_t dn) {
         @autoreleasepool {
             BOOL ok = lab_job_wanted(id) && s->paper.data && s->blank < s->done;
             if (ok) {
-                ok = lab_write(s->paper.data, s->paper.w, s->paper.h, NO, nil, @"contact sheet", to, DPI);
+                ok = lab_write(s->paper.data, s->paper.w, s->paper.h, NO, nil, s->table ? @"light table" : @"contact sheet", to, DPI);
             }
             if (s->paper.c) CGContextRelease(s->paper.c);
             s->paper = (Canvas){ 0 };

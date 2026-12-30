@@ -36,6 +36,9 @@ pub fn shortcut_columns() -> Vec<Vec<ShortcutGroup>> {
         plain("Loupe", "`", .Char { ch: '`' }), plain("Zoom in", "+", .Char { ch: '+' }), plain("Zoom out", "−", .Char { ch: '-' })
         plain("Larger lens", "]", .Char { ch: ']' }), plain("Smaller lens", "[", .Char { ch: '[' })
     ]
+    let table: Vec<Shortcut> = [
+        plain("Move a little", "← → ↑ ↓", .Left), shifted("Move more", "⇧ →", .Right, false), plain("Put back", "⌫", .Backspace), plain("Show all", "F", .Char { ch: 'f' })
+    ]
     let app: Vec<Shortcut> = [
         cmd("Import", "⌘ 1", .Char { ch: '1' }), cmd("Film Lab", "⌘ 2", .Char { ch: '2' }), plain("Close or cancel", "esc", .Escape)
         plain("Keyboard shortcuts", "?", .Char { ch: '?' }), Shortcut { name: "Quit", sign: "⌘ Q", key: .None }
@@ -44,7 +47,7 @@ pub fn shortcut_columns() -> Vec<Vec<ShortcutGroup>> {
         [ShortcutGroup { title: "Photos", keys: photos }, ShortcutGroup { title: "Stacks", keys: stacks }]
         [ShortcutGroup { title: "Rating", keys: rating }, ShortcutGroup { title: "Library", keys: library }]
         [ShortcutGroup { title: "View", keys: view }, ShortcutGroup { title: "Edit", keys: edit }]
-        [ShortcutGroup { title: "Loupe", keys: loupe }, ShortcutGroup { title: "GR Transfer", keys: app }]
+        [ShortcutGroup { title: "Loupe", keys: loupe }, ShortcutGroup { title: "Light table", keys: table }, ShortcutGroup { title: "GR Transfer", keys: app }]
     ]
 }
 

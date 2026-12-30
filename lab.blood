@@ -14,6 +14,8 @@ extern service Dark {
     fn film_export(path: [u8], dest: [u8], film: [u8], p: [f32], geo: [f32], label: [u8], number: u32, format: u32, kind: u32) -> u32 = "lab_film_export"
     fn film_layout(w: f32, h: f32, format: i32, room_w: f32, room_h: f32, mut out: [f32]) -> i32 = "lab_film_layout"
     fn sheet_layout(plan: [u32], mut out: [f32]) -> i32 = "lab_sheet_layout"
+    fn table_begin(w: u32, h: u32, white: u32) -> u32 = "lab_table_begin"
+    fn table_photo(job: u32, path: [u8], params: [f32], shape: [f32], x: i32, y: i32, w: u32, h: u32) = "lab_table_photo"
     fn sheet_begin(plan: [u32]) -> u32 = "lab_sheet_begin"
     fn sheet_frame(job: u32, path: [u8], p: [f32], geo: [f32], label: [u8], number: u32, kind: u32) = "lab_sheet_frame"
     fn sheet_save(job: u32, dest: [u8]) = "lab_sheet_save"
@@ -87,7 +89,7 @@ pub struct Flag { path: str, fav: bool, gone: bool, tag: Tag }
 pub struct Undo { looks: Vec<SavedLook>, flags: Vec<Flag> = [], shelf: Option<Shelf> = .None }
 
 
-pub struct Batch { path: str, name: str, look: Look, size: u64, border: u64, req: u32 = 0, running: bool = false, cells: Vec<Cell> = [] }
+pub struct Batch { path: str, name: str, look: Look, size: u64, border: u64, req: u32 = 0, running: bool = false, cells: Vec<Cell> = [], wide: u32 = 0, high: u32 = 0, white: bool = false }
 
 pub struct Lab {
     ready: bool = false
@@ -215,6 +217,14 @@ pub struct Lab {
     gap: i64 = 0
     auto_from: Shelf = Shelf {}
     carry: Carry = Carry {}
+    table_open: bool = true // false while one photo of a light table is looked at by itself
+    table_idle: bool = true // nothing on the table is selected
+    table_x: f64 = 0.0 // the middle of the view, and its scale
+    table_y: f64 = 0.0
+    table_zoom: f64 = 1.0
+    tug: Tug = Tug {}
+    nudged: u64 = 0
+    prints: Vec<Print> = []
     over: u64 = NOWHERE // the photo under the pointer
 }
 
@@ -460,7 +470,7 @@ pub fn Lab.marked(l: Lab) -> u64 {
 pub fn Lab.busy(l: Lab) -> bool {
     if l.photos.is_empty() { return l.main_busy || !l.batch.is_empty() || !l.stale.is_empty() || l.unknown > 0 || l.covers_due() }
     l.main_dirty || l.main_busy || l.settle > 0 || l.resized > 0 || !l.batch.is_empty()
-        || l.tiles_due() || l.loupe_busy() || l.unknown > 0 || l.covers_due() || l.held_due()
+        || l.tiles_due() || l.loupe_busy() || l.unknown > 0 || l.covers_due() || l.held_due() || l.prints_busy()
 }
 
 fn Lab.on_strip(l: Lab, i: u64) -> bool {
@@ -775,6 +785,7 @@ pub fn Lab.on(mut l: Lab, m: LabMsg) needs { Dark, std.sys.Fs } {
         .Click { at, cmd, shift } => {
             l.editing = 0 // the next slider move may reach other photos, so it is a new step
             if at >= l.photos.len() { return }
+            l.table_idle = false
             if shift {
                 let lo = std.num.min(at, l.focus)
                 let hi = std.num.max(at, l.focus)
@@ -789,7 +800,8 @@ pub fn Lab.on(mut l: Lab, m: LabMsg) needs { Dark, std.sys.Fs } {
         }
         .MarkAll => {
             l.editing = 0
-            let all = l.marked() == l.photos.len()
+            let all = l.marked() == l.photos.len() && !(l.at_table() && l.table_idle)
+            l.table_idle = all
             for i in 0..l.photos.len() { l.photos[i].marked = !all || i == l.focus }
         }
         .Step { by } => {
@@ -1105,6 +1117,7 @@ pub fn Lab.pump(mut l: Lab, mut sh: ui.Window, mut pixels: Vec<u8>) -> bool need
     l.dropped.clear()
     if l.unknown > 0 { let left = l.unknown; l.learn_facts(); if l.unknown != left { changed = true } }
     if l.pump_pictures(mut sh, mut pixels) { changed = true }
+    if l.pump_prints(mut sh, mut pixels) { changed = true }
 
     if l.main_busy {
         l.main.state = .Loading
@@ -1767,7 +1780,7 @@ fn draw_nothing(l: Lab, mut v: ui.View<Msg>, hidden: bool) {
         else if l.filtering() { ("No photos match", "Try fewer words, or clear the filter.") }
         else if kind == SMART { ("Nothing matches yet", "Photos appear here by themselves once they fit the rules.") }
         else if kind == FOLDER { ("This folder is empty", "Drag projects and albums onto it in the list on the left.") }
-        else if kind == PROJECT || kind == ALBUM { ("Nothing here yet", "Choose Photos on the left, then drag some onto this name.") }
+        else if kind == PROJECT || kind == ALBUM || kind == TABLE { ("Nothing here yet", "Choose Photos on the left, then drag some onto this name.") }
         else {
             match l.filter {
                 1 => ("No favourites yet", "Select a photo and press the full stop key, or click Favourite.")
@@ -1825,6 +1838,7 @@ pub fn draw_lab(l: Lab, mut v: ui.View<Msg>) {
         if hidden { hairline_h(mut v, "e4"); draw_status(l, mut v) }
         return
     }
+    if l.at_table() { draw_table_page(l, mut v); return }
     if !l.naming { lab_keys(l, mut v) }
     let at = l.focus + 1
     let all = l.photos.len()

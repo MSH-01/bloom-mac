@@ -1,0 +1,535 @@
+/// The light table: a free surface where the photos of one album are laid out by hand, moved, resized and overlapped.
+/// Places are in units of the table, about a point each at 100%. Later ones lie on top.
+namespace gr_transfer
+
+/// Where a photo lies. Its height follows from its crop, so it is never stored.
+@derive(std.Json, Eq)
+pub struct Lay { path: str, x: f64 = 0.0, y: f64 = 0.0, w: f64 = 300.0 }
+
+@derive(Copy)
+pub enum TableMsg {
+    Down { x: f32, y: f32, clicks: u32, more: bool }, Move { x: f32, y: f32, free: bool }, Up, Wheel { dx: f32, dy: f32, zoom: bool, x: f32, y: f32 }
+    Nudge { dx: f64, dy: f64 }, Off, PlaceAll, Menu, Arrange { how: u64 }, Paper, Zoom { by: f64 }, Fit, Back, Export
+}
+
+const T_NONE: u64 = 0
+const T_MOVE: u64 = 1
+const T_SIZE: u64 = 2
+const T_AREA: u64 = 3
+
+/// A drag on the table in progress.
+pub struct Tug {
+    kind: u64 = 0, x0: f32 = 0.0, y0: f32 = 0.0, x: f32 = 0.0, y: f32 = 0.0, moved: bool = false, at: u64 = 0
+    keep_x: f64 = 0.0, keep_y: f64 = 0.0, grab_x: f64 = 0.0, grab_y: f64 = 0.0 // the corner that stays, and the one held
+    from: Vec<Lay> = [], guide_x: Option<f64> = .None, guide_y: Option<f64> = .None
+}
+
+@derive(Copy, Eq)
+pub struct Area { x: f64, y: f64, w: f64, h: f64 }
+fn Area.meets(a: Area, b: Area) -> bool { a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h }
+fn Area.holds(a: Area, x: f64, y: f64) -> bool { x >= a.x && x <= a.x + a.w && y >= a.y && y <= a.y + a.h }
+fn around(list: Vec<Area>) -> Option<Area> {
+    if list.is_empty() { return .None }
+    let a = list[0]
+    for b in list {
+        let x = std.f64.min(a.x, b.x)
+        let y = std.f64.min(a.y, b.y)
+        a = Area { x, y, w: std.f64.max(a.x + a.w, b.x + b.w) - x, h: std.f64.max(a.y + a.h, b.y + b.h) - y }
+    }
+    .Some(a)
+}
+
+/// The table on show, if the current album is one, whatever else covers it.
+pub fn Lab.table_group(l: Lab) -> Option<u64> {
+    if l.filter != GROUP { return .None }
+    let ix = l.group_at(l.group) ?? return .None
+    if l.shelf.groups[ix].kind == TABLE { .Some(ix) } else { .None }
+}
+pub fn Lab.at_table(l: Lab) -> bool { l.table_open && !l.grid && !l.full && !l.cropping && !l.exporting && !l.comparing() && !l.photos.is_empty() && l.table_group().is_some() }
+
+/// Width over height of a photo as it is cropped now.
+fn Lab.aspect(l: Lab, path: str) -> f64 {
+    let f = if l.looks.get_view(path) is .Some(k) { k.frame() } else { Frame {} }
+    let own = 1.5
+    if l.facts.get_view(path) is .Some(d) { if d.w > 0 && d.h > 0 { own = d.w.to_f64() / d.h.to_f64() } }
+    std.f64.clamp(own * f.w / std.f64.max(f.h, 0.01), 0.05, 20.0)
+}
+fn Lab.area(l: Lab, p: Lay) -> Area { Area { x: p.x, y: p.y, w: p.w, h: p.w / l.aspect(p.path) } }
+fn Lab.photo_at(l: Lab, path: str) -> Option<u64> { l.photos.find_index { p => p.path == path } }
+fn Lab.is_laid(l: Lab, path: str) -> bool { if l.table_group() is .Some(g) { l.shelf.groups[g].lays.any { p => p.path == path } } else { false } }
+/// How many of the photos on show lie on the table.
+fn Lab.laid(l: Lab) -> u64 { let n: u64 = 0; for p in l.photos { if l.is_laid(p.path) { n += 1 } }; n }
+
+/// The selected photos that lie on the table, as places in its list.
+fn Lab.picked(l: Lab) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let g = l.table_group() ?? return out
+    if l.table_idle { return out }
+    for i in 0..l.shelf.groups[g].lays.len() { if l.photo_at(l.shelf.groups[g].lays[i].path) is .Some(at) { if l.photos[at].marked { out.push(i) } } }
+    out
+}
+fn Lab.areas_of(l: Lab, which: Vec<u64>) -> Vec<Area> {
+    let out: Vec<Area> = []
+    if l.table_group() is .Some(g) { for i in which { out.push(l.area(l.shelf.groups[g].lays[i])) } }
+    out
+}
+
+// ------------------------------------------------------------------ Looking
+
+/// From the table to the window's picture area, and back.
+fn Lab.to_screen(l: Lab, x: f64, y: f64) -> (f32, f32) { let (w, h) = l.viewer(); (((x - l.table_x) * l.table_zoom).to_f32() + w / 2.0, ((y - l.table_y) * l.table_zoom).to_f32() + h / 2.0) }
+fn Lab.to_table(l: Lab, x: f32, y: f32) -> (f64, f64) { let (w, h) = l.viewer(); ((x - w / 2.0).to_f64() / l.table_zoom + l.table_x, (y - h / 2.0).to_f64() / l.table_zoom + l.table_y) }
+
+/// Brings everything on the table into view.
+fn Lab.fit_table(mut l: Lab) {
+    l.table_x = 0.0
+    l.table_y = 0.0
+    l.table_zoom = 1.0
+    let g = l.table_group() ?? return
+    let all: Vec<Area> = []
+    for p in l.shelf.groups[g].lays { all.push(l.area(p)) }
+    let a = around(all) ?? return
+    let (w, h) = l.viewer()
+    l.table_x = a.x + a.w / 2.0
+    l.table_y = a.y + a.h / 2.0
+    l.table_zoom = std.f64.clamp(std.f64.min((w - 70.0).to_f64() / std.f64.max(a.w, 1.0), (h - 70.0).to_f64() / std.f64.max(a.h, 1.0)), 0.05, 1.5)
+}
+
+fn Lab.zoom_table(mut l: Lab, by: f64, x: f32, y: f32) {
+    let (tx, ty) = l.to_table(x, y)
+    l.table_zoom = std.f64.clamp(l.table_zoom * by, 0.05, 6.0)
+    let (nx, ny) = l.to_table(x, y)
+    l.table_x += tx - nx
+    l.table_y += ty - ny
+}
+
+// ------------------------------------------------------------------ Lining up
+
+/// The nearest line that one of these edges could move to, as how far to move and where the line is.
+pub fn snap_to(edges: Vec<f64>, lines: Vec<f64>, reach: f64) -> Option<(f64, f64)> {
+    let best: Option<(f64, f64)> = .None
+    let near = reach
+    for e in edges { for m in lines { let d = std.f64.abs(m - e); if d < near { near = d; best = .Some((m - e, m)) } } }
+    best
+}
+
+/// Edges and middles of the photos that aren't being moved.
+fn Lab.lines(l: Lab, moving: Vec<u64>) -> (Vec<f64>, Vec<f64>) {
+    let xs: Vec<f64> = []
+    let ys: Vec<f64> = []
+    let g = l.table_group() ?? return (xs, ys)
+    for i in 0..l.shelf.groups[g].lays.len() {
+        if moving.contains(i) || l.photo_at(l.shelf.groups[g].lays[i].path).is_none() { continue }
+        let a = l.area(l.shelf.groups[g].lays[i])
+        xs.push(a.x); xs.push(a.x + a.w / 2.0); xs.push(a.x + a.w)
+        ys.push(a.y); ys.push(a.y + a.h / 2.0); ys.push(a.y + a.h)
+    }
+    (xs, ys)
+}
+
+/// Rows of one height each, as wide as each other, a small gap apart: places for photos of these shapes.
+pub fn tidy_rows(shapes: Vec<f64>, x: f64, y: f64, high: f64) -> Vec<Area> {
+    let gap = high * 0.06
+    let total = 0.0
+    for a in shapes { total += a }
+    // About as wide as three to two overall, but never narrower than the widest photo.
+    let wide = std.f64.sqrt(total * 1.5) * high
+    let out: Vec<Area> = []
+    let top = y
+    let from: u64 = 0
+    while from < shapes.len() {
+        let to = from
+        let sum = 0.0
+        while to < shapes.len() && (to == from || (sum + shapes[to] / 2.0) * high < wide) { sum += shapes[to]; to += 1 }
+        let gaps = gap * (to - from - 1).to_f64()
+        let h = if to == shapes.len() && sum * high + gaps < wide * 0.8 { high } else { (wide - gaps) / sum }
+        let left = x
+        for i in from..to { out.push(Area { x: left, y: top, w: shapes[i] * h, h }); left += shapes[i] * h + gap }
+        top += h + gap
+        from = to
+    }
+    out
+}
+
+/// Lays the album's photos out in rows, in the order they show in the filmstrip. Only the selected ones when there are several.
+fn Lab.tidy_table(mut l: Lab, every: bool) {
+    let g = l.table_group() ?? return
+    let some = l.picked()
+    let part = !every && some.len() > 1
+    let which: Vec<str> = []
+    for p in l.photos { if (part && p.marked && l.is_laid(p.path)) || (!part && (every || l.is_laid(p.path))) { which.push(p.path.clone()) } }
+    if which.is_empty() { return }
+    let at: Option<Area> = if part { around(l.areas_of(some)) } else { .None }
+    let x = if at is .Some(a) { a.x } else { 0.0 }
+    let y = if at is .Some(a) { a.y } else { 0.0 }
+    let shapes: Vec<f64> = []
+    let tall = 0.0
+    for p in which { shapes.push(l.aspect(p)) }
+    if part { for a in l.areas_of(some) { tall += a.h / some.len().to_f64() } } else { tall = 220.0 }
+    let rows = tidy_rows(shapes, x, y, tall)
+    for i in 0..which.len() {
+        let lay = Lay { path: which[i].clone(), x: rows[i].x, y: rows[i].y, w: rows[i].w }
+        if (l.shelf.groups[g].lays.find_index { p => p.path == which[i] }) is .Some(k) { l.shelf.groups[g].lays[k] = lay } else { l.shelf.groups[g].lays.push(lay) }
+    }
+}
+
+// ------------------------------------------------------------------ Putting on and taking off
+
+/// Lays the chosen photos where they were dropped, side by side around the pointer.
+fn Lab.lay_down(mut l: Lab, x: f32, y: f32) {
+    let g = l.table_group() ?? return
+    let photos = l.chosen()
+    if photos.is_empty() { return }
+    l.hold_shelf()
+    let w: f64 = 300.0
+    if !l.shelf.groups[g].lays.is_empty() { w = 0.0; for p in l.shelf.groups[g].lays { w += p.w }; w /= l.shelf.groups[g].lays.len().to_f64() }
+    let (cx, cy) = l.to_table(x, y)
+    let going = set_of(photos)
+    let kept: Vec<Lay> = []
+    for p in l.shelf.groups[g].lays { if !going.contains(p.path) { kept.push(p.clone()) } }
+    let cols: u64 = 1
+    while cols * cols < photos.len() { cols += 1 }
+    let rows = (photos.len() + cols - 1) / cols
+    let tall = 0.0
+    for p in photos { tall = std.f64.max(tall, w / l.aspect(p)) }
+    let gap = w * 0.06
+    for i in 0..photos.len() {
+        let col = (i % cols).to_f64() - cols.to_f64() / 2.0
+        let row = (i / cols).to_f64() - (rows - 1).to_f64() / 2.0
+        let h = w / l.aspect(photos[i])
+        kept.push(Lay { path: photos[i].clone(), x: cx + col * (w + gap) + gap / 2.0, y: cy + row * (tall + gap) - h / 2.0, w })
+    }
+    l.shelf.groups[g].lays = move kept
+    l.table_idle = false
+}
+
+/// Moves lays within the list, which is what lies over what.
+fn Lab.restack(mut l: Lab, which: Vec<u64>, front: bool) {
+    let g = l.table_group() ?? return
+    let held: Vec<Lay> = []
+    let rest: Vec<Lay> = []
+    for i in 0..l.shelf.groups[g].lays.len() { let p = l.shelf.groups[g].lays[i].clone(); if which.contains(i) { held.push(p) } else { rest.push(p) } }
+    let out = if front { rest.clone() } else { held.clone() }
+    for p in (if front { held } else { rest }) { out.push(p.clone()) }
+    l.shelf.groups[g].lays = move out
+}
+
+const HOWS: [str; 14] = ["Tidy into rows", "Align left edges", "Align centres", "Align right edges", "Align top edges", "Align middles", "Align bottom edges", "Space evenly across", "Space evenly down", "Same width", "Same height", "Bring to front", "Send to back", ""]
+
+fn Lab.arrange(mut l: Lab, how: u64) {
+    let g = l.table_group() ?? return
+    if how == 0 { if l.laid() == 0 { return }; l.hold_shelf(); l.tidy_table(false); if l.picked().len() < 2 { l.fit_table() }; return }
+    let which = l.picked()
+    if which.is_empty() { return }
+    l.hold_shelf()
+    if how == 11 || how == 12 { l.restack(which, how == 11); return }
+    let areas = l.areas_of(which)
+    let all = around(areas) ?? return
+    let lead = areas[areas.len() - 1]
+    if how == 7 || how == 8 {
+        // The outer two stay; the rest share the space between them.
+        let across = how == 7
+        let order: Vec<u64> = []
+        for i in 0..which.len() { order.push(i) }
+        let mids: Vec<i64> = []
+        for a in areas { mids.push(std.f64.round((if across { a.x + a.w / 2.0 } else { a.y + a.h / 2.0 }) * 100.0).to_i64()) }
+        order.sort_by { a, b => mids[a].cmp(mids[b]) }
+        if which.len() < 3 { return }
+        let used = 0.0
+        for a in areas { used += if across { a.w } else { a.h } }
+        let gap = ((if across { all.w } else { all.h }) - used) / (which.len() - 1).to_f64()
+        let at = if across { all.x } else { all.y }
+        for i in order { if across { l.shelf.groups[g].lays[which[i]].x = at; at += areas[i].w + gap } else { l.shelf.groups[g].lays[which[i]].y = at; at += areas[i].h + gap } }
+        return
+    }
+    for i in 0..which.len() {
+        let a = areas[i]
+        let k = which[i]
+        match how {
+            1 => l.shelf.groups[g].lays[k].x = all.x
+            2 => l.shelf.groups[g].lays[k].x = all.x + (all.w - a.w) / 2.0
+            3 => l.shelf.groups[g].lays[k].x = all.x + all.w - a.w
+            4 => l.shelf.groups[g].lays[k].y = all.y
+            5 => l.shelf.groups[g].lays[k].y = all.y + (all.h - a.h) / 2.0
+            6 => l.shelf.groups[g].lays[k].y = all.y + all.h - a.h
+            9 => l.shelf.groups[g].lays[k].w = lead.w
+            10 => l.shelf.groups[g].lays[k].w = lead.h * a.w / a.h
+            _ => {}
+        }
+    }
+}
+
+// ------------------------------------------------------------------ The pointer
+
+/// The photo on top at a point of the picture area.
+fn Lab.table_hit(l: Lab, x: f32, y: f32) -> Option<u64> {
+    let g = l.table_group() ?? return .None
+    let (tx, ty) = l.to_table(x, y)
+    let n = l.shelf.groups[g].lays.len()
+    for i in 0..n { let k = n - 1 - i; if l.area(l.shelf.groups[g].lays[k]).holds(tx, ty) { if l.photo_at(l.shelf.groups[g].lays[k].path) is .Some(at) { return .Some(at) } } }
+    .None
+}
+
+fn Lab.table_down(mut l: Lab, x: f32, y: f32, clicks: u32, more: bool) needs { Dark, std.sys.Fs } {
+    let g = l.table_group() ?? return
+    l.nudged = 0
+    l.tug = Tug { x0: x, y0: y, x, y }
+    let which = l.picked()
+    if around(l.areas_of(which)) is .Some(a) {
+        for c in 0..4u64 {
+            let right = c % 2 == 1
+            let low = c >= 2
+            let hx = if right { a.x + a.w } else { a.x }
+            let hy = if low { a.y + a.h } else { a.y }
+            let (sx, sy) = l.to_screen(hx, hy)
+            if std.f32.abs(sx - x) > 9.0 || std.f32.abs(sy - y) > 9.0 { continue }
+            l.tug.kind = T_SIZE
+            l.tug.grab_x = hx
+            l.tug.grab_y = hy
+            l.tug.keep_x = if right { a.x } else { a.x + a.w }
+            l.tug.keep_y = if low { a.y } else { a.y + a.h }
+            l.tug.from = l.shelf.groups[g].lays.clone()
+            return
+        }
+    }
+    if l.table_hit(x, y) is .Some(at) {
+        if clicks >= 2 && !more { l.on(LabMsg.Click { at, cmd: false, shift: false }); l.table_open = false; l.main_dirty = true; return }
+        if more { l.on(LabMsg.Click { at, cmd: true, shift: false }); return }
+        if !l.photos[at].marked || l.table_idle { l.on(LabMsg.Click { at, cmd: false, shift: false }) }
+        l.tug = Tug { kind: T_MOVE, x0: x, y0: y, x, y, at, from: l.shelf.groups[g].lays.clone() }
+        return
+    }
+    if !more { l.table_idle = true; for i in 0..l.photos.len() { l.photos[i].marked = i == l.focus } }
+    l.tug.kind = T_AREA
+}
+
+fn Lab.table_move(mut l: Lab, x: f32, y: f32, free: bool) {
+    if l.tug.kind == T_NONE { return }
+    let g = l.table_group() ?? return
+    l.tug.x = x
+    l.tug.y = y
+    if !l.tug.moved {
+        if std.f32.abs(x - l.tug.x0) + std.f32.abs(y - l.tug.y0) < 4.0 { return }
+        l.tug.moved = true
+        if l.tug.kind == T_MOVE { l.hold_shelf(); l.restack(l.picked(), true); l.tug.from = l.shelf.groups[g].lays.clone() }
+        if l.tug.kind == T_SIZE { l.hold_shelf() }
+    }
+    let dx = (x - l.tug.x0).to_f64() / l.table_zoom
+    let dy = (y - l.tug.y0).to_f64() / l.table_zoom
+    let reach = if free { 0.0 } else { 7.0 / l.table_zoom }
+    if l.tug.kind == T_AREA { l.pick_area(); return }
+    let which = l.picked()
+    if l.shelf.groups[g].lays.len() != l.tug.from.len() { l.tug = Tug {}; return }
+    let (xs, ys) = l.lines(which)
+    l.tug.guide_x = .None
+    l.tug.guide_y = .None
+    if l.tug.kind == T_MOVE {
+        let old: Vec<Area> = []
+        for i in which { old.push(l.area(l.tug.from[i])) }
+        let a = around(old) ?? return
+        if snap_to([a.x + dx, a.x + dx + a.w / 2.0, a.x + dx + a.w], xs, reach) is .Some(s) { dx += s.0; l.tug.guide_x = .Some(s.1) }
+        if snap_to([a.y + dy, a.y + dy + a.h / 2.0, a.y + dy + a.h], ys, reach) is .Some(s) { dy += s.0; l.tug.guide_y = .Some(s.1) }
+        for i in which { let was = l.tug.from[i].clone(); l.shelf.groups[g].lays[i].x = was.x + dx; l.shelf.groups[g].lays[i].y = was.y + dy }
+        return
+    }
+    // Resizing keeps the opposite corner still, and shapes never change.
+    let vx = l.tug.grab_x - l.tug.keep_x
+    let vy = l.tug.grab_y - l.tug.keep_y
+    let k = ((vx + dx) * vx + (vy + dy) * vy) / std.f64.max(vx * vx + vy * vy, 0.0001)
+    let sx = snap_to([l.tug.keep_x + vx * k], xs, reach)
+    let sy = snap_to([l.tug.keep_y + vy * k], ys, reach)
+    let by_x = if sx is .Some(s) { std.f64.abs(s.0) } else { 1.0e9 }
+    let by_y = if sy is .Some(s) { std.f64.abs(s.0) } else { 1.0e9 }
+    if by_x <= by_y { if sx is .Some(s) { if std.f64.abs(vx) > 1.0 { k = (s.1 - l.tug.keep_x) / vx; l.tug.guide_x = .Some(s.1) } } }
+    else if sy is .Some(s) { if std.f64.abs(vy) > 1.0 { k = (s.1 - l.tug.keep_y) / vy; l.tug.guide_y = .Some(s.1) } }
+    let least = 1.0e9
+    let most = 1.0
+    for i in which { least = std.f64.min(least, l.tug.from[i].w); most = std.f64.max(most, l.tug.from[i].w) }
+    k = std.f64.clamp(k, std.f64.min(30.0 / least, 1.0), std.f64.max(6000.0 / most, 1.0))
+    for i in which {
+        let was = l.tug.from[i].clone()
+        l.shelf.groups[g].lays[i].x = l.tug.keep_x + (was.x - l.tug.keep_x) * k
+        l.shelf.groups[g].lays[i].y = l.tug.keep_y + (was.y - l.tug.keep_y) * k
+        l.shelf.groups[g].lays[i].w = was.w * k
+    }
+}
+
+/// Selects what the rubber band touches.
+fn Lab.pick_area(mut l: Lab) {
+    let g = l.table_group() ?? return
+    let (ax, ay) = l.to_table(std.num.min(l.tug.x, l.tug.x0), std.num.min(l.tug.y, l.tug.y0))
+    let (bx, by) = l.to_table(std.num.max(l.tug.x, l.tug.x0), std.num.max(l.tug.y, l.tug.y0))
+    let band = Area { x: ax, y: ay, w: bx - ax, h: by - ay }
+    let caught: Set<u64> = Set.new()
+    let first: Option<u64> = .None
+    for p in l.shelf.groups[g].lays { if l.area(p).meets(band) { if l.photo_at(p.path) is .Some(at) { caught.insert(at); if first.is_none() { first = .Some(at) } } } }
+    l.table_idle = caught.is_empty()
+    for i in 0..l.photos.len() { l.photos[i].marked = if caught.is_empty() { i == l.focus } else { caught.contains(i) } }
+    if first is .Some(at) { if !caught.contains(l.focus) { l.go(at) } }
+}
+
+pub fn Lab.table_on(mut l: Lab, m: TableMsg) needs { Dark, std.sys.Fs } {
+    let g = l.table_group() ?? return
+    match m {
+        .Down { x, y, clicks, more } => l.table_down(x, y, clicks, more)
+        .Move { x, y, free } => l.table_move(x, y, free)
+        .Up => {
+            let t = std.mem.replace(mut l.tug, Tug {})
+            // It may have been saved half way through the drag.
+            if t.moved && t.kind != T_AREA { l.unsaved = true }
+            if t.kind == T_MOVE && !t.moved && l.marked() > 1 { l.on(LabMsg.Click { at: t.at, cmd: false, shift: false }) }
+        }
+        .Wheel { dx, dy, zoom, x, y } => {
+            if zoom { l.zoom_table(std.f64.exp(-(dy.to_f64()) * 0.01), x, y); return }
+            l.table_x += dx.to_f64() / l.table_zoom
+            l.table_y += dy.to_f64() / l.table_zoom
+        }
+        .Nudge { dx, dy } => {
+            let which = l.picked()
+            if which.is_empty() { return }
+            // A run of presses is one step to undo.
+            if l.nudged == 0 || l.nudged != l.undo.len() { l.hold_shelf(); l.nudged = l.undo.len() }
+            for i in which { l.shelf.groups[g].lays[i].x += dx; l.shelf.groups[g].lays[i].y += dy }
+            l.unsaved = true
+        }
+        .Off => {
+            let which = l.picked()
+            if which.is_empty() { return }
+            l.hold_shelf()
+            let kept: Vec<Lay> = []
+            for i in 0..l.shelf.groups[g].lays.len() { if !which.contains(i) { kept.push(l.shelf.groups[g].lays[i].clone()) } }
+            l.shelf.groups[g].lays = move kept
+            l.table_idle = true
+            let what = things(which.len())
+            l.note = "Put $what back in the filmstrip"
+        }
+        .PlaceAll => {
+            if l.laid() == l.photos.len() { return }
+            l.hold_shelf()
+            if l.laid() == 0 { l.tidy_table(true); l.fit_table(); return }
+            // What is already laid out stays; the rest go in rows beneath it.
+            let all: Vec<Area> = []
+            for p in l.shelf.groups[g].lays { all.push(l.area(p)) }
+            let a = around(all) ?? return
+            let rest: Vec<str> = []
+            let shapes: Vec<f64> = []
+            for p in l.photos { if !l.is_laid(p.path) { rest.push(p.path.clone()); shapes.push(l.aspect(p.path)) } }
+            let rows = tidy_rows(shapes, a.x, a.y + a.h + 30.0, 220.0)
+            for i in 0..rest.len() { l.shelf.groups[g].lays.push(Lay { path: rest[i].clone(), x: rows[i].x, y: rows[i].y, w: rows[i].w }) }
+            l.fit_table()
+        }
+        .Menu => {
+            let n = l.picked().len()
+            let list: Vec<Choice> = []
+            for i in 0..13u64 {
+                if i == 1 || i == 4 || i == 7 || i == 9 || i == 11 { list.push(say("-")) }
+                let least: u64 = if i == 0 { 0 } else if i == 7 || i == 8 { 3 } else if i >= 11 { 1 } else { 2 }
+                list.push(if n >= least { offer(HOWS[i], .Table { m: .Arrange { how: i } }) } else { say("!${HOWS[i]}") })
+            }
+            l.ask(list)
+        }
+        .Arrange { how } => l.arrange(how)
+        .Paper => { l.hold_shelf(); l.shelf.groups[g].paper = 1 - std.num.min(l.shelf.groups[g].paper, 1) }
+        .Zoom { by } => { let (w, h) = l.viewer(); l.zoom_table(by, w / 2.0, h / 2.0) }
+        .Fit => l.fit_table()
+        .Back => { l.make_room(); l.grid = false; l.table_open = true; l.zoom = false; l.let_go_of_held() }
+        .Export => l.export_table()
+    }
+}
+
+// ------------------------------------------------------------------ Pictures
+
+/// A photo developed for the table, at the size and look it was last asked for.
+pub struct Print { path: str, tile: Tile, edge: u64, look: Look }
+
+/// Long edge worth rendering for a photo at this zoom, in steps so small changes ask for nothing.
+fn Lab.print_edge(l: Lab, a: Area) -> u64 {
+    let px = std.f64.max(a.w, a.h) * l.table_zoom * l.scale.to_f64()
+    if px <= 440.0 { 420 } else if px <= 950.0 { 900 } else if px <= 1700.0 { 1600 } else { 2600 }
+}
+
+fn Lab.on_view(l: Lab, a: Area) -> bool {
+    let (w, h) = l.viewer()
+    let (x, y) = l.to_screen(a.x, a.y)
+    let (r, b) = l.to_screen(a.x + a.w, a.y + a.h)
+    r > 0.0 && b > 0.0 && x < w && y < h
+}
+
+/// The next photo on the table that needs a better picture than it has.
+fn Lab.print_due(l: Lab) -> Option<(str, u64)> {
+    if !l.at_table() { return .None }
+    let g = l.table_group() ?? return .None
+    for p in l.shelf.groups[g].lays {
+        let at = l.photo_at(p.path) ?? continue
+        let a = l.area(p)
+        if !l.on_view(a) { continue }
+        let edge = l.print_edge(a)
+        if (l.prints.find_index { t => t.path == p.path }) is .Some(i) {
+            if l.prints[i].tile.state == .Loading || (l.prints[i].edge >= edge && l.prints[i].look == l.photos[at].look) { continue }
+        }
+        return .Some((p.path.clone(), edge))
+    }
+    .None
+}
+
+fn Lab.prints_busy(l: Lab) -> bool { (l.prints.any { p => p.tile.state == .Loading }) || l.print_due().is_some() }
+
+fn Lab.pump_prints(mut l: Lab, mut sh: ui.Window, mut pixels: Vec<u8>) -> bool needs { Dark, ui.WindowHost } {
+    let changed = false
+    let flying: u64 = 0
+    for i in 0..l.prints.len() { if l.prints[i].tile.state == .Loading { if collect_tile(mut l.prints[i].tile, mut sh, mut pixels) { changed = true } else { flying += 1 } } }
+    if l.table_group().is_none() { l.drop_prints(); return changed }
+    while flying < 3 {
+        let (path, edge) = l.print_due() ?? break
+        let ph = l.photo_of(path)
+        let at = (l.prints.find_index { t => t.path == path }) ?? l.prints.len()
+        if at == l.prints.len() { l.prints.push(Print { path: path.clone(), tile: Tile.empty(), edge: 0, look: Look {} }) }
+        // Never back to a smaller picture, unless the photo itself has changed.
+        l.prints[at].edge = if l.prints[at].look == ph.look { std.num.max(edge, l.prints[at].edge) } else { edge }
+        l.prints[at].look = ph.look.clone()
+        l.prints[at].tile.req = Dark.render(1, path, l.recipe(ph, ph.look.film), geometry(ph.look, 0.0, 0, 0, 0, false, false), l.prints[at].edge.to_u32(), 0u32, 0u32, 0.5f32, 0.5f32)
+        l.prints[at].tile.state = .Loading
+        flying += 1
+    }
+    changed
+}
+
+fn Lab.drop_prints(mut l: Lab) {
+    for p in l.prints { if p.tile.state == .Loading { l.dropped.push(p.tile.req) }; if !p.tile.image.is_none() { l.stale.push(p.tile.image) } }
+    l.prints.clear()
+}
+
+/// Queues one picture of the whole table, as sharp as its photos allow up to 6000 pixels.
+fn Lab.export_table(mut l: Lab) {
+    let g = l.table_group() ?? return
+    if !l.batch.is_empty() { return }
+    let all: Vec<Area> = []
+    let lays: Vec<Lay> = []
+    let finest = 0.0
+    for p in l.shelf.groups[g].lays {
+        if l.photo_at(p.path).is_none() { continue }
+        let a = l.area(p)
+        all.push(a)
+        lays.push(p.clone())
+        let own = if l.facts.get_view(p.path) is .Some(f) { if f.w > 0 { f.w.to_f64() } else { 6000.0 } } else { 6000.0 }
+        let part = if l.looks.get_view(p.path) is .Some(k) { k.frame().w } else { 1.0 }
+        finest = std.f64.max(finest, own * part / a.w)
+    }
+    let a = around(all) ?? return
+    let edge = std.f64.max(a.w, a.h) * 0.03
+    let k = std.f64.min(6000.0 / (std.f64.max(a.w, a.h) + 2.0 * edge), finest)
+    let cells: Vec<Cell> = []
+    for i in 0..lays.len() {
+        let b = all[i]
+        cells.push(Cell { path: lays[i].path.clone(), name: stem(lays[i].path), look: l.looks.lookup(lays[i].path) ?? Look {}, number: 0
+            x: round_off(k * (b.x - a.x + edge)).to_i32(), y: round_off(k * (b.y - a.y + edge)).to_i32(), w: std.num.max(round_off(k * (b.w)), 1i64).to_u32(), h: std.num.max(round_off(k * (b.h)), 1i64).to_u32() })
+    }
+    l.done = 0
+    l.failed = 0
+    l.total = 1
+    l.sheet = SheetRun { photos: cells.len(), table: true }
+    let name = std.text.replace(std.text.replace(l.shelf.groups[g].name, "/", "-"), ":", "-")
+    l.batch.push(Batch { path: "", name, look: Look {}, size: 0, border: 0, cells: move cells, wide: round_off(k * (a.w + 2.0 * edge)).to_u32(), high: round_off(k * (a.h + 2.0 * edge)).to_u32(), white: l.shelf.groups[g].paper == 1 })
+}
+
+fn round_off(v: f64) -> i64 { std.f64.round(v).to_i64() }

@@ -836,7 +836,7 @@ pub fn main() -> u8 {
         if Cam.is_labtest() > 0 && Cam.is_labtest() < 4 { a.lab.root = "/tmp/gr-roll" }
         if step >= 30 { a.on(Msg.Tab { ix: 1 }) }
         if Cam.is_labtest() == 5 { a.lab.root = "/tmp/gr-loupe-roll"; a.lab.store = "/tmp/gr-loupe-state"; a.lab.out = "/tmp/gr-loupe-state/out" }
-        if Cam.is_labtest() == 7 { a.root = "/tmp/gr-shelf-roll"; a.lab.root = "/tmp/gr-shelf-roll"; a.lab.store = "/tmp/gr-shelf-state"; a.lab.out = "/tmp/gr-shelf-state/out" }
+        if Cam.is_labtest() == 7 || Cam.is_labtest() == 8 { a.root = "/tmp/gr-shelf-roll"; a.lab.root = "/tmp/gr-shelf-roll"; a.lab.store = "/tmp/gr-shelf-state"; a.lab.out = "/tmp/gr-shelf-state/out" }
         if Cam.is_labtest() == 6 { a.root = "/tmp/gr-keys-roll"; a.lab.root = "/tmp/gr-keys-roll"; a.lab.store = "/tmp/gr-keys-state"; a.lab.out = "/tmp/gr-keys-state/out" }
         let pixels: Vec<u8> = Vec.filled(PIXELS, 0u8)
         let small = Cam.is_small() == 1
@@ -852,6 +852,7 @@ pub fn main() -> u8 {
             if test_mode { autotest(mut r, mut a, mut step) }
             if Cam.is_sizetest() == 1 { sizetest(mut r, mut a, mut step) }
             if Cam.is_labtest() == 5 { walk_loupe(mut r, mut a, mut pixels); break }
+            if Cam.is_labtest() == 8 { walk_table(mut r, mut a, mut pixels); break }
             if Cam.is_labtest() == 7 { walk_shelf(mut r, mut a, mut pixels); break }
             if Cam.is_labtest() == 6 { walk_shortcuts(mut r, mut a, mut pixels); break }
             if Cam.is_labtest() == 4 { sheettest(mut r, mut a, mut step) } else if Cam.is_labtest() > 0 { labtest(mut r, mut a, mut step) }

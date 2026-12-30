@@ -19,11 +19,12 @@ pub const FOLDER: u64 = 0
 pub const PROJECT: u64 = 1
 pub const ALBUM: u64 = 2
 pub const SMART: u64 = 3
-const KINDS: [str; 4] = ["folder", "project", "album", "smart album"]
+pub const TABLE: u64 = 4
+const KINDS: [str; 5] = ["folder", "project", "album", "smart album", "light table"]
 
 /// One line of the library. A photo belongs to one project at most, and to any number of albums.
 @derive(std.Json, Eq)
-pub struct Group { id: u64, kind: u64, name: str, within: u64 = 0, photos: Vec<str> = [], query: Query = Query {}, open: bool = true, key: str = "" }
+pub struct Group { id: u64, kind: u64, name: str, within: u64 = 0, photos: Vec<str> = [], query: Query = Query {}, open: bool = true, key: str = "", lays: Vec<Lay> = [], paper: u64 = 0 }
 
 /// Photos kept together. The first is the pick, which stands for the rest while the stack is closed.
 @derive(std.Json, Eq)
@@ -87,7 +88,7 @@ pub enum LibMsg {
     RuleStars { n: i64 }, RuleDays { n: i64 }, RuleFilm { ix: u64 }, RuleFav, RuleEdited
     Type { what: u64 }, ClearSearch
     Press { at: u64, x: f32, y: f32 }, RowPress { id: u64, x: f32, y: f32 }, Carry { x: f32, y: f32 }, LetGo { x: f32, y: f32 }
-    SideScroll { by: f32 }, Skim { id: u64, at: u64 }
+    SideScroll { by: f32 }, Table { m: TableMsg }, Skim { id: u64, at: u64 }
 }
 
 /// Photos, or a line of the library, held under the pointer.
@@ -277,7 +278,8 @@ fn Lab.sift(mut l: Lab) {
     let here: Set<str> = Set.new()
     for s in seen { here.insert(s.path.clone()) }
     let piles: Map<str, u64> = Map.new()
-    for i in 0..l.shelf.stacks.len() { for p in l.shelf.stacks[i].photos { piles.insert(p.clone(), i) } }
+    // On a light table every photo is handled by itself.
+    if l.table_group().is_none() { for i in 0..l.shelf.stacks.len() { for p in l.shelf.stacks[i].photos { piles.insert(p.clone(), i) } } }
     let done: Set<u64> = Set.new()
     let reused: Set<str> = Set.new()
     let found = false
@@ -406,7 +408,7 @@ fn Lab.can_move(l: Lab, id: u64, to: u64) -> bool {
 fn Lab.put(mut l: Lab, id: u64, photos: Vec<str>) {
     let ix = l.group_at(id) ?? return
     let kind = l.shelf.groups[ix].kind
-    if kind != PROJECT && kind != ALBUM { return }
+    if kind != PROJECT && kind != ALBUM && kind != TABLE { return }
     let moving: Set<str> = Set.new()
     for p in photos { moving.insert(p.clone()) }
     if kind == PROJECT { for i in 0..l.shelf.groups.len() { if i != ix && l.shelf.groups[i].kind == PROJECT { l.shelf.groups[i].photos = without(l.shelf.groups[i].photos, moving) } } }
@@ -443,7 +445,7 @@ fn Lab.drop_group(mut l: Lab, id: u64) {
 /// Mends what a damaged or hand-edited file could get wrong: repeated numbers, and lines inside themselves.
 fn tidy(mut s: Shelf) {
     let once: Set<u64> = Set.new()
-    s.groups.retain { g => g.id > 0 && g.kind <= SMART && once.insert(g.id) }
+    s.groups.retain { g => g.id > 0 && g.kind <= TABLE && once.insert(g.id) }
     for i in 0..s.groups.len() {
         let up = s.groups[i].within
         let steps: u64 = 0
@@ -468,7 +470,7 @@ fn set_of(list: Vec<str>) -> Set<str> { let s: Set<str> = Set.new(); for p in li
 
 /// Forgets photos whose files have gone to the Trash.
 fn forget_photos(mut s: Shelf, gone: Set<str>) {
-    for i in 0..s.groups.len() { s.groups[i].photos = without(s.groups[i].photos, gone) }
+    for i in 0..s.groups.len() { s.groups[i].photos = without(s.groups[i].photos, gone); s.groups[i].lays = without_lays(s.groups[i].lays, gone) }
     unpile(mut s, gone)
 }
 
@@ -615,3 +617,4 @@ fn without_word(list: Vec<str>, word: str) -> Vec<str> { let kept: Vec<str> = []
 pub fn join(list: Vec<str>, by: str) -> str { let s = ""; for i in 0..list.len() { if i > 0 { s.push(by) }; s.push(list[i]) }; s }
 
 pub const NOWHERE: u64 = 99999999
+fn without_lays(list: Vec<Lay>, out: Set<str>) -> Vec<Lay> { let kept: Vec<Lay> = []; for p in list { if !out.contains(p.path) { kept.push(p.clone()) } }; kept }

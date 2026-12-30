@@ -44,6 +44,9 @@ Library (after Apple's Aperture): the left panel switches between Library and Fi
 - The Projects view shows a cover for each project; move the pointer across one to leaf through it.
 - Ratings of 1 to 5 stars, and rejects, which hide everywhere but Rejected.
 - Stacks, by hand or by the seconds between shots, with a pick on top.
+- Light tables: a free surface for planning a set or a layout. Drag photos up from the filmstrip, move them, resize them by
+  a corner and overlap them. They line up with their neighbours; hold Command to place them freely. Arrange tidies, aligns
+  and spaces them, Command-scroll zooms, and Export saves the table as one picture in "Light tables".
 - Compare: one photo stays on the left while the arrows change the other.
 - Keywords and captions. Exports carry them, and the stars, as standard IPTC data.
 - Search covers names, captions, keywords, projects, albums, films and cameras. Any filter can be kept as a smart album.

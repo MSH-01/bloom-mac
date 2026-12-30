@@ -1,0 +1,199 @@
+namespace gr_transfer
+
+/// Four 3:2 photos, A and B on the table at 300 wide, side by side with a gap, in a window whose table is 100% and centred.
+priv fn wall() -> Lab {
+    let l = Lab.new("/none", "/none", "/none")
+    l.files = ["/A.JPG", "/B.JPG", "/C.JPG", "/D.JPG"]
+    for f in l.files { l.facts.insert(f.clone(), Facts { when: 1767225600, w: 6000, h: 4000 }) }
+    l.win_w = 1360.0
+    l.win_h = 880.0
+    l.ready = true
+    l.shelf.groups.push(Group { id: 1, kind: TABLE, name: "Wall", photos: l.files.clone(), lays: [Lay { path: "/A.JPG", x: -320.0, y: -100.0 }, Lay { path: "/B.JPG", x: 20.0, y: -60.0 }] })
+    l.filter = GROUP
+    l.group = 1
+    l.relist()
+    l
+}
+priv fn spot_of(l: Lab, path: str) -> Lay { for p in l.shelf.groups[0].lays { if p.path == path { return p.clone() } }; Lay { path: "" } }
+priv fn mid(l: Lab, path: str) -> (f32, f32) { let a = l.area(spot_of(l, path)); l.to_screen(a.x + a.w / 2.0, a.y + a.h / 2.0) }
+priv fn drag(mut l: Lab, x0: f32, y0: f32, dx: f32, dy: f32, free: bool) needs { Dark, std.sys.Fs } {
+    l.table_on(.Down { x: x0, y: y0, clicks: 1, more: false })
+    for i in 1..6u64 { let k = i.to_f64().to_f32() / 5.0; l.table_on(.Move { x: x0 + dx * k, y: y0 + dy * k, free }) }
+    l.table_on(.Up)
+}
+priv fn nearly(a: f64, b: f64) -> bool { std.f64.abs(a - b) < 0.6 }
+
+test "photos on the light table move, line up with their neighbours, and undo in one step" {
+    provide { std.sys.Host, Dark } {
+        let l = wall()
+        assert l.at_table() && l.laid() == 2 && l.picked().is_empty()
+        let (x, y) = mid(l, "/A.JPG")
+        // Dropped 4 below level with B: the tops meet.
+        drag(mut l, x, y, 3.0, 36.0, false)
+        assert nearly(spot_of(l, "/A.JPG").y, -60.0) && l.picked().len() == 1
+        l.on(LabMsg.Undo)
+        assert nearly(spot_of(l, "/A.JPG").y, -100.0) && nearly(spot_of(l, "/A.JPG").x, -320.0)
+        l.on(LabMsg.Redo)
+        assert nearly(spot_of(l, "/A.JPG").y, -60.0)
+        l.on(LabMsg.Undo)
+        // With Command held it goes just where it's put.
+        let (x2, y2) = mid(l, "/A.JPG")
+        drag(mut l, x2, y2, 0.0, 36.0, true)
+        assert nearly(spot_of(l, "/A.JPG").y, -64.0)
+        // What was moved is on top now.
+        assert l.shelf.groups[0].lays[1].path == "/A.JPG"
+    }
+}
+
+test "a corner resizes from the opposite one and keeps the shape" {
+    provide { std.sys.Host, Dark } {
+        let l = wall()
+        let (x, y) = mid(l, "/B.JPG")
+        l.table_on(.Down { x, y, clicks: 1, more: false })
+        l.table_on(.Up)
+        let (cx, cy) = l.to_screen(320.0, 140.0)
+        drag(mut l, cx, cy, 150.0, 100.0, true)
+        let b = spot_of(l, "/B.JPG")
+        assert nearly(b.x, 20.0) && nearly(b.y, -60.0) && nearly(b.w, 450.0)
+        // Right down past the still corner it stops at a size that can be held again.
+        let (dx, dy) = l.to_screen(470.0, 240.0)
+        drag(mut l, dx, dy, -900.0, -700.0, true)
+        assert nearly(spot_of(l, "/B.JPG").w, 30.0)
+    }
+}
+
+test "a rubber band selects, put back empties, and nudges are one step" {
+    provide { std.sys.Host, Dark } {
+        let l = wall()
+        let (x, y) = l.to_screen(-340.0, -140.0)
+        drag(mut l, x, y, 700.0, 300.0, false)
+        assert l.picked().len() == 2 && l.marked() == 2
+        l.table_on(.Nudge { dx: 10.0, dy: 0.0 })
+        l.table_on(.Nudge { dx: 1.0, dy: 0.0 })
+        assert nearly(spot_of(l, "/A.JPG").x, -309.0) && nearly(spot_of(l, "/B.JPG").x, 31.0)
+        l.on(LabMsg.Undo)
+        assert nearly(spot_of(l, "/A.JPG").x, -320.0)
+        l.table_on(.Off)
+        assert l.laid() == 0 && l.photos.len() == 4 && l.shelf.groups[0].photos.len() == 4
+        l.table_on(.PlaceAll)
+        assert l.laid() == 4
+        l.table_on(.Down { x: 2.0, y: 2.0, clicks: 1, more: false })
+        l.table_on(.Up)
+        assert l.picked().is_empty() && l.marked() == 1
+    }
+}
+
+test "arranging aligns, spaces evenly and tidies without overlaps" {
+    provide { std.sys.Host, Dark } {
+        let l = wall()
+        l.shelf.groups[0].lays.push(Lay { path: "/C.JPG", x: 900.0, y: 10.0, w: 150.0 })
+        l.on(LabMsg.MarkAll)
+        l.table_on(.Arrange { how: 4 })
+        assert nearly(spot_of(l, "/B.JPG").y, -100.0) && nearly(spot_of(l, "/C.JPG").y, -100.0)
+        l.table_on(.Arrange { how: 7 })
+        assert nearly(spot_of(l, "/B.JPG").x - (spot_of(l, "/A.JPG").x + 300.0), spot_of(l, "/C.JPG").x - (spot_of(l, "/B.JPG").x + 300.0)) && nearly(spot_of(l, "/C.JPG").x, 900.0)
+        l.table_on(.Arrange { how: 9 })
+        assert nearly(spot_of(l, "/A.JPG").w, 150.0)
+        let sets: Vec<Vec<f64>> = [[1.5], [1.5, 0.66, 1.0, 1.5, 2.7, 0.8, 1.5], [3.0, 3.0, 0.3], [0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5]]
+        for shapes in sets {
+            let rows = tidy_rows(shapes, 0.0, 0.0, 200.0)
+            assert rows.len() == shapes.len()
+            for i in 0..rows.len() { assert std.f64.abs(rows[i].w / rows[i].h - shapes[i]) < 0.001 && rows[i].h > 40.0; for j in 0..i { assert !rows[i].meets(rows[j]) } }
+        }
+    }
+}
+
+test "zooming keeps the point under the pointer still" {
+    let l = wall()
+    let (a, b) = l.to_table(200.0, 150.0)
+    l.zoom_table(2.0, 200.0, 150.0)
+    let (c, d) = l.to_table(200.0, 150.0)
+    assert nearly(a, c) && nearly(b, d) && l.table_zoom == 2.0
+    l.fit_table()
+    let (x, y) = l.to_screen(-320.0, -100.0)
+    let (w, h) = l.viewer()
+    assert x >= 30.0 && y >= 30.0 && x < w && y < h
+}
+
+test "dragging from the filmstrip lays a photo where it is dropped" {
+    provide { std.sys.Host, Dark } {
+        let d = desk()?
+        let l = wall()
+        l.pack = d.lab.pack.clone()
+        for _ in 0..l.pack.films.len() { l.films.push(Tile.empty()) }
+        d.lab = move l
+        let sh = ui.FakeShell {}
+        let w = ui.Scene.open<Msg>(8192, 1360.0, 880.0)
+        w.step_with(d, mut sh, ui.OutlineText {}, show)
+        let strip = spot(w, ui.key("root").child("strip"))
+        let t = spot(w, ui.key("root").child("lab").child("table"))
+        let (vw, vh) = d.lab.viewer()
+        assert near_enough(t.x, d.lab.viewer_x()) && near_enough(t.y, TOOLBAR_H) && near_enough(t.w, vw) && near_enough(t.h, vh)
+        let who = d.lab.photos[0].path.clone()
+        w.input_with(mut d, .Down { x: strip.x + 60.0, y: strip.y + 40.0 }, show, act)
+        w.input_with(mut d, .Move { x: strip.x + 200.0, y: strip.y - 90.0 }, show, act)
+        w.input_with(mut d, .Move { x: t.x + 300.0, y: t.y + 200.0 }, show, act)
+        w.input_with(mut d, .Up { x: t.x + 300.0, y: t.y + 200.0 }, show, act)
+        let (x, y) = mid(d.lab, who)
+        assert d.lab.is_laid(who) && std.f32.abs(x - 300.0) < 2.0 && std.f32.abs(y - 200.0) < 2.0
+        // Straight through the window: press a photo on the table and drag it.
+        let was = spot_of(d.lab, "/B.JPG")
+        let (bx, by) = mid(d.lab, "/B.JPG")
+        w.step_with(d, mut sh, ui.OutlineText {}, show)
+        w.input_with(mut d, .Down { x: t.x + bx + 80.0, y: t.y + by + 60.0 }, show, act)
+        w.input_with(mut d, .Move { x: t.x + bx + 180.0, y: t.y + by + 160.0 }, show, act)
+        w.input_with(mut d, .Up { x: t.x + bx + 180.0, y: t.y + by + 160.0 }, show, act)
+        assert spot_of(d.lab, "/B.JPG").y > was.y + 80.0
+    }
+}
+
+test "the light table fits the smallest window and hangs photos over every edge" {
+    provide { std.sys.Host, Dark } {
+        for size in [(1040.0f32, 680.0f32), (2560.0, 1410.0)] {
+            let d = desk()?
+            let l = wall()
+            l.pack = d.lab.pack.clone()
+            for _ in 0..l.pack.films.len() { l.films.push(Tile.empty()) }
+            l.win_w = size.0
+            l.win_h = size.1
+            l.table_zoom = 3.0
+            l.shelf.groups[0].name = "A light table with quite a long name"
+            d.lab = move l
+            let sh = ui.FakeShell {}
+            let w = ui.Scene.open<Msg>(8192, size.0, size.1)
+            w.step_with(d, mut sh, ui.OutlineText {}, show)
+            let bar = spot(w, ui.key("root").child("toolbar"))
+            let last = spot(w, ui.key("root").child("toolbar").child("right"))
+            assert right_edge(bar) <= size.0 + 0.5 && right_edge(last) <= size.0 + 0.5
+            let first = spot(w, ui.key("root").child("toolbar").child("middle"))
+            assert right_edge(first) <= last.x + 0.5
+            for p in ["/A.JPG", "/B.JPG"] {
+                let (x, y) = d.lab.to_screen(spot_of(d.lab, p).x, spot_of(d.lab, p).y)
+                let r = spot(w, ui.key("root").child("lab").child("table").child("photos").child(p).child("p"))
+                assert near_enough(r.x, x + d.lab.viewer_x()) && near_enough(r.y, y + TOOLBAR_H) && near_enough(r.w, 900.0)
+            }
+        }
+    }
+}
+
+test "a drag that was saved half way is saved again when it ends, and tables come back from disk" {
+    provide { std.sys.Host, Dark } {
+        let l = wall()
+        let (x, y) = mid(l, "/A.JPG")
+        l.table_on(.Down { x, y, clicks: 1, more: false })
+        l.table_on(.Move { x: x + 50.0, y: y + 50.0, free: true })
+        l.unsaved = false
+        l.table_on(.Move { x: x + 90.0, y: y + 80.0, free: true })
+        l.table_on(.Up)
+        assert l.unsaved
+        l.table_on(.Paper)
+        let back = std.json.decode<Shelf>(std.json.encode(l.shelf))?
+        assert back == l.shelf && back.groups[0].paper == 1 && back.groups[0].lays.len() == 2
+        // A library written before there were light tables.
+        let old = std.json.decode<Group>("{\"id\": 4, \"kind\": 2, \"name\": \"Trees\", \"photos\": [\"/A.JPG\"]}")?
+        assert old.name == "Trees" && old.lays.is_empty() && old.paper == 0
+        // Photos that go for good leave the table too.
+        forget_photos(mut l.shelf, set_of(["/B.JPG"]))
+        assert l.shelf.groups[0].lays.len() == 1 && l.shelf.groups[0].lays[0].path == "/A.JPG"
+    }
+}

@@ -1,0 +1,122 @@
+/// GR_LABTEST=table works a light table with real clicks and drags on the roll that tools/shelf_roll.py makes.
+/// Pictures go to /tmp/gr-table-shots.
+namespace gr_transfer
+
+fn table_shot(mut r: ui.app.Runner<ui.app.Main, Msg>, name: str) needs { ui.WindowHost } { let _ = r.with_window(ui.app.MAIN, |mut sh| { let _ = sh.screenshot("/tmp/gr-table-shots/$name.png") }) }
+
+fn pull(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut pixels: Vec<u8>, x0: f32, y0: f32, x1: f32, y1: f32, stay: bool) needs { Cam, Dark, Hand, std.sys.Fs, ui.WindowHost } {
+    Hand.mouse(2, x0, y0)
+    run_for(mut r, mut a, mut pixels, 60)
+    for i in 1..13u64 { let k = i.to_f64().to_f32() / 12.0; Hand.mouse(3, x0 + (x1 - x0) * k, y0 + (y1 - y0) * k); run_for(mut r, mut a, mut pixels, 20) }
+    if stay { return }
+    Hand.mouse(4, x1, y1)
+    run_for(mut r, mut a, mut pixels, 120)
+}
+
+/// The middle of a photo on the table, in the window.
+fn Lab.middle_of(l: Lab, k: u64) -> (f32, f32) {
+    let g = l.table_group() ?? return (0.0, 0.0)
+    if k >= l.shelf.groups[g].lays.len() { return (0.0, 0.0) }
+    let a = l.area(l.shelf.groups[g].lays[k])
+    let (x, y) = l.to_screen(a.x + a.w / 2.0, a.y + a.h / 2.0)
+    (x + l.viewer_x(), y + TOOLBAR_H)
+}
+fn Lab.lay_count(l: Lab) -> u64 { if l.table_group() is .Some(g) { l.shelf.groups[g].lays.len() } else { 0 } }
+
+pub fn walk_table(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut pixels: Vec<u8>) needs { Cam, Dark, Hand, std.sys.Fs, ui.WindowHost } {
+    std.sys.Fs.make_dir_all("/tmp/gr-table-shots") ?? ()
+    a.on(Msg.Tab { ix: 1 })
+    run_for(mut r, mut a, mut pixels, 1200)
+    settle(mut r, mut a, mut pixels)
+    // Different looks and crops, so the photos aren't all one shape.
+    for i in 0..a.lab.photos.len() {
+        let k = Look { film: ["kodak_portra_400", "trix_400", "", "fujifilm_velvia_100"][i % 4].clone() }
+        if i % 3 == 1 { k.set_frame(Frame { x: 0.3, y: 0.0, w: 0.4, h: 1.0 }) }
+        if i % 5 == 2 { k.set_frame(Frame { x: 0.0, y: 0.2, w: 1.0, h: 0.55 }) }
+        a.lab.photos[i].look = k.clone()
+        a.lab.looks.insert(a.lab.photos[i].path.clone(), move k)
+    }
+    // From the menu on a selected photo.
+    for i in 0..a.lab.photos.len() { a.lab.photos[i].marked = i < 8 }
+    Hand.pick("New light table")
+    Hand.mouse(5, 12.0 + 112.0 * 2.0 + 50.0, a.lab.win_h - 70.0)
+    run_for(mut r, mut a, mut pixels, 700)
+    wrong(a.lab.at_table() && a.lab.lay_count() == 8 && a.lab.marked() == 1, "the menu made a table of ${a.lab.lay_count()} with ${a.lab.marked()} selected")
+    type_text(mut r, mut a, mut pixels, "Kitchen wall")
+    Hand.press("\r", 36)
+    settle(mut r, mut a, mut pixels)
+    wrong(!a.lab.naming && a.lab.place_name() == "Kitchen wall", "it is called ${a.lab.place_name()}")
+    table_shot(mut r, "01-tidy")
+    // Drag one, and see the guides.
+    let (x, y) = a.lab.middle_of(0)
+    let g = a.lab.table_group() ?? 0
+    let who = a.lab.shelf.groups[g].lays[0].path.clone()
+    let was = a.lab.shelf.groups[g].lays[0].clone()
+    pull(mut r, mut a, mut pixels, x, y, x + 4.0, y + 140.0, true)
+    wrong(a.lab.tug.guide_x.is_some(), "no guide while lining up")
+    table_shot(mut r, "02-moving")
+    Hand.mouse(4, x + 4.0, y + 140.0)
+    run_for(mut r, mut a, mut pixels, 150)
+    let n = a.lab.lay_count()
+    wrong(a.lab.shelf.groups[g].lays[n - 1].path == who && a.lab.shelf.groups[g].lays[n - 1].y > was.y + 20.0, "dragging did not move the photo to the top")
+    // Make it bigger by its corner.
+    let b = a.lab.area(a.lab.shelf.groups[g].lays[n - 1])
+    let (cx, cy) = a.lab.to_screen(b.x + b.w, b.y + b.h)
+    pull(mut r, mut a, mut pixels, cx + a.lab.viewer_x(), cy + TOOLBAR_H, cx + a.lab.viewer_x() + 90.0, cy + TOOLBAR_H + 60.0, false)
+    settle(mut r, mut a, mut pixels)
+    wrong(a.lab.shelf.groups[g].lays[n - 1].w > b.w * 1.1, "the corner did not resize")
+    table_shot(mut r, "03-bigger")
+    // Put it back with the key, then drag it up again from the filmstrip.
+    Hand.press("\u{7f}", 51)
+    run_for(mut r, mut a, mut pixels, 200)
+    wrong(a.lab.lay_count() == 7 && a.lab.photos.len() == 8, "Delete left ${a.lab.lay_count()} on the table and ${a.lab.photos.len()} in the album")
+    let at = a.lab.photo_at(who) ?? 0
+    pull(mut r, mut a, mut pixels, 12.0 + 112.0 * at.to_f64().to_f32() + 50.0, a.lab.win_h - 70.0, 420.0, 300.0, false)
+    settle(mut r, mut a, mut pixels)
+    wrong(a.lab.lay_count() == 8, "dragging from the filmstrip did nothing")
+    table_shot(mut r, "04-dropped")
+    // A rubber band, then the Arrange menu.
+    pull(mut r, mut a, mut pixels, a.lab.viewer_x() + 6.0, TOOLBAR_H + 6.0, a.lab.win_w - ADJUST_W - 10.0, 520.0, true)
+    table_shot(mut r, "05-band")
+    Hand.mouse(4, a.lab.win_w - ADJUST_W - 10.0, 520.0)
+    run_for(mut r, mut a, mut pixels, 150)
+    wrong(a.lab.picked().len() > 2, "the rubber band caught ${a.lab.picked().len()}")
+    a.on(lab_msg(LabMsg.MarkAll))
+    Hand.pick("Tidy into rows")
+    a.on(table_msg(.Menu))
+    settle(mut r, mut a, mut pixels)
+    table_shot(mut r, "06-tidied")
+    // Right click, white backdrop, zoom.
+    let (px, py) = a.lab.middle_of(3)
+    Hand.pick("Send to back")
+    Hand.mouse(5, px, py)
+    run_for(mut r, mut a, mut pixels, 700)
+    a.on(table_msg(.Paper))
+    a.on(table_msg(.Zoom { by: 1.8 }))
+    settle(mut r, mut a, mut pixels)
+    table_shot(mut r, "07-white-zoomed")
+    a.on(table_msg(.Fit))
+    // Double-click opens the photo, and the button comes back.
+    let (dx, dy) = a.lab.middle_of(2)
+    Hand.mouse(6, dx, dy)
+    settle(mut r, mut a, mut pixels)
+    wrong(!a.lab.at_table() && a.lab.table_group().is_some(), "a double click did not open the photo")
+    table_shot(mut r, "08-single")
+    a.on(table_msg(.Back))
+    settle(mut r, mut a, mut pixels)
+    wrong(a.lab.at_table(), "Light table did not come back")
+    // The picture.
+    a.on(table_msg(.Export))
+    for _ in 0..200 { if a.lab.batch.is_empty() { break }; run_for(mut r, mut a, mut pixels, 100) }
+    wrong(file_exists("/tmp/gr-shelf-state/out/Light tables/Kitchen wall.jpg"), "no picture: ${a.lab.note}")
+    Cam.test_resize(1040, 680)
+    run_for(mut r, mut a, mut pixels, 700)
+    a.on(table_msg(.Fit))
+    settle(mut r, mut a, mut pixels)
+    table_shot(mut r, "09-small")
+    a.on(Msg.Help)
+    run_for(mut r, mut a, mut pixels, 600)
+    table_shot(mut r, "10-small-keys")
+    Cam.log("table: finished")
+    a.quit = true
+}

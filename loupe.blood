@@ -212,7 +212,7 @@ fn Lab.seat_at(l: Lab, x: f64, y: f64) -> Seat {
 // ------------------------------------------------------------------ Answering the pointer
 
 /// Cropping and exporting have handles of their own, so the lens steps aside until they finish.
-pub fn Lab.loupe_out(l: Lab) -> bool { l.loupe.open && l.loupe.seat != .Nowhere && !l.cropping && !l.exporting && l.filter != PROJECTS && l.focus < l.photos.len() }
+pub fn Lab.loupe_out(l: Lab) -> bool { l.loupe.open && l.loupe.seat != .Nowhere && !l.cropping && !l.exporting && l.filter != PROJECTS && !l.at_table() && l.focus < l.photos.len() }
 
 /// Shared by everything that holds photos: moves guide the lens, the wheel zooms it, clicks carry on as usual.
 pub fn Lab.loupe_hears(l: Lab, e: ui.InputEvent, seat: Seat) -> ui.Reply<Msg> {
