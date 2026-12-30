@@ -96,7 +96,7 @@ let (w, h) = (v.vp().w, v.vp().h)
     let bare = l.files.is_empty() || !l.problem.is_empty()
     let top = TOOLBAR_H
     if bare { x = 0.0; vw = w }
-    if !bare && !l.exporting && !l.cropping && (l.filter == PROJECTS || l.photos.is_empty() || (l.grid && !l.full)) { top += STATUS_H + 1.0; vh = h - top - (if l.filter == PROJECTS || l.photos.is_empty() { 0.0 } else { TOOLS_H + 1.0 }) }
+    if !bare && !l.exporting && !l.cropping && (l.filter == PROJECTS || l.photos.is_empty() || (l.grid && !l.full)) { top += STATUS_H + 1.0; vh = h - top }
     v.stack("depth", ui.Box { w: .Fixed(0.0), h: .Fixed(0.0) }) { mut v =>
         v.stack("over", ui.Box { w: .Fixed(w), h: .Fixed(h), style: over }) { mut v =>
             v.rect("bar", ui.Box { h: .Fixed(1.0), style: light })
@@ -123,6 +123,10 @@ fn Lab.pump_icons(mut l: Lab, mut sh: ui.Window, mut pixels: Vec<u8>) -> bool ne
     if px == l.icon_px || px == 0 { return false }
     l.icon_px = px
     for id in l.icons { l.stale.push(id) }
+    for id in l.tool_icons { l.stale.push(id) }
+    l.tool_icons.clear()
+    let big = (l.scale * TOOL_ICON).to_f64().to_u64()
+    for name in TOOL_ICONS { l.tool_icons.push(if Dark.icon(name, big.to_u32(), mut pixels) == 1 { sh.upload_image(pixels.view_of()[0..big * big * 4], big, big) } else { ui.ImageId.none() }) }
     l.icons.clear()
     for name in ICONS { l.icons.push(if Dark.icon(name, px.to_u32(), mut pixels) == 1 { sh.upload_image(pixels.view_of()[0..px * px * 4], px, px) } else { ui.ImageId.none() }) }
     true

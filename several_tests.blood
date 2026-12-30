@@ -39,8 +39,9 @@ test "selected photos share the viewer without touching, and none is lost" {
                     let sh = ui.FakeShell {}
                     let s = ui.Scene.open<Msg>(8192, size.0, size.1)
                     s.step_with(d, mut sh, ui.OutlineText {}, show)
-                    let tools = ui.key("root").child("lab").child("main").child("tools")
-                    assert right_edge(spot(s, tools.child("Stack"))) <= spot(s, tools.child("Together")).x && right_edge(spot(s, tools.child("Zoom"))) <= size.0
+                    let bar = ui.key("root").child("toolbar")
+                    assert spot(s, bar.child("right").child("tools").child("r").child("Selected together")).w > 0.0
+                    assert right_edge(spot(s, bar.child("left").child(if size.0 < 1180.0 { "Remove" } else { "Redo" }))) <= spot(s, bar.child("right").child("tools")).x
                     for (at, r) in all {
                         let print = spot(s, ui.key("root").child("lab").child("main").child("viewer").child("several").index(at).child("p").child("in").child("print"))
                         assert near_enough(print.x, r.x) && near_enough(print.y, r.y) && near_enough(print.w, r.w) && near_enough(print.h, r.h)

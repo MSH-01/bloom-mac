@@ -37,10 +37,12 @@ Contact sheets put the selected photos, earliest first, on strips of six, up to 
 Each format gets its own strips. They are saved in "Contact sheets" inside the export folder. A photo that can't be opened
 leaves its frame black and is counted in the status bar.
 
-The window (after Apple's Aperture): one inspector on the left with tabs for Library, Films, Adjust and Info. The view switch at the top
-right chooses Browser (small pictures), Split View (the photo over its filmstrip) or Viewer (the photo alone), and is remembered. Photo
-tools sit right under the photo; the bar above the small pictures sorts, filters, searches and sizes them. Labels shows or hides the
-caption under the photo and the names and badges on small pictures. While a photo is dragged, the Library tab comes forward by itself.
+The window (after Apple's Aperture): one toolbar of pictures, whose names appear under the pointer. Coloured icons on the left make
+projects, albums and light tables (from the selected photos, if there are several) and file or rate what is selected. The joined strip
+holds the tools for the photo, or for arranging a light table. The icons on the right choose Browser (small pictures), Split View (the
+photo over its filmstrip) or Viewer (the photo alone), and show or hide labels and the inspector, whose tabs are Library, Films, Adjust
+and Info. The bar above the small pictures sorts, filters, searches and sizes them. While a photo is dragged, the Library tab comes
+forward by itself.
 
 Library:
 
@@ -53,7 +55,7 @@ Library:
   a corner and overlap them. They line up with their neighbours; hold Command to place them freely. Arrange tidies, aligns
   and spaces them, Command-scroll zooms, and Export saves the table as one picture in "Light tables".
 - Select several photos and the viewer shows them side by side, up to twelve. Click one to make it current, double-click to see it
-  alone, and press S (or Together) to go back to one at a time. Films and adjustments show on all of them as you change them.
+  alone, and press S to go back to one at a time. Films and adjustments show on all of them as you change them.
 - Info: the camera, lens and settings of the photo on one display, with its stars; caption, keywords and the rest in a form below.
 - Compare: one photo stays on the left while the arrows change the other.
 - Keywords and captions. Exports carry them, and the stars, as standard IPTC data.

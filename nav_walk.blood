@@ -22,6 +22,7 @@ pub fn walk_nav(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut pixels: 
     run_for(mut r, mut a, mut pixels, 1200)
     settle(mut r, mut a, mut pixels)
     for id in a.lab.icons { wrong(!id.is_none(), "an icon is missing") }
+    for id in a.lab.tool_icons { wrong(!id.is_none(), "a toolbar icon is missing") }
     a.on(lab_msg(LabMsg.Click { at: 1, cmd: false, shift: false }))
     settle(mut r, mut a, mut pixels)
     Hand.press("z", 6)

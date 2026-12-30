@@ -40,10 +40,10 @@ pub fn walk_shelf(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut pixels
     if !front { Cam.log("skipped: the toolbar clicks. The app can't come to the front; is this Mac's screen locked?") }
     for y in [12.0f32, 38.0] {
         if !front { break }
-        let was = a.lab.panels
-        Hand.mouse(1, 296.0, y)
+        let was = a.lab.photos[a.lab.focus].fav
+        Hand.mouse(1, 381.0, y)
         run_for(mut r, mut a, mut pixels, 250)
-        wrong(a.lab.panels != was, "the Inspector button is dead at $y")
+        wrong(a.lab.photos[a.lab.focus].fav != was, "the Favourite button is dead at $y")
     }
     // Rate with keys.
     for (k, by) in [("5", 1i64), ("3", 1), ("9", 1), ("4", 1)] { Hand.press(k, 0); run_for(mut r, mut a, mut pixels, 60); a.on(lab_msg(LabMsg.Step { by })); run_for(mut r, mut a, mut pixels, 60) }
@@ -129,6 +129,11 @@ pub fn walk_shelf(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut pixels
     a.on(lib_msg(.Piles { open: true }))
     settle(mut r, mut a, mut pixels)
     shelf_shot(mut r, "11-grid-open")
+    // The name of a button, under the pointer.
+    Hand.mouse(0, 381.0, 26.0)
+    run_for(mut r, mut a, mut pixels, 400)
+    shelf_shot(mut r, "19b-name")
+    Hand.mouse(0, 700.0, 300.0)
     // Several at once: every selected photo in the viewer, then one of them on its own.
     a.on(lab_msg(LabMsg.Open { at: 0 }))
     for (n, name) in [(3u64, "20-three"), (7, "21-seven"), (13, "22-all")] {

@@ -124,6 +124,7 @@ pub struct Lab {
     main_level: f64 = 0.0 // the level the picture on show was made at, 0 when it is the whole photo
     nav: Nav = Nav {}
     icons: Vec<ui.ImageId> = []
+    tool_icons: Vec<ui.ImageId> = []
     icon_px: u64 = 0
     map: Print = Print { path: "", tile: Tile.empty(), edge: 0, look: Look {} }
     cx: f64 = 0.5
@@ -693,7 +694,7 @@ pub fn Lab.view(l: Lab) -> u64 { if l.grid { 0 } else if l.bare { 2 } else { 1 }
 fn Lab.viewer(l: Lab) -> (f32, f32) { l.viewer_in(l.win_w, l.win_h) }
 
 fn Lab.viewer_in(l: Lab, w: f32, h: f32) -> (f32, f32) {
-    let below = if l.full || l.bare { TOOLS_H + 1.0 } else { TOOLS_H + STATUS_H + l.strip_h() + 2.0 }
+    let below = if l.full || l.bare { 0.0f32 } else { STATUS_H + l.strip_h() + 1.0 }
     (std.num.max(w - l.viewer_x(), 200.0f32), std.num.max(h - TOOLBAR_H - below, 160.0f32))
 }
 
@@ -1882,6 +1883,7 @@ pub fn draw_lab(l: Lab, mut v: ui.View<Msg>) {
     draw_depth(l, mut v)
     draw_loupe(l, mut v)
     draw_floating(l, mut v)
+    draw_notice(l, mut v)
     if l.naming {
         v.key(.Enter, ui.Mods {}, if l.typing == TYPE_WORD { lib_msg(.WordEnter) } else { lab_msg(LabMsg.Named) })
         v.key(.Escape, ui.Mods {}, lab_msg(LabMsg.Named))
@@ -1889,7 +1891,7 @@ pub fn draw_lab(l: Lab, mut v: ui.View<Msg>) {
     if !l.problem.is_empty() || l.photos.is_empty() || (l.filter == PROJECTS && !l.exporting && !l.cropping) {
         let hidden = l.problem.is_empty() && !l.files.is_empty()
         let decks = l.filter == PROJECTS && hidden
-        if hidden { lab_bar(l, mut v, if decks { "Projects" } else { l.place_name() }, "", .None) } else {
+        if hidden { lab_bar(l, mut v, .None) } else {
             toolbar(mut v, true, "", "", |mut v| tool(mut v, "arrow.uturn.backward", "Undo", false, l.undo.is_empty(), lab_msg(LabMsg.Undo))) { mut _v => () }
         }
         if !l.naming {
@@ -1927,11 +1929,7 @@ pub fn draw_lab(l: Lab, mut v: ui.View<Msg>) {
         }
         if l.exporting { draw_export(l, mut v); return }
     } else {
-        let at = l.focus + 1
-        let all = l.photos.len()
-        // With no browser on screen its messages appear here.
-        let note = if (l.bare || l.full) && !l.grid && !l.note.is_empty() { l.note.clone() } else { "$name, $at of $all" }
-        lab_bar(l, mut v, l.place_name(), note, .Some(lab_msg(LabMsg.Export)))
+        lab_bar(l, mut v, .Some(lab_msg(LabMsg.Export)))
     }
     v.row("lab", ui.Box { h: .Fill }) { mut v =>
         if l.panels && !l.full { draw_panel(l, mut v) }
@@ -1940,13 +1938,9 @@ pub fn draw_lab(l: Lab, mut v: ui.View<Msg>) {
                 draw_status(l, mut v)
                 hairline_h(mut v, "e4")
                 draw_grid(l, mut v)
-                hairline_h(mut v, "e3")
-                draw_tools(l, mut v)
                 return
             }
             draw_picture(l, mut v)
-            hairline_h(mut v, "e3")
-            draw_tools(l, mut v)
             if !l.bare && !l.full { draw_browser(l, mut v) }
         }
     }
@@ -1958,73 +1952,4 @@ fn draw_browser(l: Lab, mut v: ui.View<Msg>) {
     draw_status(l, mut v)
     hairline_h(mut v, "e5")
     draw_filmstrip(l, mut v)
-}
-
-/// The toolbar: only what concerns the whole window.
-fn lab_bar(l: Lab, mut v: ui.View<Msg>, title: str, note: str, export: Option<Msg>) {
-    let decks = l.filter == PROJECTS
-    toolbar(mut v, true, title, note, |mut v| {
-        tool(mut v, "sidebar.left", "Inspector", l.panels && !l.full, false, lib_msg(.Panels))
-        tool(mut v, "arrow.uturn.backward", "Undo", false, l.undo.is_empty(), lab_msg(LabMsg.Undo))
-        tool(mut v, "arrow.uturn.forward", "Redo", false, l.redo.is_empty(), lab_msg(LabMsg.Redo))
-    }) { mut v =>
-        choices(mut v, "views", ["Browser", "Split View", "Viewer"], if decks { 99 } else if l.full { 2 } else { l.view() }, 210.0, |ix| lib_msg(.View { ix }))
-        v.spacer("gap", .Fixed(8.0), .Fixed(1.0))
-        tool(mut v, "text.below.photo", "Labels", l.captions, false, lib_msg(.Captions))
-        v.spacer("gap2", .Fixed(8.0), .Fixed(1.0))
-        if export is .Some(m) { main_button(mut v, "Export", l.at_table() && (l.laid() == 0 || !l.batch.is_empty()), m) }
-    }
-}
-
-/// A tool in the strip under the picture. Its symbol goes when the window is narrow.
-fn strip_tool(mut v: ui.View<Msg>, wide: bool, symbol: str, label: str, on: bool, off: bool, msg: Msg) {
-    let ink = if off { 0x626262u32 } else if on { WHITE } else { 0xd2d2d2u32 }
-    v.stack(label, ui.Box { w: .Hug, h: .Fixed(23.0) }) { mut v =>
-        if on { well(mut v, 5.0) }
-        v.row("c", ui.Box { w: .Hug, h: .Fill, align: .Center, gap: 4.0, pad: ui.Insets.xy(if wide { 7.0 } else { 6.0 }, 0.0) }) { mut v =>
-            if wide { carved_symbol(mut v, "s", symbol, 15.0, 11.5, ink) }
-            carved(mut v, "n", label, .Hug, 11.0, ui.FACE_REGULAR, .Center, ink)
-        }
-        hit(mut v, label, 5.0, off, msg)
-    }
-}
-
-/// What can be done to the photo, right under it.
-fn draw_tools(l: Lab, mut v: ui.View<Msg>) {
-    let bg = sloped(mut v, 0x3e3e3e, 0x303030)
-    let wide = v.vp().w - l.viewer_x() > 980.0
-    let p = l.photos[l.focus]
-    let n = l.marked()
-    let alone = (l.bare || l.full) && !l.grid
-    v.row("tools", ui.Box { h: .Fixed(TOOLS_H), align: .Center, gap: 2.0, pad: ui.Insets.xy(8.0, 0.0), style: bg }) { mut v =>
-        if l.trashing {
-            v.text_box("ask", if n == 1 { "Move this photo to the Trash?" } else { "Move $n photos to the Trash?" }, .Fill, .Hug, text_style(mut v, 11.0, ui.FACE_MEDIUM, AMBER))
-            small_button(mut v, "Cancel", false, lab_msg(LabMsg.TrashNo))
-            v.spacer("g", .Fixed(5.0), .Fixed(1.0))
-            small_button(mut v, "Move to Trash", false, lab_msg(LabMsg.Trash))
-            return
-        }
-        if l.cropping { v.spacer("s", .Fill, .Fixed(1.0)); strip_tool(mut v, wide, "crop", "Crop", true, false, lab_msg(LabMsg.Crop)); return }
-        if alone && !l.batch.is_empty() { draw_progress(l, mut v); v.spacer("s", .Fill, .Fixed(1.0)) } else {
-            if l.caption_h() == 0.0 || l.grid || l.at_table() || l.comparing() || l.several() { draw_stars(mut v, p.stars, false); v.spacer("g", .Fixed(4.0), .Fixed(1.0)) }
-            if !l.at_table() {
-                strip_tool(mut v, wide, if p.fav { "heart.fill" } else { "heart" }, "Favourite", p.fav, false, lab_msg(LabMsg.Favourite))
-                if l.filter == REMOVED { strip_tool(mut v, wide, "arrow.uturn.up", "Put back", false, false, lab_msg(LabMsg.Remove)); strip_tool(mut v, wide, "trash", "Move to Trash", false, false, lab_msg(LabMsg.Trash)) }
-                else { strip_tool(mut v, wide, "minus.circle", "Remove", false, false, lab_msg(LabMsg.Remove)) }
-            }
-            if l.filter != REMOVED {
-                strip_tool(mut v, wide, "tag", "Keywords", l.hud == HUD_WORDS, false, lib_msg(.Hud { ix: HUD_WORDS }))
-                if n > 1 { strip_tool(mut v, wide, "square.stack", "Stack", false, false, lib_msg(.Stack)) } else if !l.at_table() { strip_tool(mut v, wide, "square.stack", "Auto-stack", l.hud == HUD_AUTO, false, lib_msg(.Hud { ix: HUD_AUTO })) }
-            }
-            v.spacer("s", .Fill, .Fixed(1.0))
-        }
-        if l.at_table() { table_tools(l, mut v, wide); return }
-        if n > 1 && !l.grid && !l.comparing() { strip_tool(mut v, wide, "square.grid.2x2", "Together", l.together, false, lib_msg(.Together)) }
-        strip_tool(mut v, wide, "rectangle.split.2x1", "Compare", l.comparing(), l.photos.len() < 2, lib_msg(.Compare))
-        if l.grid { return }
-        strip_tool(mut v, wide, "crop", "Crop", p.look.cropped(), false, lab_msg(LabMsg.Crop))
-        strip_tool(mut v, wide, "circle.lefthalf.filled", "Original", l.before, false, lab_msg(LabMsg.Before))
-        strip_tool(mut v, wide, "magnifyingglass.circle", "Loupe", l.loupe.open, false, loupe_msg(.Toggle))
-        strip_tool(mut v, wide, "plus.magnifyingglass", "Zoom", l.zoom, false, lab_msg(LabMsg.Zoom))
-    }
 }

@@ -165,7 +165,7 @@ test "the light table fits the smallest window and hangs photos over every edge"
             let bar = spot(w, ui.key("root").child("toolbar"))
             let last = spot(w, ui.key("root").child("toolbar").child("right"))
             assert right_edge(bar) <= size.0 + 0.5 && right_edge(last) <= size.0 + 0.5
-            let first = spot(w, ui.key("root").child("toolbar").child("middle"))
+            let first = spot(w, ui.key("root").child("toolbar").child("left").child("Auto-stack"))
             assert right_edge(first) <= last.x + 0.5
             for p in ["/A.JPG", "/B.JPG"] {
                 let (x, y) = d.lab.to_screen(spot_of(d.lab, p).x, spot_of(d.lab, p).y)

@@ -11,7 +11,7 @@ test "the view switch changes view from anywhere" {
                 let sh = ui.FakeShell {}
                 let w = ui.Scene.open<Msg>(4096, 1040.0, 680.0)
                 w.step_with(d, mut sh, ui.OutlineText {}, show)
-                press(mut w, mut d, spot(w, ui.key("root").child("toolbar").child("right").child("views").child("r").child(name)))
+                press(mut w, mut d, spot(w, ui.key("root").child("toolbar").child("right").child(name)))
                 assert d.asked[0] is .Lab { m: .Lib { m: .View { .. } } }
                 if from == "crop" { d.lab.on(LabMsg.Crop) }
                 d.lab.lib(.View { ix })
@@ -21,7 +21,7 @@ test "the view switch changes view from anywhere" {
                 let main = ui.key("root").child("lab").child("main")
                 assert w.rect_of(main.child("grid")).is_some() == (ix == 0) && w.rect_of(main.child("viewer")).is_some() == (ix > 0)
                 assert w.rect_of(main.child("strip")).is_some() == (ix == 1) && w.rect_of(main.child("status")).is_some() == (ix < 2)
-                assert near_enough(bottom(spot(w, main.child(if ix == 1 { "strip" } else { "tools" }))), 680.0)
+                assert near_enough(bottom(spot(w, main.child(if ix == 1 { "strip" } else if ix == 0 { "grid" } else { "viewer" }))), 680.0)
             }
         }
     }

@@ -1,0 +1,207 @@
+/// The Lab's toolbar, after Aperture's: everything in one row of pictures, in groups with dotted lines between them.
+/// Coloured icons act on the library, the joined strip acts on the photo, and a name appears under the pointer.
+namespace gr_transfer
+
+const TOOL_W: f32 = 33.0
+const CELL_W: f32 = 33.0
+/// The coloured icons, in resources/icons, drawn larger than in the library's list.
+const TOOL_ICONS: [str; 15] = ["inspector", "project", "album", "table", "favourites", "removed", "keywords", "stack", "putback", "trash", "browser", "split", "viewer", "captions", "smart"]
+const TOOL_ICON: f32 = 22.0
+
+fn Lab.tool_icon(l: Lab, name: str) -> Option<ui.ImageId> {
+    for i in 0..l.tool_icons.len() { if TOOL_ICONS[i] == name && !l.tool_icons[i].is_none() { return .Some(l.tool_icons[i]) } }
+    .None
+}
+
+/// A dotted line between groups.
+fn dots(mut v: ui.View<Msg>, key: str) {
+    let dark = v.style(ui.Style { bg: .Some(shade(0.5)) })
+    let light = v.style(ui.Style { bg: .Some(lighten(0.09)) })
+    v.col(key, ui.Box { w: .Fixed(15.0), h: .Fixed(30.0), align: .Center, justify: .Center, gap: 1.0 }) { mut v =>
+        for i in 0..8u64 { v.col_ix(i, ui.Box { w: .Fixed(1.0), h: .Fixed(2.0) }) { mut v => v.rect("d", ui.Box { h: .Fixed(1.0), style: dark }); v.rect("l", ui.Box { h: .Fixed(1.0), style: light }) } }
+    }
+}
+
+/// The name of a button, just below it while the pointer is there.
+fn tip(mut v: ui.View<Msg>, label: str, key: str, w: f32, high: f32) {
+    if !v.hover_within(v.scope_id()) { return }
+    let float = v.style(ui.Style { overlay: true, blocks_input: false, transition: .Snap })
+    let face = v.style(ui.Style { radius: 4.0, bg: .Some(rgb(0x161616)), border_w: 1.0, border: .Some(rgb(0x4c4c4c)), pad: ui.Insets.xy(7.0, 3.0), shadow_blur: 6.0, shadow_dy: 2.0, shadow_alpha: 0.5 })
+    let ink = text_style(mut v, 11.0, ui.FACE_MEDIUM, TEXT)
+    let soft = text_style(mut v, 11.0, ui.FACE_REGULAR, FAINT)
+    let long = v.measure_text(label, ui.Font.sized(11.0, ui.FACE_MEDIUM)) + (if key.is_empty() { 0.0 } else { v.measure_text(key, ui.Font.sized(11.0, ui.FACE_REGULAR)) + 7.0 }) + 18.0
+    v.stack("tip", ui.Box { w: .Fixed(0.0), h: .Fixed(0.0) }) { mut v =>
+        v.row("over", ui.Box { w: .Fixed(std.num.max(long, w)), h: .Fixed(high + 32.0), align: .End, style: float }) { mut v =>
+            v.row("face", ui.Box { w: .Hug, h: .Fixed(22.0), gap: 7.0, align: .Center, style: face }) { mut v =>
+                v.text_box("t", label, .Hug, .Hug, ink)
+                if !key.is_empty() { v.text_box("k", key, .Hug, .Hug, soft) }
+            }
+        }
+    }
+}
+
+/// A coloured icon on the bar itself. `plus` marks the ones that make something new.
+fn icon_tool(l: Lab, mut v: ui.View<Msg>, icon: str, plus: bool, label: str, key: str, on: bool, off: bool, msg: Msg) {
+    let gone = v.style(ui.Style { opacity: if off { 0.32 } else { 1.0 } })
+    // Chosen ones sit in a shallow dip: light enough that the icon still leads.
+    let dip = v.style(ui.Style { radius: 5.0, gradient: ramp(0x272727, 0x343434) })
+    let lip = v.style(ui.Style { radius: 5.0, bg: .Some(rgb(0x5c5c5c)) })
+    v.stack(label, ui.Box { w: .Fixed(TOOL_W), h: .Fixed(32.0) }) { mut v =>
+        if on {
+            v.col("lip", ui.Box { h: .Fill, pad: ui.Insets { left: 1.0, right: 1.0, top: 1.0 } }) { mut v => v.rect("l", ui.Box { h: .Fill, style: lip }) }
+            v.col("dip", ui.Box { h: .Fill, pad: ui.Insets { left: 1.0, right: 1.0, bottom: 1.0 } }) { mut v => v.rect("d", ui.Box { h: .Fill, style: dip }) }
+        }
+        v.col("c", ui.Box { h: .Fill, align: .Center, justify: .Center, pad: ui.Insets { left: if plus { 3.0 } else { 0.0 }, top: if plus { 3.0 } else { 0.0 } } }) { mut v =>
+            if l.tool_icon(icon) is .Some(id) { v.image_styled("i", ui.Size { w: TOOL_ICON, h: TOOL_ICON }, id, gone) }
+        }
+        if plus {
+            v.col("plus", ui.Box { h: .Fill, pad: ui.Insets { left: 1.0, top: 1.0 } }) { mut v =>
+                v.stack("two", ui.Box { w: .Fixed(13.0), h: .Fixed(13.0) }) { mut v =>
+                    v.system_symbol("u", "plus", 13.0, 11.0, 4u8, .Color { color: shade(0.75) })
+                    v.system_symbol("s", "plus", 13.0, 9.0, 3u8, .Color { color: rgb(if off { 0x8a8a8a } else { 0xffffff }) })
+                }
+            }
+        }
+        hit(mut v, label, 5.0, off, msg)
+        tip(mut v, label, key, TOOL_W, 32.0)
+    }
+}
+
+/// A plain picture on the bar, for the two arrows.
+fn plain_tool(mut v: ui.View<Msg>, symbol: str, label: str, key: str, off: bool, msg: Msg) {
+    v.stack(label, ui.Box { w: .Fixed(29.0), h: .Fixed(32.0) }) { mut v =>
+        v.col("c", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => carved_symbol(mut v, "s", symbol, 20.0, 14.0, if off { 0x6e6e6e } else { 0xe4e4e4 }) }
+        hit(mut v, label, 5.0, off, msg)
+        tip(mut v, label, key, 29.0, 32.0)
+    }
+}
+
+/// One key of a joined strip.
+struct Key { symbol: str, label: str, key: str, on: bool = false, off: bool = false, m: Msg }
+
+/// Keys joined into one raised strip. The ones that are on stay pressed in.
+fn strip(mut v: ui.View<Msg>, name: str, keys: Vec<Key>) {
+    let base = plate(mut v, 5.0, 0x181818, 0x181818, 0x181818)
+    let groove = v.style(ui.Style { gradient: ramp(0x3a3a3a, 0x2e2e2e) })
+    let ridge = v.style(ui.Style { bg: .Some(lighten(0.07)) })
+    let n = keys.len()
+    let wide = CELL_W * n.to_f64().to_f32() + 2.0
+    v.stack(name, ui.Box { w: .Fixed(wide), h: .Fixed(27.0), style: base }) { mut v =>
+        skin(mut v, 5.0, 1.0, Metal { top: 0x686868, bottom: 0x4b4b4b, edge: 0x181818, light: 0.16 })
+        v.row("r", ui.Box { h: .Fill, pad: ui.Insets.all(1.0) }) { mut v =>
+            for i in 0..n {
+                let k = keys[i]
+                let a: f32 = if i == 0 { 4.0 } else { 0.0 }
+                let b: f32 = if i + 1 == n { 4.0 } else { 0.0 }
+                let pressed = v.style(ui.Style { gradient: ramp(0x1f1f1f, 0x323232), radii: .Some(ui.CornerRadii { tl: a, bl: a, tr: b, br: b }) })
+                v.stack(k.label, ui.Box { w: .Fixed(CELL_W), h: .Fill }) { mut v =>
+                    if k.on { v.rect("in", ui.Box { h: .Fill, style: pressed }) }
+                    v.col("c", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => carved_symbol(mut v, "s", k.symbol, 20.0, 13.5, if k.off { 0x808080 } else if k.on { WHITE } else { 0xededed }) }
+                    if i > 0 && !k.on && !keys[i - 1].on { v.row("cut", ui.Box { h: .Fill }) { mut v => v.rect("d", ui.Box { w: .Fixed(1.0), h: .Fill, style: groove }); v.rect("l", ui.Box { w: .Fixed(1.0), h: .Fill, style: ridge }) } }
+                    hit(mut v, k.label, 0.0, k.off, k.m)
+                    if k.on { v.describe(ui.SELECTABLE | ui.SELECTED, "") }
+                    tip(mut v, k.label, k.key, CELL_W, 25.0)
+                }
+            }
+        }
+    }
+}
+
+/// What the strip offers: tools for the photo, or for arranging a light table.
+fn Lab.strip_keys(l: Lab) -> Vec<Key> {
+    if l.at_table() {
+        let g = l.table_group() ?? 0
+        let laid = l.laid()
+        return [
+            Key { symbol: "square.and.arrow.down.on.square", label: "Place all", key: "", off: laid == l.photos.len(), m: table_msg(.PlaceAll) }
+            Key { symbol: "tray.and.arrow.down", label: "Put back in album", key: "⌫", off: l.picked().is_empty(), m: table_msg(.Off) }
+            Key { symbol: "rectangle.3.group", label: "Arrange", key: "", off: laid == 0, m: table_msg(.Menu) }
+            Key { symbol: "circle.lefthalf.filled", label: "White backdrop", key: "", on: l.shelf.groups[g].paper == 1, m: table_msg(.Paper) }
+            Key { symbol: "minus.magnifyingglass", label: "Smaller", key: "", m: table_msg(.Zoom { by: 0.8 }) }
+            Key { symbol: "plus.magnifyingglass", label: "Larger", key: "", m: table_msg(.Zoom { by: 1.25 }) }
+            Key { symbol: "arrow.up.left.and.down.right.magnifyingglass", label: "Show all", key: "F", off: laid == 0, m: table_msg(.Fit) }
+        ]
+    }
+    let none = l.photos.is_empty() || l.filter == PROJECTS
+    let single = none || l.grid
+    let out: Vec<Key> = []
+    if l.marked() > 1 && !single { out.push(Key { symbol: "square.grid.2x2", label: "Selected together", key: "S", on: l.together && !l.comparing(), m: lib_msg(.Together) }) }
+    out.push(Key { symbol: "rectangle.split.2x1", label: "Compare", key: "O", on: l.comparing(), off: none || l.photos.len() < 2, m: lib_msg(.Compare) })
+    out.push(Key { symbol: "crop", label: "Crop", key: "C", off: none, m: lab_msg(LabMsg.Crop) })
+    out.push(Key { symbol: "circle.lefthalf.filled", label: "Original", key: "B", on: l.before && !single, off: single, m: lab_msg(LabMsg.Before) })
+    out.push(Key { symbol: "magnifyingglass.circle", label: "Loupe", key: "`", on: l.loupe.open, off: none, m: loupe_msg(.Toggle) })
+    out.push(Key { symbol: "plus.magnifyingglass", label: "Zoom", key: "Z", on: l.zoom && !single, off: none, m: lab_msg(LabMsg.Zoom) })
+    out
+}
+
+fn lab_bar(l: Lab, mut v: ui.View<Msg>, export: Option<Msg>) {
+    let bar = v.style(ui.Style { gradient: ramp(0x545454, 0x383838) })
+    let none = l.photos.is_empty() || l.filter == PROJECTS
+    let roomy = v.vp().w >= 1180.0
+    let n = l.marked()
+    let some = !none && n > 1 // several chosen photos go into whatever is made
+    let view = if l.filter == PROJECTS { 99u64 } else if l.full { 2 } else { l.view() }
+    v.row("toolbar", ui.Box { h: .Fixed(TOOLBAR_H - 1.0), align: .Center, style: bar }) { mut v =>
+        v.row("left", ui.Box { w: .Fill, align: .Center, pad: ui.Insets { left: 90.0 } }) { mut v =>
+            choices(mut v, "tab", ["Import", "Film Lab"], 1, 142.0, |ix| Msg.Tab { ix })
+            v.spacer("g", .Fixed(4.0), .Fixed(1.0))
+            dots(mut v, "d1")
+            icon_tool(l, mut v, "project", true, "New project", "⌘N", false, false, lib_msg(.New { kind: PROJECT, fill: some }))
+            icon_tool(l, mut v, "album", true, "New album", "⌘L", false, false, lib_msg(.New { kind: ALBUM, fill: some }))
+            icon_tool(l, mut v, "table", true, "New light table", "", false, false, lib_msg(.New { kind: TABLE, fill: some }))
+            dots(mut v, "d2")
+            if l.filter == REMOVED {
+                icon_tool(l, mut v, "putback", false, "Put back", "⌫", false, none, lab_msg(LabMsg.Remove))
+                icon_tool(l, mut v, "trash", false, "Move to Trash", "", l.trashing, none, lab_msg(LabMsg.Trash))
+            } else {
+                let fav = if none { false } else { l.photos[l.focus].fav }
+                icon_tool(l, mut v, "favourites", false, "Favourite", ".", fav, none, lab_msg(LabMsg.Favourite))
+                icon_tool(l, mut v, "keywords", false, "Keywords", "K", l.hud == HUD_WORDS, none, lib_msg(.Hud { ix: HUD_WORDS }))
+                if n > 1 && !none { icon_tool(l, mut v, "stack", false, "Stack", "⌘K", false, false, lib_msg(.Stack)) } else { icon_tool(l, mut v, "stack", false, "Auto-stack", "", l.hud == HUD_AUTO, none, lib_msg(.Hud { ix: HUD_AUTO })) }
+                if !l.at_table() { icon_tool(l, mut v, "removed", false, "Remove", "⌫", false, none, lab_msg(LabMsg.Remove)) }
+            }
+            if roomy {
+                dots(mut v, "d3")
+                plain_tool(mut v, "arrow.uturn.backward", "Undo", "⌘Z", l.undo.is_empty(), lab_msg(LabMsg.Undo))
+                plain_tool(mut v, "arrow.uturn.forward", "Redo", "⇧⌘Z", l.redo.is_empty(), lab_msg(LabMsg.Redo))
+            }
+        }
+        v.row("right", ui.Box { w: .Hug, align: .Center, justify: .End, pad: ui.Insets { right: 14.0 } }) { mut v =>
+            strip(mut v, "tools", l.strip_keys())
+            dots(mut v, "d4")
+            icon_tool(l, mut v, "browser", false, "Browser", "G", view == 0, false, lib_msg(.View { ix: 0 }))
+            icon_tool(l, mut v, "split", false, "Split View", "V", view == 1, false, lib_msg(.View { ix: 1 }))
+            icon_tool(l, mut v, "viewer", false, "Viewer", "V", view == 2, false, lib_msg(.View { ix: 2 }))
+            dots(mut v, "d5")
+            icon_tool(l, mut v, "captions", false, "Labels", "D", l.captions, false, lib_msg(.Captions))
+            icon_tool(l, mut v, "inspector", false, "Inspector", "I", l.panels && !l.full, false, lib_msg(.Panels))
+            v.spacer("g", .Fixed(9.0), .Fixed(1.0))
+            if export is .Some(m) { main_button(mut v, "Export", l.at_table() && (l.laid() == 0 || !l.batch.is_empty()), m) }
+        }
+    }
+    hairline_h(mut v, "toolbar line")
+}
+
+/// A question or a message over the picture, where there is no bar to carry it.
+fn draw_notice(l: Lab, mut v: ui.View<Msg>) {
+    if l.photos.is_empty() || l.exporting || l.cropping { return }
+    let alone = (l.bare || l.full) && !l.grid && l.filter != PROJECTS
+    let busy = alone && !l.batch.is_empty()
+    if !l.trashing && !busy && !(alone && !l.note.is_empty()) { return }
+    let (vw, vh) = l.viewer_in(v.vp().w, v.vp().h)
+    let n = l.marked()
+    let float = v.style(ui.Style { overlay: true, blocks_input: false, transition: .Snap })
+    let face = v.style(ui.Style { radius: 8.0, bg: .Some(rgb(0x262626)), border_w: 1.0, border: .Some(rgb(0x585858)), pad: ui.Insets.xy(14.0, 0.0), shadow_blur: 16.0, shadow_dy: 4.0, shadow_alpha: 0.5 })
+    let ink = text_style(mut v, 12.0, ui.FACE_MEDIUM, TEXT)
+    v.stack("notice", ui.Box { w: .Fixed(0.0), h: .Fixed(0.0) }) { mut v =>
+        v.col("over", ui.Box { w: .Fixed(l.viewer_x() + vw), h: .Fixed(TOOLBAR_H + vh - 16.0), align: .Center, justify: .End, pad: ui.Insets { left: l.viewer_x() }, style: float }) { mut v =>
+            v.row("face", ui.Box { w: .Hug, h: .Fixed(40.0), align: .Center, gap: 9.0, style: face }) { mut v =>
+                if l.trashing {
+                    v.text_box("ask", if n == 1 { "Move this photo to the Trash?" } else { "Move $n photos to the Trash?" }, .Hug, .Hug, ink)
+                    small_button(mut v, "Cancel", false, lab_msg(LabMsg.TrashNo))
+                    small_button(mut v, "Move to Trash", false, lab_msg(LabMsg.Trash))
+                } else if busy { draw_progress(l, mut v) } else { v.text_box("t", l.note, .Hug, .Hug, ink) }
+            }
+        }
+    }
+}

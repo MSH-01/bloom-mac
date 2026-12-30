@@ -1,0 +1,48 @@
+namespace gr_transfer
+
+test "every button on the toolbar names itself under the pointer, inside the window" {
+    provide { std.sys.Host, Dark } {
+        for vw in [1040.0f32, 1360.0] {
+            let d = desk()?
+            let sh = ui.FakeShell {}
+            let w = ui.Scene.open<Msg>(4096, vw, 700.0)
+            w.step_with(d, mut sh, ui.OutlineText {}, show)
+            let left = ui.key("root").child("toolbar").child("left")
+            let right = ui.key("root").child("toolbar").child("right")
+            let all: Vec<ui.Id> = []
+            for n in ["New project", "New album", "New light table", "Favourite", "Keywords", "Auto-stack", "Remove"] { all.push(left.child(n)) }
+            for n in ["Compare", "Crop", "Original", "Loupe", "Zoom"] { all.push(right.child("tools").child("r").child(n)) }
+            for n in ["Browser", "Split View", "Viewer", "Labels", "Inspector"] { all.push(right.child(n)) }
+            for id in all {
+                let r = spot(w, id)
+                w.input_with(mut d, .Move { x: r.x + r.w / 2.0, y: r.y + r.h / 2.0 }, show, hear)
+                w.step_with(d, mut sh, ui.OutlineText {}, show)
+                let t = spot(w, id.child("tip").child("over").child("face"))
+                assert t.y >= bottom(r) && t.x >= 0.0 && right_edge(t) <= vw && bottom(t) < TOOLBAR_H + 40.0
+                for other in all { if other != id { assert w.rect_of(other.child("tip")).is_none() } }
+            }
+        }
+    }
+}
+
+test "with no bar below, questions and progress float over the picture" {
+    provide { std.sys.Host, Dark } {
+        for scene in ["trash", "trash alone", "busy", "note", "quiet"] {
+            let d = desk()?
+            d.lab.bare = scene != "trash"
+            d.lab.trashing = scene.contains("trash")
+            if scene == "note" { d.lab.note = "Exported 3 files" }
+            if scene == "busy" { d.lab.batch.push(Batch { path: "/A.JPG", name: "A", look: Look {}, size: 0, border: 0 }); d.lab.total = 3 }
+            let sh = ui.FakeShell {}
+            let w = ui.Scene.open<Msg>(4096, 1040.0, 680.0)
+            w.step_with(d, mut sh, ui.OutlineText {}, show)
+            let face = ui.key("root").child("notice").child("over").child("face")
+            assert w.rect_of(face).is_some() == (scene != "quiet")
+            if scene == "quiet" { continue }
+            let r = spot(w, face)
+            assert r.x > PANEL_W && right_edge(r) < 1040.0 && bottom(r) < 680.0
+            if d.lab.trashing { press(mut w, mut d, spot(w, face.child("Cancel"))); assert d.asked[0] is .Lab { m: .TrashNo } }
+            if scene == "busy" { press(mut w, mut d, spot(w, face.child("Stop"))); assert d.asked[0] is .Lab { m: .Stop } }
+        }
+    }
+}

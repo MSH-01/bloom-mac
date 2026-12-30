@@ -87,7 +87,7 @@ test "films, papers, sections, filmstrip and toolbar all answer a click" {
         assert d.asked[1] is .Lab { m: .Paper { .. } }
         press(mut w, mut d, spot(w, ui.key("root").child("lab").child("films").child("parts").child("list").child("Film").child("fold").child("hit")))
         assert d.asked[2] is .Lab { m: .Fold { ix: 1 } }
-        press(mut w, mut d, spot(w, ui.key("root").child("lab").child("main").child("tools").child("Zoom").child("hit")))
+        press(mut w, mut d, spot(w, ui.key("root").child("toolbar").child("right").child("tools").child("r").child("Zoom").child("hit")))
         assert d.asked[3] is .Lab { m: .Zoom }
         press(mut w, mut d, spot(w, ui.key("root").child("toolbar").child("right").child("go")))
         assert d.asked[4] is .Lab { m: .Export }
@@ -159,24 +159,23 @@ priv fn assert_fits(w: ui.Scene<Msg>, vw: f32, vh: f32, exporting: bool) {
     assert near_enough(bottom(strip), vh) && bottom(status) <= strip.y + 1.0
     let go = spot(w, root.child("toolbar").child("right").child("go"))
     let tabs = spot(w, root.child("toolbar").child("left").child("tab"))
-    let title = spot(w, root.child("toolbar").child("middle"))
-    assert right_edge(go) <= vw && right_edge(tabs) <= title.x && right_edge(title) <= vw
+    assert right_edge(go) <= vw && right_edge(tabs) <= go.x
     if exporting {
+        let title = spot(w, root.child("toolbar").child("middle"))
+        assert right_edge(tabs) <= title.x && right_edge(title) <= go.x
         let cards = spot(w, main.child("sizes"))
         let options = spot(w, root.child("export").child("options"))
         assert near_enough(options.x, 0.0) && near_enough(bottom(options), vh) && right_edge(options) <= cards.x && near_enough(right_edge(cards), vw) && bottom(cards) <= status.y + 1.0
         return
     }
-    let views = spot(w, root.child("toolbar").child("right").child("views"))
-    assert right_edge(title) <= views.x + 1.0 && right_edge(views) <= go.x
+    let left = root.child("toolbar").child("left")
+    let right = root.child("toolbar").child("right")
+    let last = if vw >= 1180.0 { "Redo" } else if w.rect_of(left.child("Remove")).is_some() { "Remove" } else { "Put back" }
+    assert right_edge(spot(w, left.child(last))) <= spot(w, right.child("tools")).x && right_edge(spot(w, right.child("Inspector"))) <= go.x
     let films = spot(w, root.child("lab").child("films"))
     let viewer = spot(w, main.child("viewer"))
-    let tools = spot(w, main.child("tools"))
-    let first = spot(w, main.child("tools").child("Favourite"))
-    let last = spot(w, main.child("tools").child("Zoom"))
-    assert first.x >= tools.x && right_edge(last) <= vw && right_edge(spot(w, main.child("tools").child("Auto-stack"))) <= spot(w, main.child("tools").child("Compare")).x
     assert near_enough(films.x, 0.0) && near_enough(bottom(films), vh) && right_edge(films) <= viewer.x + 0.5 && near_enough(right_edge(viewer), vw)
-    assert viewer.w >= 200.0 && bottom(viewer) <= tools.y && bottom(tools) <= status.y
+    assert viewer.w >= 200.0 && bottom(viewer) <= status.y
 }
 
 test "every window size fits, during a drag and after it" {
