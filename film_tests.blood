@@ -50,7 +50,7 @@ fn patch(p: Vec<f32>, scene: [f64; 3]) -> [f64; 3] {
 test "every stock and paper is complete" {
     provide { std.sys.Host } {
         let k = test_pack()?
-        assert k.films.len() == 23 && k.papers.len() == 14
+        assert k.films.len() == 25 && k.papers.len() == 16 && k.filters.len() == 7
         for f in k.films {
             assert f.sens.len() == 123 && f.dye.len() == 123 && f.base.len() == 41 && f.curves.len() == 384 && f.rms.len() == 3 && f.halo.len() == 3
             assert f.slide || k.papers.any { q => q.id == f.paper }
@@ -147,5 +147,129 @@ test "every slider stays physical at its limits" {
                 last = y
             }
         }
+    }
+}
+
+priv fn slope(k: Pack, look: Look) -> f64 {
+    let p = k.params(look, false)
+    let hi = luma(patch(p, [GREY * 1.4, GREY * 1.4, GREY * 1.4]))
+    let lo = luma(patch(p, [GREY / 1.4, GREY / 1.4, GREY / 1.4]))
+    std.f64.log10(hi / lo)
+}
+
+priv fn chroma(c: [f64; 3]) -> f64 {
+    let y = luma(c)
+    std.f64.max(std.f64.abs(c[0] - y), std.f64.max(std.f64.abs(c[1] - y), std.f64.abs(c[2] - y))) / y
+}
+
+test "however the film is exposed or developed, the lab prints grey as grey" {
+    provide { std.sys.Host } {
+        let k = test_pack()?
+        for f in k.films {
+            for look in [Look { film: f.id.clone(), meter: 2.0 }, Look { film: f.id.clone(), meter: -1.0 }, Look { film: f.id.clone(), push: 2.0 }, Look { film: f.id.clone(), push: -1.0 }, Look { film: f.id.clone(), bleach: 1.0 }] {
+                let c = patch(k.params(look, false), [GREY, GREY, GREY])
+                if std.f64.abs(luma(c) - GREY) > 0.006 { std.sys.Stdio.eprintln("${f.id} meter ${look.meter} push ${look.push} bleach ${look.bleach}: ${luma(c)}") }
+                assert near(luma(c), GREY, 0.006)
+                if !f.slide { assert near(c[0], GREY, 0.006) && near(c[2], GREY, 0.006) }
+            }
+        }
+    }
+}
+
+test "pushing adds contrast and grain, pulling takes contrast away" {
+    provide { std.sys.Host } {
+        let k = test_pack()?
+        for f in k.films {
+            let flat = slope(k, Look { film: f.id.clone(), push: -1.0 })
+            let usual = slope(k, Look { film: f.id.clone() })
+            let hard = slope(k, Look { film: f.id.clone(), push: 2.0 })
+            if !f.slide && (hard <= usual || flat > usual + 0.002) { std.sys.Stdio.eprintln("${f.id}: pull $flat box $usual push $hard") }
+            if !f.slide { assert hard > usual && flat <= usual + 0.002 }
+            assert k.params(Look { film: f.id.clone(), push: 1.0 }, false)[42] > k.params(Look { film: f.id.clone() }, false)[42]
+        }
+    }
+}
+
+test "everything stays brighter with more light, however extreme the process" {
+    provide { std.sys.Host } {
+        let k = test_pack()?
+        for f in k.films {
+            for look in [Look { film: f.id.clone(), meter: 4.0 }, Look { film: f.id.clone(), push: 2.0, bleach: 1.0, colour: 2.0 }, Look { film: f.id.clone(), push: -1.0, meter: -2.0 }, Look { film: f.id.clone(), cross: true, push: 2.0 }, Look { film: f.id.clone(), light: 3 }] {
+                let p = k.params(look, false)
+                let last = -1.0
+                for i in 0..36 {
+                    let e = GREY * std.f64.pow(2.0, i.to_f64() / 3.0 - 7.0)
+                    let y = luma(patch(p, [e, e, e]))
+                    if y < last - 0.0005 { std.sys.Stdio.eprintln("${f.id} meter ${look.meter} push ${look.push} cross ${look.cross} light ${look.light} step $i: $last to $y") }
+                    assert y >= last - 0.003 && y < 1.05
+                    last = y
+                }
+            }
+        }
+    }
+}
+
+test "tungsten film goes blue in daylight and daylight film goes orange indoors" {
+    provide { std.sys.Host } {
+        let k = test_pack()?
+        let day = patch(k.params(Look { film: "kodak_vision3_500t", light: 1 }, false), [GREY, GREY, GREY])
+        let lamp = patch(k.params(Look { film: "kodak_portra_400", light: 3 }, false), [GREY, GREY, GREY])
+        let fixed = patch(k.params(Look { film: "kodak_vision3_500t", light: 1, filter: "w85" }, false), [GREY, GREY, GREY])
+        assert day[2] > day[0] * 1.3 && lamp[0] > lamp[2] * 1.3
+        assert chroma(fixed) < chroma(day) * 0.5 // the 85 filter exists to put this right
+    }
+}
+
+test "contrast filters darken what they block" {
+    provide { std.sys.Host } {
+        let k = test_pack()?
+        let sky: [f64; 3] = [0.10, 0.18, 0.40]
+        let last = 1.0
+        for id in ["", "w8", "w21", "w25"] {
+            let y = luma(patch(k.params(Look { film: "trix_400", filter: id.clone() }, false), sky))
+            assert y < last
+            last = y
+        }
+        let leaf: [f64; 3] = [0.08, 0.20, 0.06]
+        assert luma(patch(k.params(Look { film: "trix_400", filter: "w58" }, false), leaf)) > luma(patch(k.params(Look { film: "trix_400" }, false), leaf))
+        let plain = k.params(Look { film: "kodak_portra_400" }, false)
+        let ignored = k.params(Look { film: "kodak_portra_400", filter: "w25" }, false)
+        for i in 0..9 { assert plain[i] == ignored[i] } // a red filter left over from black and white does nothing here
+    }
+}
+
+test "skipping the bleach adds contrast and drains colour" {
+    provide { std.sys.Host } {
+        let k = test_pack()?
+        for id in ["kodak_vision3_250d", "kodak_portra_400", "kodak_ektachrome_100"] {
+            let red: [f64; 3] = [0.35, 0.08, 0.06]
+            let before = patch(k.params(Look { film: id.clone() }, false), red)
+            let after = patch(k.params(Look { film: id.clone(), bleach: 1.0 }, false), red)
+            assert chroma(after) < chroma(before) && after[0] > after[2]
+            assert slope(k, Look { film: id.clone(), bleach: 1.0 }) > slope(k, Look { film: id.clone() })
+        }
+    }
+}
+
+test "crossed slide film prints like a negative, with a cast and more contrast" {
+    provide { std.sys.Host } {
+        let k = test_pack()?
+        for f in k.films {
+            if !can_cross(f) { continue }
+            let look = Look { film: f.id.clone(), cross: true }
+            assert !is_slide(f, look) && k.params(look, false)[9] == 0.0
+            assert slope(k, look) > slope(k, Look { film: "kodak_portra_400" })
+        }
+    }
+}
+
+test "split grade runs from soft to hard" {
+    provide { std.sys.Host } {
+        let k = test_pack()?
+        let soft = slope(k, Look { film: "trix_400", paper: "mgsplit", split: -1.0 })
+        let even = slope(k, Look { film: "trix_400", paper: "mgsplit" })
+        let hard = slope(k, Look { film: "trix_400", paper: "mgsplit", split: 1.0 })
+        assert soft < even && even < hard
+        assert soft > slope(k, Look { film: "trix_400", paper: "mg00" }) * 0.9 && hard < slope(k, Look { film: "trix_400", paper: "mg5" }) * 1.1
     }
 }

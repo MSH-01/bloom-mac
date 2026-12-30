@@ -7,9 +7,10 @@ using namespace metal;
 constant int NW = 41;    // 380..780 nm in 10 nm steps
 constant int NC = 128;   // points per curve
 constant int O_INHIBIT = 64, O_CURVE = 448, O_PAPER = 832;
-constant int O_BASE = 1216, O_DYE = 1257, O_PRINT = 1380, O_PBASE = 1503, O_PDYE = 1544, O_VIEW = 1667;
+constant int O_BASE = 1216, O_DYE = 1257, O_PRINT = 1380, O_PBASE = 1503, O_PDYE = 1544, O_VIEW = 1667, O_SPOT = 1790;
 
-struct Region { float2 origin; float pitch; float seed; }; // full-resolution pixel of (0,0), microns per pixel
+// Full-resolution pixel of (0,0), microns per pixel; then the photo's size and the crop, for work done at the enlarger.
+struct Region { float2 origin; float pitch; float seed; float2 photo, corner, frame; };
 
 static float curve(constant float *p, int table, int layer, float x, float x0, float dx) {
     float t = clamp((x - x0) / dx, 0.0f, float(NC - 1) - 0.001f);
@@ -59,6 +60,25 @@ kernel void halate(texture2d<float, access::read> e [[texture(0)]], texture2d<fl
     float3 s = float3(p[38], p[39], p[40]);
     float3 back = 0.65f * near.read(g).rgb + 0.35f * far.read(g).rgb;
     dst.write(float4(e.read(g).rgb * (1.0f - s) + s * back, 1.0f), g);
+}
+
+// A diffusion filter on the lens: part of the light spreads out before it ever reaches the film.
+kernel void veil(texture2d<float, access::read> e [[texture(0)]], texture2d<float, access::read> near [[texture(1)]],
+                 texture2d<float, access::read> far [[texture(2)]], texture2d<float, access::write> dst [[texture(3)]],
+                 constant float *p [[buffer(0)]], uint2 g [[thread_position_in_grid]]) {
+    dst.write(float4(mix(e.read(g).rgb, 0.55f * near.read(g).rgb + 0.45f * far.read(g).rgb, p[51]), 1.0f), g);
+}
+
+// Dodging and burning, as log10 of the change in brightness wanted at this point.
+static float held(constant float *p, constant Region &r, float2 g) {
+    float2 at = r.origin + g + 0.5f;
+    float sum = p[52] * smoothstep(0.35f, 1.0f, length((at - r.corner) / r.frame - 0.5f) * 1.41421f);
+    for (int i = 0; i < int(p[53]); i++) {
+        constant float *s = p + O_SPOT + i * 4;
+        float d = length(at - float2(s[0], s[1]) * r.photo) / (s[2] * max(r.photo.x, r.photo.y));
+        sum += s[3] * (1.0f - smoothstep(0.35f, 1.0f, d)); // a hand is never still, so edges are soft
+    }
+    return sum;
 }
 
 // 3. Development inhibitors released by each layer. They diffuse sideways, which sharpens edges and colour.
@@ -113,6 +133,7 @@ kernel void develop(texture2d<float, access::read> e [[texture(0)]], texture2d<f
         d[i] = max(v + sigma * z, 0.0f);
     }
     float3 paper = 0.0f, out = 0.0f;
+    float local = held(p, r, float2(g));
     if (!slide) {
         for (int w = 0; w < NW; w++) {
             float t = exp10(-(p[O_BASE + w] + d.x * p[O_DYE + w] + d.y * p[O_DYE + NW + w] + d.z * p[O_DYE + 2 * NW + w]));
@@ -120,7 +141,7 @@ kernel void develop(texture2d<float, access::read> e [[texture(0)]], texture2d<f
         }
         float3 q;
         for (int i = 0; i < 3; i++) {
-            float le = p[26 + i] + log10(max(paper[i], 1e-9f)) * p[30] + p[31]; // grey sits at p[26+i]; contrast pivots on it
+            float le = p[26 + i] + log10(max(paper[i], 1e-9f)) * p[30] + p[31] - local; // grey sits at p[26+i]; contrast pivots on it
             q[i] = curve(p, O_PAPER, i, le, p[24], p[25]);
         }
         for (int w = 0; w < NW; w++) {
@@ -132,7 +153,7 @@ kernel void develop(texture2d<float, access::read> e [[texture(0)]], texture2d<f
             float t = exp10(-(p[O_BASE + w] + d.x * p[O_DYE + w] + d.y * p[O_DYE + NW + w] + d.z * p[O_DYE + 2 * NW + w]));
             out += t * float3(p[O_VIEW + w], p[O_VIEW + NW + w], p[O_VIEW + 2 * NW + w]);
         }
-        out = 0.184f * pow(max(out, 1e-6f) / 0.184f, p[30]) * exp2(p[31] * 3.3219f);
+        out = 0.184f * pow(max(out, 1e-6f) / 0.184f, p[30]) * exp2((p[31] + local) * 3.3219f);
     }
     if (mono) { // toned silver: warm or cool, strongest in the shadows
         float y = dot(out, float3(0.2126f, 0.7152f, 0.0722f)), k = p[29] * (1.0f - y);

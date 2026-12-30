@@ -71,7 +71,7 @@ test "films, papers, sections, filmstrip and toolbar all answer a click" {
     provide { std.sys.Host } {
         let d = desk()?
         let sh = ui.FakeShell {}
-        let w = ui.Scene.open<Msg>(4096, 1360.0, 880.0)
+        let w = ui.Scene.open<Msg>(4096, 1360.0, 1200.0)
         w.step_with(d, mut sh, ui.OutlineText {}, show)
         let strip = spot(w, ui.key("root").child("strip"))
         press(mut w, mut d, ui.Rect { x: strip.x + 12.0 + 112.0, y: strip.y + 10.0, w: 100.0, h: 67.0 })
@@ -186,5 +186,79 @@ test "every window size fits, during a drag and after it" {
                 assert_fits(w, size.0, size.1, exporting)
             }
         }
+    }
+}
+
+test "spots land where the picture is clicked, even when cropped, and belong to one photo" {
+    provide { std.sys.Host } {
+        let d = desk()?
+        d.lab.photos[1].marked = true
+        d.lab.photos[0].look.crop_x = 0.5
+        d.lab.photos[0].look.crop_w = 0.5
+        d.lab.brush = 2
+        d.lab.spot_drag(.Start, 0.5, 0.5)
+        assert d.lab.photos[0].look.spots.len() == 1 && d.lab.photos[1].look.spots.is_empty()
+        let s = d.lab.photos[0].look.spots[0]
+        assert near(s.x, 0.75, 0.001) && near(s.y, 0.5, 0.001) && s.ev < 0.0
+        d.lab.spot_drag(.Move, 0.6, 0.4)
+        d.lab.spot_drag(.Move, 0.7, 0.4)
+        assert near(d.lab.photos[0].look.spots[0].x, 0.85, 0.001) && d.lab.undo.len() <= 2
+        d.lab.spot_drag(.Start, 0.7, 0.42) // near the first: takes hold of it
+        assert d.lab.photos[0].look.spots.len() == 1
+        for i in 0..12 { d.lab.spot_drag(.Start, 0.08 * i.to_f64(), 0.95) }
+        assert d.lab.photos[0].look.spots.len() <= MAX_SPOTS
+    }
+}
+
+test "a saved look carries the process, never the framing" {
+    provide { std.sys.Host } {
+        let d = desk()?
+        d.lab.photos[0].look = Look { film: "trix_400", push: 1.0, crop_w: 0.5, angle: 2.0, spots: [Spot { x: 0.5, y: 0.5 }] }
+        d.lab.save_look()
+        d.lab.save_look()
+        assert d.lab.recipes[0].name == "Tri-X 400 pushed" && d.lab.recipes[1].name == "Tri-X 400 pushed 2"
+        d.lab.recipe = 0
+        d.lab.rename("Street")
+        assert d.lab.recipes[0].name == "Street"
+        let k = Look { film: "kodak_portra_400", crop_h: 0.7 }
+        wear(mut k, d.lab.recipes[0].look)
+        assert k.film == "trix_400" && k.push == 1.0 && k.crop_h == 0.7 && k.crop_w == 1.0 && k.spots.is_empty() && k.angle == 0.0
+    }
+}
+
+test "every new control fits the panel" {
+    provide { std.sys.Host } {
+        let d = desk()?
+        d.lab.open = [true, true, true, true, true, true]
+        d.lab.brush = 1
+        d.lab.photos[0].look = Look { film: "trix_400", paper: "mgsplit", spots: [Spot { x: 0.5, y: 0.5 }] }
+        d.lab.spot = 0
+        d.lab.save_look()
+        let sh = ui.FakeShell {}
+        let w = ui.Scene.open<Msg>(4096, 1360.0, 1800.0)
+        w.step_with(d, mut sh, ui.OutlineText {}, show)
+        for (part, name) in [("p1", "Push"), ("p1", "Film exposure"), ("p2", "Split grade"), ("p2", "Edges"), ("p4", "Diffusion"), ("p4", "filter"), ("p5", "Strength")] {
+            let r = spot(w, row(part, name))
+            assert r.w > 200.0 && r.x + r.w <= 1360.0
+        }
+    }
+}
+
+test "typing a look's name never touches the photos" {
+    provide { std.sys.Host } {
+        let d = desk()?
+        d.lab.save_look()
+        let sh = ui.FakeShell {}
+        let w = ui.Scene.open<Msg>(4096, 1360.0, 880.0)
+        w.step_with(d, mut sh, ui.OutlineText {}, show)
+        press(mut w, mut d, spot(w, ui.key("root").child("lab").child("films").child("saved").child("rows").child("name")))
+        d.asked.clear()
+        let keys: [ui.KeyIn; 4] = [.Char { ch: '.' }, .Char { ch: 'b' }, .Char { ch: 'g' }, .Char { ch: 'c' }]
+        for k in keys { w.input_with(mut d, .Key { key: k }, show, hear) }
+        w.input_with(mut d, .Commit { text: ".bgc" }, show, hear)
+        w.input_with(mut d, .Key { key: .Backspace }, show, hear)
+        w.input_with(mut d, .Key { key: .Left }, show, hear)
+        assert !d.asked.is_empty()
+        for m in d.asked { assert m is .NameLook { .. } }
     }
 }

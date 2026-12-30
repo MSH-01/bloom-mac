@@ -8,8 +8,21 @@ const NC: u64 = 128
 const LE0: f64 = -3.0
 const DLE: f64 = 7.0 / 127.0
 const GREY: f64 = 0.184
-const PARAMS: u64 = 1790
+const PARAMS: u64 = 1822
+const SPOT_AT: u64 = 1790
+pub const MAX_SPOTS: u64 = 8
+const STOP: f64 = 0.30103 // one stop, in log exposure
 const RAW_EV: f64 = 0.53
+// Processing constants; sources are in data/process.json. The three for pushing are estimates: no maker publishes them.
+const PUSH_SPEED: f64 = 0.9 // share of a stop gained per stop of slide push
+const PUSH_DMAX: f64 = 0.05 // of a slide's black lost per stop
+const PUSH_GRAIN: f64 = 0.10 // extra granularity per stop
+// Slide film in C-41 against the same film in its own process: layer contrasts of 1.52, 2.26 and 2.00 (Kodak patent,
+// Elite II 100) over Ektachrome's 1.65, 1.91 and 1.87. Other slide films are assumed to change alike.
+const CROSS_R: f64 = 0.92
+const CROSS_G: f64 = 1.18
+const CROSS_B: f64 = 1.07
+const SILVER: f64 = 0.44 // silver left by skipping the bleach, per unit of dye: from Deluxe's infrared densities for prints
 
 /// A film stock or a printing paper. Tables are per layer, red then green then blue.
 @derive(std.Json)
@@ -33,10 +46,23 @@ pub struct Stock {
     light: str
     view: str
     mono: bool
+    dev: Vec<f64> = [] // stops of push that were measured, lowest first
+    devs: Vec<f64> = [] // their curves, one after another
+    shift: f64 = 0.0 // split grade paper: how much slower the hard filter is than the soft one
 }
+
+/// Glass in front of the lens: how much of each wavelength it lets through.
+@derive(std.Json)
+pub struct Filter { id: str, name: str, mono: bool, t: Vec<f64> }
+
+/// One place held back (dodged, brighter) or given more light (burned, darker) under the enlarger.
+/// Position and radius are fractions of the whole photo; the radius counts against its longer side.
+@derive(std.Json, Copy, Eq)
+pub struct Spot { x: f64, y: f64, r: f64 = 0.15, ev: f64 = 0.5 }
 
 @derive(std.Json)
 pub struct Pack {
+    filters: Vec<Filter> = []
     cmf: Vec<f64>
     primaries: Vec<f64>
     d55: Vec<f64>
@@ -72,6 +98,16 @@ pub struct Look {
     flip: bool = false
     ax: f64 = 0.5 // which part survives when a shape trims the photo further
     ay: f64 = 0.5
+    meter: f64 = 0.0 // stops of extra light on the film, corrected in the print
+    push: f64 = 0.0 // rated this many stops faster, then developed longer to match
+    light: u64 = 0 // 0 what the film expects, 1 daylight, 2 shade, 3 tungsten
+    filter: str = ""
+    bleach: f64 = 0.0
+    cross: bool = false
+    split: f64 = 0.0 // split grade: -1 all soft exposure, 1 all hard
+    diffuse: f64 = 0.0
+    edges: f64 = 0.0 // stops at the corners; below zero burns them darker
+    spots: Vec<Spot> = []
 }
 
 /// Width of the exposed frame in microns. A smaller frame is enlarged more, so its grain looks bigger.
@@ -192,26 +228,159 @@ pub fn balance(paper: Stock, view: Vec<f64>, white: f64) -> [f64; 3] {
 
 fn put(mut p: Vec<f32>, at: u64, from: Vec<f64>, n: u64) { for i in 0..n { p[at + i] = from[i].to_f32() } }
 
+/// Black body of a given temperature, for light sources without a table.
+fn glow(kelvin: f64) -> Vec<f64> {
+    let out: Vec<f64> = []
+    for w in 0..NW {
+        let m = (380.0 + 10.0 * w.to_f64()) * 0.000000001
+        out.push(std.f64.pow(m * 1000000.0, -5.0) / (std.f64.exp(0.014388 / (m * kelvin)) - 1.0))
+    }
+    out
+}
+
+fn measured(s: Stock, push: f64, i: u64) -> f64 {
+    let n = s.dev.len()
+    let to = std.f64.clamp(push, s.dev[0], s.dev[n - 1])
+    let j: u64 = 0
+    while j + 2 < n && s.dev[j + 1] < to { j += 1 }
+    let t = (to - s.dev[j]) / (s.dev[j + 1] - s.dev[j])
+    s.devs[j * 3 * NC + i] * (1.0 - t) + s.devs[(j + 1) * 3 * NC + i] * t
+}
+
+/// Longer or shorter development. Films without published times borrow the measured change of a relative:
+/// Portra 800 for colour negative, Tri-X for black and white. Slides use the constants below.
+fn pushed(k: Pack, mut s: Stock, push: f64) {
+    if push == 0.0 { return }
+    let was = s.curves.clone()
+    if s.slide {
+        for l in 0..3u64 { for i in 0..NC {
+            let x = LE0 + i.to_f64() * DLE
+            s.curves[l * NC + i] = at_curve(was, l, x + PUSH_SPEED * push * STOP) * (1.0 - PUSH_DMAX * push)
+        } }
+    } else {
+        let own = s.dev.len() > 1
+        let ix = k.film(if own { s.id } else if s.mono { "trix_400" } else { "kodak_portra_800" }) ?? return
+        let kin = k.films[ix]
+        // Where no pull was measured, it mirrors half the first push.
+        let pulled = push < kin.dev[0]
+        let to = if pulled { -(push) } else { push }
+        let sign = if pulled { -0.5 } else { 1.0 }
+        for l in 0..3u64 {
+            let last = 0.0
+            for i in 0..NC {
+                let o = l * NC + i
+                last = std.f64.max(was[o] + sign * (measured(kin, to, o) - kin.curves[o]), last)
+                s.curves[o] = last
+            }
+        }
+    }
+    for l in 0..3u64 { s.rms[l] = s.rms[l] * (1.0 + PUSH_GRAIN * push) }
+}
+
+/// Slide film in negative chemistry: the silver that reversal would have bleached away becomes the dye image.
+fn crossed(mut s: Stock) {
+    let gain: [f64; 3] = [CROSS_R, CROSS_G, CROSS_B]
+    for l in 0..3u64 {
+        let most = s.curves[l * NC]
+        for i in 0..NC { s.curves[l * NC + i] = std.f64.max(most - s.curves[l * NC + i], 0.0) * gain[l] }
+    }
+    s.slide = false
+}
+
+/// Skipping the bleach leaves a neutral silver image under the dyes, spread evenly over the three.
+fn unbleached(mut s: Stock, amount: f64) {
+    for i in 0..3 * NW { s.dye[i] = s.dye[i] + amount * SILVER / 3.0 }
+}
+
+/// The least exposure that reaches each step of density on one grade.
+fn reaching(curve: Vec<f64>, most: f64) -> Vec<f64> {
+    let out: Vec<f64> = []
+    let i: u64 = 0
+    for n in 0..STEPS {
+        let d = most * n.to_f64() / (STEPS - 1).to_f64()
+        while i + 2 < NC && curve[i + 1] < d { i += 1 }
+        let rise = curve[i + 1] - curve[i]
+        out.push(LE0 + DLE * (i.to_f64() + if rise > 0.000001 { std.f64.clamp((d - curve[i]) / rise, 0.0, 1.0) } else { 1.0 }))
+    }
+    out
+}
+
+const STEPS: u64 = 240
+
+fn share(a: Vec<f64>, b: Vec<f64>, n: u64, soft: f64, hard: f64) -> f64 { exp10(soft - a[n]) + exp10(hard - b[n]) }
+
+/// Two exposures on one sheet, through the softest filter and the hardest. A density is reached when the shares each
+/// exposure has earned towards it, on its own grade's curve, add up to one.
+fn split_grade(k: Pack, mut q: Stock, mix: f64) {
+    let soft = k.papers.find_index { p => p.id == "mg00" } ?? 0
+    let hard = k.papers.find_index { p => p.id == "mg5" } ?? 0
+    let most = std.f64.min(k.papers[soft].curves[NC - 1], k.papers[hard].curves[NC - 1]) * 0.999
+    let a = reaching(k.papers[soft].curves, most)
+    let b = reaching(k.papers[hard].curves, most)
+    let n: u64 = 0
+    for i in 0..NC {
+        let x = LE0 + i.to_f64() * DLE
+        while n + 1 < STEPS && share(a, b, n + 1, x - mix * 0.6, x + mix * 0.6 - q.shift) >= 1.0 { n += 1 }
+        let d = n.to_f64()
+        if n + 1 < STEPS {
+            let hi = share(a, b, n, x - mix * 0.6, x + mix * 0.6 - q.shift)
+            let lo = share(a, b, n + 1, x - mix * 0.6, x + mix * 0.6 - q.shift)
+            if hi > 1.0 && hi - lo > 0.000001 { d += (hi - 1.0) / (hi - lo) }
+        }
+        for l in 0..3u64 { q.curves[l * NC + i] = most * d / (STEPS - 1).to_f64() }
+    }
+}
+
+pub fn can_cross(f: Stock) -> bool { f.slide && f.id != "kodak_kodachrome_64" } // Kodachrome has no dyes of its own to develop
+
+/// Whether this look ends as a slide rather than a print.
+pub fn is_slide(f: Stock, look: Look) -> bool { f.slide && !(look.cross && can_cross(f)) }
+
+/// The film as it comes out of the tank.
+fn Pack.processed(k: Pack, f: Stock, look: Look) -> Stock {
+    let s = f.clone()
+    pushed(k, mut s, look.push)
+    if look.cross && can_cross(f) { crossed(mut s) }
+    if s.slide && look.bleach > 0.0 { unbleached(mut s, look.bleach) }
+    s
+}
+
 /// Packs one look for the shader. `rendered` photos (JPEGs) first have the camera's own curve undone.
 pub fn Pack.params(k: Pack, look: Look, rendered: bool) -> Vec<f32> {
     let film_ix = k.film(look.film) ?? 0
-    let f = k.films[film_ix]
-    let q = k.papers[k.paper_for(f, look)]
+    let f = k.processed(k.films[film_ix], look)
+    let q = k.papers[k.paper_for(f, look)].clone()
+    if q.id == "mgsplit" { split_grade(k, mut q, look.split) }
+    if !f.mono && look.bleach > 0.0 { unbleached(mut q, look.bleach) }
     let p: Vec<f32> = Vec.filled(PARAMS, 0.0f32)
 
     // Exposure: how much of each colour of light each layer absorbs, balanced so white light reads grey.
     let light = if f.light == "T" { k.tungsten.clone() } else { k.d55.clone() }
+    let scene = match look.light { 1 => k.d55.clone(), 2 => glow(7500.0), 3 => k.tungsten.clone(), _ => light.clone() }
+    let glass = k.filters.find_index { g => g.id == look.filter && g.mono == f.mono }
+    if glass is .Some(i) { for w in 0..NW { scene[w] = scene[w] * k.filters[i].t[w] } }
     let wb: [f64; 3] = [std.f64.pow(2.0, look.warmth * 0.45), std.f64.pow(2.0, -(look.tint * 0.30)), std.f64.pow(2.0, -(look.warmth * 0.55))]
     let slide_ev = if f.slide { slide_speed(k, f) } else { 0.0 }
     // Cameras meter RAW so that grey lands near 12.7% of full scale, film's reference is 18.4%: 0.53 stops.
     let raw_ev = if rendered { 0.0 } else { RAW_EV }
-    let gain = std.f64.pow(2.0, look.exposure + slide_ev + raw_ev)
+    // Less light when the film is rated faster. A slide has no print to correct it, so it is metered to land right.
+    let shift = if f.slide { 0.0 } else { look.meter - look.push }
+    let gain = std.f64.pow(2.0, look.exposure + slide_ev + raw_ev + shift)
+    let caught: Vec<f64> = []
     for l in 0..3u64 {
         let row: [f64; 3] = [0.0, 0.0, 0.0]
-        for c in 0..3u64 { for w in 0..NW { row[c] = row[c] + f.sens[l * NW + w] * light[w] * k.primaries[c * NW + w] } }
-        let sum = row[0] + row[1] + row[2]
-        for c in 0..3u64 { p[l * 3 + c] = (row[c] / sum * wb[c] * gain).to_f32() }
+        let sum = 0.0
+        for c in 0..3u64 { for w in 0..NW {
+            let s = f.sens[l * NW + w] * k.primaries[c * NW + w]
+            row[c] = row[c] + s * scene[w]
+            sum += s * light[w]
+        } }
+        for c in 0..3u64 { caught.push(row[c] / sum) }
     }
+    // The meter allows for the light and the filter, so together the layers get what they expect; any difference is the cast.
+    let met = 0.0
+    for x in caught { met += x / 3.0 }
+    for i in 0..9u64 { p[i] = (caught[i] / met * wb[i % 3] * gain).to_f32() }
     p[9] = if f.slide { 1.0f32 } else { 0.0f32 }
     p[10] = if f.mono { 1.0f32 } else { 0.0f32 }
     p[11] = if rendered { 1.55f32 } else { 0.0f32 }
@@ -266,6 +435,17 @@ pub fn Pack.params(k: Pack, look: Look, rendered: bool) -> Vec<f32> {
     p[46] = frame_um(look.format).to_f32()
     p[48] = f.soft.to_f32()
     p[47] = if f.mono { 2.0f32 } else if f.slide { 1.0f32 } else { 0.0f32 }
+    p[51] = (0.5 * look.diffuse).to_f32()
+    p[52] = (look.edges * STOP).to_f32()
+    let spots = std.num.min(look.spots.len(), MAX_SPOTS)
+    p[53] = spots.to_f64().to_f32()
+    for i in 0..spots {
+        let s = look.spots[i]
+        p[SPOT_AT + i * 4] = s.x.to_f32()
+        p[SPOT_AT + i * 4 + 1] = s.y.to_f32()
+        p[SPOT_AT + i * 4 + 2] = s.r.to_f32()
+        p[SPOT_AT + i * 4 + 3] = (s.ev * STOP).to_f32()
+    }
     p[49] = 25.0f32
     p[50] = 7.0f32
     put(mut p, 64, inhibit, 3 * NC)
@@ -284,7 +464,7 @@ pub fn Pack.params(k: Pack, look: Look, rendered: bool) -> Vec<f32> {
     }
 
     // Enlarger: what each paper layer receives through the negative, relative to a grey negative.
-    let grey = densities(f, [0.0, 0.0, 0.0])
+    let grey = densities(f, [shift * STOP, shift * STOP, shift * STOP])
     for l in 0..3u64 {
         let sum = 0.0
         for w in 0..NW { sum += transmit(f, grey, w) * q.sens[l * NW + w] * k.enlarger[w] }
@@ -304,9 +484,9 @@ fn slide_speed(k: Pack, f: Stock) -> f64 {
     let view = viewer(k, f)
     let clear = seen(f, view, [0.0, 0.0, 0.0])
     let white = std.f64.max(clear[0], std.f64.max(clear[1], clear[2]))
-    let lo = -2.0
-    let hi = 2.0
-    for _ in 0..30 {
+    let lo = -5.0
+    let hi = 3.0
+    for _ in 0..34 {
         let mid = (lo + hi) / 2.0
         let x = mid * 0.30103
         if luma(seen(f, view, densities(f, [x, x, x]))) / white < GREY { lo = mid } else { hi = mid }

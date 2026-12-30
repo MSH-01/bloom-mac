@@ -25,13 +25,15 @@ const HIST_W: u64 = 496
 const HIST_H: u64 = 160
 const SETTLE: u64 = 12 // ticks of stillness before the small pictures catch up with a slider
 
-@derive(Copy, Eq) pub enum Knob { Exposure, Warmth, Tint, Bright, Contrast, Colour, Grain, Halation, Tone }
+@derive(Copy, Eq) pub enum Knob { Exposure, Warmth, Tint, Bright, Contrast, Colour, Grain, Halation, Tone, Meter, Push, Bleach, Split, Diffuse, Edges }
 
 @derive(Copy)
 pub enum LabMsg {
     Click { at: u64, cmd: bool, shift: bool }, MarkAll, Step { by: i64 }, Family { ix: u64 }, Film { ix: u64 }, NoFilm
     Set { knob: Knob, value: f32 }, Home { knob: Knob }, Paper { ix: u64 }, Format { ix: u64 }, ResetPart { ix: u64 }, Fold { ix: u64 }
     Favourite, Remove, Trash, TrashNo, Filter { ix: u64 }, Order, Grid, GridPage { by: i64 }, Open { at: u64 }
+    Light { ix: u64 }, Glass { ix: u64 }, Cross, SaveLook, UseLook { ix: u64 }, DropLook, Rename, Named
+    Brush { ix: u64 }, SpotDrag { kind: ui.DragKind, x: f32, y: f32 }, SpotSize { value: f32 }, SpotEv { value: f32 }, SpotRemove
     Before, Zoom, Full, Undo, Redo, Scroll { by: f32 }
     Drag { kind: ui.DragKind, x: f32, y: f32, dx: f32, dy: f32 }, Stop, AddFolder
     Crop, CropCancel, CropReset, CropFlip, CropRatio { ix: u64 }, CropAngle { value: f32 }, CropDrag { kind: ui.DragKind, x: f32, y: f32, dx: f32, dy: f32, near_x: f32, near_y: f32 }
@@ -48,7 +50,9 @@ pub fn Tile.empty() -> Tile { Tile { image: ui.ImageId.none() } }
 pub struct Photo { path: str, name: str, raw: bool, look: Look, marked: bool = false, fav: bool = false, tile: Tile }
 
 @derive(std.Json) pub struct SavedLook { path: str, look: Look }
-@derive(std.Json) pub struct SavedLab { folders: Vec<str> = [], looks: Vec<SavedLook> = [], sizes: Vec<u64> = [], border: u64 = 0, out: str = "", favourites: Vec<str> = [], removed: Vec<str> = [], oldest_first: bool = false }
+/// A look with a name, to use again. It never carries a crop or dodging, which belong to one picture.
+@derive(std.Json) pub struct Recipe { name: str, look: Look }
+@derive(std.Json) pub struct SavedLab { folders: Vec<str> = [], looks: Vec<SavedLook> = [], sizes: Vec<u64> = [], border: u64 = 0, out: str = "", favourites: Vec<str> = [], removed: Vec<str> = [], oldest_first: bool = false, recipes: Vec<Recipe> = [] }
 
 /// Where a photo stood in the library.
 pub struct Flag { path: str, fav: bool, gone: bool }
@@ -98,7 +102,12 @@ pub struct Lab {
     edge: u64 = 0 // longest side, in pixels, of the preview on screen
     resized: u64 = 0
     full: bool = false
-    open: [bool; 4] = [true, true, true, true]
+    open: [bool; 6] = [true, true, true, true, false, false]
+    recipes: Vec<Recipe> = []
+    recipe: u64 = 0 // the saved look last used
+    naming: bool = false // its name is being typed, so letters are not shortcuts
+    brush: u64 = 0 // 1 dodges, 2 burns
+    spot: u64 = 99 // the spot being adjusted
     undo: Vec<Undo> = []
     redo: Vec<Undo> = []
     editing: u64 = 0 // which control is being dragged, so one drag is one undo
@@ -135,7 +144,8 @@ pub struct Lab {
     anchor_y: f64 = 0.5
 }
 
-const FAMILIES: [str; 4] = ["Colour negative", "Slide", "Cinema", "Black and white"]
+const SAVED: u64 = 4
+const FAMILIES: [str; 5] = ["Colour negative", "Slide", "Cinema", "Black and white", ""]
 
 pub fn Lab.new(root: str, store: str, out: str) -> Lab {
     let pack = Pack { cmf: [], primaries: [], d55: [], tungsten: [], d50: [], projector: [], enlarger: [], films: [], papers: [] }
@@ -164,6 +174,7 @@ pub fn Lab.open(mut l: Lab) needs { Dark, std.sys.Fs } {
         if !saved.sizes.is_empty() { for i in 0..SIZES { l.sizes[i] = saved.sizes.contains(i) } }
         l.border = saved.border
         l.oldest_first = saved.oldest_first
+        for q in saved.recipes { l.recipes.push(Recipe { name: q.name.clone(), look: q.look.clone() }) }
         for p in saved.favourites { l.favs.insert(p.clone()) }
         for p in saved.removed { l.gone.insert(p.clone()) }
         if !saved.out.is_empty() { l.out = saved.out.clone() }
@@ -226,6 +237,7 @@ pub fn Lab.save(mut l: Lab) needs { std.sys.Fs } {
     for i in 0..SIZES { if l.sizes[i] { out.sizes.push(i) } }
     l.looks.for_each { path, look => if look != (Look {}) { out.looks.push(SavedLook { path: path.clone(), look: look.clone() }) } }
     out.oldest_first = l.oldest_first
+    for q in l.recipes { out.recipes.push(Recipe { name: q.name.clone(), look: q.look.clone() }) }
     for p in l.favs.items_view() { out.favourites.push(p.clone()) }
     for p in l.gone.items_view() { out.removed.push(p.clone()) }
     let store = l.store
@@ -434,9 +446,12 @@ fn Lab.tiles_due(l: Lab) -> bool {
 }
 
 /// Applies an edit to the photo on screen and every other selected photo. `part` names the control in use.
-fn Lab.edit(mut l: Lab, part: u64, change: |mut Look| -> ()) {
+fn Lab.edit(mut l: Lab, part: u64, change: |mut Look| -> ()) { l.edit_some(part, false, change) }
+
+/// `solo` keeps the edit to the photo on screen, for work that only fits one picture.
+fn Lab.edit_some(mut l: Lab, part: u64, solo: bool, change: |mut Look| -> ()) {
     if l.photos.is_empty() { return }
-    let all = l.photos[l.focus].marked
+    let all = l.photos[l.focus].marked && !solo
     if part == 0 || part != l.editing || l.settle == 0 {
         let was: Vec<SavedLook> = []
         for i in 0..l.photos.len() { if i == l.focus || (all && l.photos[i].marked) { was.push(SavedLook { path: l.photos[i].path.clone(), look: l.photos[i].look.clone() }) } }
@@ -467,6 +482,69 @@ fn Lab.recrop(mut l: Lab, change: |mut Look| -> ()) {
     change(mut l.photos[l.focus].look)
     l.looks.insert(l.photos[l.focus].path.clone(), l.photos[l.focus].look.clone())
     l.unsaved = true
+}
+
+/// Everything about how a photo is developed, without what belongs to its own framing.
+fn wear(mut k: Look, from: Look) {
+    let own = k.clone()
+    k = from.clone()
+    k.set_frame(own.frame())
+    k.angle = own.angle
+    k.ratio = own.ratio
+    k.flip = own.flip
+    k.ax = own.ax
+    k.ay = own.ay
+    k.spots = own.spots.clone()
+}
+
+fn Lab.save_look(mut l: Lab) {
+    let k = l.photos[l.focus].look.clone()
+    let ix = l.pack.film(k.film) ?? return
+    let plain = Look {}
+    wear(mut plain, k)
+    let base = l.pack.films[ix].name.clone()
+    if k.push > 0.04 { base = "$base pushed" } else if k.cross { base = "$base crossed" } else if k.meter > 0.04 { base = "$base bright" }
+    let name = base.clone()
+    let n: u64 = 2
+    while (l.recipes.any { q => q.name == name }) { name = "$base $n"; n += 1 }
+    l.recipes.push(Recipe { name, look: plain })
+    l.recipe = l.recipes.len() - 1
+    l.family = SAVED
+    l.naming = true
+    l.unsaved = true
+}
+
+pub fn Lab.rename(mut l: Lab, name: str) {
+    if l.naming && l.recipe < l.recipes.len() { l.recipes[l.recipe].name = name.clone(); l.unsaved = true }
+}
+
+/// The picture shows the crop; spots are kept in fractions of the whole photo, so recropping leaves them in place.
+fn Lab.spot_drag(mut l: Lab, kind: ui.DragKind, u: f64, w: f64) {
+    if l.focus >= l.photos.len() || l.brush == 0 || kind == .End || kind == .Cancel { return }
+    let k = l.photos[l.focus].look.clone()
+    let x = k.crop_x + std.f64.clamp(u, 0.0, 1.0) * k.crop_w
+    let y = k.crop_y + std.f64.clamp(w, 0.0, 1.0) * k.crop_h
+    if kind == .Move {
+        let at = l.spot
+        if at < k.spots.len() { l.edit_some(30, true) { mut q => q.spots[at].x = x; q.spots[at].y = y } }
+        return
+    }
+    // Take hold of a spot by its middle, or start a new one.
+    let (pw, ph) = (l.photo_w, l.photo_h)
+    let long = std.f64.max(pw, ph)
+    let best = 0.5
+    let hit: u64 = 99
+    for i in 0..k.spots.len() {
+        let s = k.spots[i]
+        let d = std.f64.hypot((s.x - x) * pw, (s.y - y) * ph) / (s.r * long)
+        if d < best { best = d; hit = i }
+    }
+    l.editing = 0
+    if hit < 99 { l.spot = hit; return }
+    if k.spots.len() >= MAX_SPOTS { l.note = "That's as many spots as one print can take"; return }
+    l.spot = k.spots.len()
+    let ev = if l.brush == 1 { 0.7 } else { -0.7 }
+    l.edit_some(30, true) { mut q => q.spots.push(Spot { x, y, ev }) }
 }
 
 fn Lab.end_crop(mut l: Lab) {
@@ -561,6 +639,7 @@ pub fn Lab.resize(mut l: Lab, w: f32, h: f32, scale: f32) {
 
 /// Shows another photo. Stepping inside a selection keeps it; stepping outside starts a new one.
 fn Lab.go(mut l: Lab, at: u64) {
+    if at != l.focus { l.spot = 99 }
     if at >= l.photos.len() || at == l.focus && l.photos[at].marked { return }
     if l.cropping { l.end_crop() }
     if !l.photos[at].marked { for i in 0..l.photos.len() { l.photos[i].marked = i == at } }
@@ -630,6 +709,7 @@ pub fn Lab.step_batch(mut l: Lab) needs { Dark } {
 }
 
 pub fn Lab.on(mut l: Lab, m: LabMsg) needs { Dark, std.sys.Fs } {
+    l.naming = false // anything else ends the typing
     match m {
         .Click { at, cmd, shift } => {
             if at >= l.photos.len() { return }
@@ -690,6 +770,7 @@ pub fn Lab.on(mut l: Lab, m: LabMsg) needs { Dark, std.sys.Fs } {
         }
         .Remove => {
             if l.photos.is_empty() || l.cropping { return }
+            if l.brush > 0 { l.on(LabMsg.SpotRemove); return } // Delete means the spot while working on spots
             let n = l.marked()
             let back = l.filter == 3
             l.flag { mut f => f.gone = !back }
@@ -728,6 +809,35 @@ pub fn Lab.on(mut l: Lab, m: LabMsg) needs { Dark, std.sys.Fs } {
             if to >= 0 && to.to_u64() * GRID_PAGE < l.photos.len() { l.grid_page = to.to_u64() }
         }
         .Open { at } => { l.go(at); l.grid = false; l.show_focus(); l.main_dirty = true }
+        .Light { ix } => l.edit(0) { mut k => k.light = ix }
+        .Glass { ix } => {
+            if l.photos.is_empty() { return }
+            let f = l.pack.film(l.photos[l.focus].look.film) ?? return
+            let list = glasses(l.pack, l.pack.films[f].mono)
+            let id = if ix == 0 || ix > list.len() { "" } else { l.pack.filters[list[ix - 1]].id.clone() }
+            l.edit(0) { mut k => k.filter = id.clone() }
+        }
+        .Cross => { if l.photos.is_empty() { return }; let on = !l.photos[l.focus].look.cross; l.edit(0) { mut k => k.cross = on } }
+        .SaveLook => { if l.photos.is_empty() { return }; l.save_look() }
+        .UseLook { ix } => {
+            if ix >= l.recipes.len() { return }
+            l.recipe = ix
+            let from = l.recipes[ix].look.clone()
+            l.edit(0) { mut k => wear(mut k, from) }
+        }
+        .Rename => l.naming = l.recipe < l.recipes.len()
+        .Named => {}
+        .DropLook => { if l.recipe < l.recipes.len() { let _ = try l.recipes.remove(l.recipe); l.unsaved = true } }
+        .Brush { ix } => { l.brush = ix; l.spot = 99; l.zoom = false; l.before = false; l.main_dirty = true }
+        .SpotDrag { kind, x, y } => l.spot_drag(kind, x.to_f64(), y.to_f64())
+        .SpotSize { value } => { let at = l.spot; l.edit_some(31, true) { mut k => if at < k.spots.len() { k.spots[at].r = value.to_f64() } } }
+        .SpotEv { value } => { let at = l.spot; l.edit_some(32, true) { mut k => if at < k.spots.len() { k.spots[at].ev = value.to_f64() } } }
+        .SpotRemove => {
+            let at = l.spot
+            if l.photos.is_empty() || at >= l.photos[l.focus].look.spots.len() { return }
+            l.edit_some(0, true) { mut k => let _ = try k.spots.remove(at) }
+            l.spot = 99
+        }
         .Before => { l.before = !l.before; l.main_dirty = true }
         .Drag { kind, x, y, dx, dy } => {
             if kind == .Start { l.from_x = l.cx; l.from_y = l.cy }
@@ -751,6 +861,7 @@ pub fn Lab.on(mut l: Lab, m: LabMsg) needs { Dark, std.sys.Fs } {
             l.redo.clear()
             l.crop_base = p.frame()
             l.cropping = true
+            l.brush = 0
             l.exporting = false
             l.grid = false
             l.zoom = false
@@ -785,7 +896,7 @@ pub fn Lab.on(mut l: Lab, m: LabMsg) needs { Dark, std.sys.Fs } {
                 l.recrop { mut k => k.set_frame(f) }
             }
         }
-        .Export => { if l.cropping { l.end_crop() }; l.exporting = true; l.grid = false; l.zoom = false; l.full = false; l.note = ""; l.outdate_shapes() }
+        .Export => { if l.cropping { l.end_crop() }; l.exporting = true; l.brush = 0; l.grid = false; l.zoom = false; l.full = false; l.note = ""; l.outdate_shapes() }
         .ExportClose => { l.exporting = false; l.main_dirty = true }
         .ExportGo => { l.start_batch(); l.exporting = false; l.main_dirty = true }
         .ExportPick { ix } => { l.sizes[ix] = !l.sizes[ix]; l.unsaved = true }
@@ -829,7 +940,7 @@ fn Lab.reshape(mut l: Lab, ix: u64, flip: bool) {
 }
 
 fn knob_id(k: Knob) -> u64 {
-    match k { .Exposure => 1, .Warmth => 2, .Tint => 3, .Bright => 4, .Contrast => 5, .Colour => 6, .Grain => 7, .Halation => 8, .Tone => 9 }
+    match k { .Exposure => 1, .Warmth => 2, .Tint => 3, .Bright => 4, .Contrast => 5, .Colour => 6, .Grain => 7, .Halation => 8, .Tone => 9, .Meter => 10, .Push => 11, .Bleach => 12, .Split => 13, .Diffuse => 14, .Edges => 15 }
 }
 
 fn knob_home(k: Knob) -> f64 { match k { .Contrast | .Colour | .Grain | .Halation => 1.0, _ => 0.0 } }
@@ -845,16 +956,24 @@ fn set_knob(mut k: Look, knob: Knob, x: f64) {
         .Grain => k.grain = x
         .Halation => k.halation = x
         .Tone => k.tone = x
+        .Meter => k.meter = x
+        .Push => k.push = x
+        .Bleach => k.bleach = x
+        .Split => k.split = x
+        .Diffuse => k.diffuse = x
+        .Edges => k.edges = x
     }
 }
 
-/// Inspector sections: 0 exposure, 1 film, 2 print, 3 paper.
+/// Inspector sections: 0 exposure, 1 film, 2 print, 3 paper, 4 lens and light, 5 dodge and burn.
 fn reset_part(mut k: Look, part: u64) {
     let d = Look {}
     if part == 0 { k.exposure = d.exposure; k.warmth = d.warmth; k.tint = d.tint }
-    if part == 1 { k.colour = d.colour; k.grain = d.grain; k.halation = d.halation; k.format = d.format }
-    if part == 2 { k.bright = d.bright; k.contrast = d.contrast; k.tone = d.tone }
+    if part == 1 { k.colour = d.colour; k.grain = d.grain; k.halation = d.halation; k.format = d.format; k.meter = 0.0; k.push = 0.0; k.cross = false }
+    if part == 2 { k.bright = d.bright; k.contrast = d.contrast; k.tone = d.tone; k.bleach = 0.0; k.edges = 0.0; k.split = 0.0 }
     if part == 3 { k.paper = "" }
+    if part == 4 { k.light = 0; k.filter = ""; k.diffuse = 0.0 }
+    if part == 5 { k.spots = [] }
 }
 
 fn part_changed(k: Look, part: u64) -> bool {
@@ -1016,14 +1135,55 @@ fn framed(mut v: ui.View<Msg>, t: Tile, w: f32, h: f32, ring: u32) {
     }
 }
 
+/// Looks saved to use again.
+fn draw_saved(l: Lab, mut v: ui.View<Msg>, k: Look) {
+    let worn = Look {}
+    wear(mut worn, k)
+    v.scroll("saved", ui.Box { h: .Fill, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+        v.col("rows", ui.Box { gap: 4.0 }) { mut v =>
+            if l.recipes.is_empty() {
+                let soft = text_style(mut v, 11.5, ui.FACE_REGULAR, SOFT)
+                v.text("e1", "Develop a photo the way you like,", soft)
+                v.text("e2", "then save the look to use it again.", soft)
+                v.spacer("e3", .Fill, .Fixed(6.0))
+            }
+            for i in 0..l.recipes.len() {
+                let q = l.recipes[i]
+                let on = q.look == worn
+                let row = v.style(ui.Style { radius: 4.0, bg: .Some(rgb(if on { 0x434343 } else { 0x2f2f2f })) })
+                let name = text_style(mut v, 11.5, ui.FACE_MEDIUM, if on { WHITE } else { 0xcfcfcf })
+                let film = text_style(mut v, 10.5, ui.FACE_REGULAR, AMBER)
+                v.stack_ix(i, ui.Box { h: .Fixed(38.0), style: row }) { mut v =>
+                    v.col("c", ui.Box { h: .Fill, justify: .Center, gap: 2.0, pad: ui.Insets.xy(9.0, 0.0) }) { mut v =>
+                        v.text_box("n", ui.tokens.fit(if q.name.is_empty() { "Untitled" } else { q.name }, 30, .Right), .Hug, .Hug, name)
+                        v.text_box("f", if l.pack.film(q.look.film) is .Some(ix) { l.pack.films[ix].name.clone() } else { "" }, .Hug, .Hug, film)
+                    }
+                    hit(mut v, q.name, 4.0, false, lab_msg(LabMsg.UseLook { ix: i }))
+                }
+            }
+            v.spacer("g", .Fill, .Fixed(4.0))
+            v.row("b", ui.Box { gap: 6.0 }) { mut v =>
+                small_button(mut v, "Save this look", k.film.is_empty(), lab_msg(LabMsg.SaveLook))
+                if l.recipe < l.recipes.len() && !l.naming { small_button(mut v, "Rename", false, lab_msg(LabMsg.Rename)); small_button(mut v, "Delete", false, lab_msg(LabMsg.DropLook)) }
+            }
+            if l.naming && l.recipe < l.recipes.len() {
+                let box = v.style(ui.Style { radius: 4.0, bg: .Some(rgb(WELL)), color: .Some(rgb(TEXT)), border_w: 1.0, border: .Some(rgb(0x4a4a4a)), pad: ui.Insets.xy(8.0, 4.0) })
+                v.spacer("g2", .Fill, .Fixed(2.0))
+                v.field("name", "Look name", l.recipes[l.recipe].name, ui.FieldSpec { h: .Fixed(26.0), font: .Some(ui.Font.sized(12.0, ui.FACE_REGULAR)), style: box }, |move t| Msg.NameLook { text: t })
+                v.row("done", ui.Box { pad: ui.Insets { top: 4.0 } }) { mut v => small_button(mut v, "Done", false, lab_msg(LabMsg.Named)) }
+            }
+        }
+    }
+}
+
 fn draw_films(l: Lab, mut v: ui.View<Msg>) {
     let bg = fill(mut v, PANEL)
     let k = l.photos[l.focus].look
     let w: f32 = 100.0
     let h: f32 = 67.0
     v.col("films", ui.Box { w: .Fixed(FILMS_W), h: .Fill, style: bg }) { mut v =>
-        v.row("fam", ui.Box { pad: ui.Insets.xy(12.0, 10.0) }) { mut v => choices(mut v, "family", ["Negative", "Slide", "Cinema", "B&W"], l.family, 212.0, |ix| lab_msg(LabMsg.Family { ix })) }
-        v.scroll("shelf", ui.Box { h: .Fill, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+        v.row("fam", ui.Box { pad: ui.Insets.xy(12.0, 10.0) }) { mut v => choices(mut v, "family", ["Colour", "Slide", "Cine", "B&W", "Saved"], l.family, 212.0, |ix| lab_msg(LabMsg.Family { ix })) }
+        if l.family == SAVED { draw_saved(l, mut v, k) } else { v.scroll("shelf", ui.Box { h: .Fill, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
             v.col("rows", ui.Box { gap: 10.0 }) { mut v =>
                 let shown: Vec<u64> = [999]
                 for i in 0..l.pack.films.len() { if l.pack.films[i].family == FAMILIES[l.family] { shown.push(i) } }
@@ -1050,7 +1210,7 @@ fn draw_films(l: Lab, mut v: ui.View<Msg>) {
                 }
                 v.spacer("end", .Fill, .Fixed(6.0))
             }
-        }
+        } }
         hairline_h(mut v, "about line")
         let title = text_style(mut v, 12.5, ui.FACE_SEMIBOLD, TEXT)
         let body = text_style(mut v, 11.0, ui.FACE_REGULAR, SOFT)
@@ -1067,12 +1227,47 @@ fn draw_films(l: Lab, mut v: ui.View<Msg>) {
     }
 }
 
+/// Lens filters that suit the film: contrast filters for black and white, warming and cooling for colour.
+fn glasses(k: Pack, mono: bool) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in 0..k.filters.len() { if k.filters[i].mono == mono { out.push(i) } }
+    out
+}
+
+fn draw_light(l: Lab, mut v: ui.View<Msg>, k: Look, mono: bool, off: bool) {
+    let note = text_style(mut v, 11.0, ui.FACE_REGULAR, SOFT)
+    v.text("h1", "Light", note)
+    choices(mut v, "light", ["Matched", "Daylight", "Shade", "Tungsten"], k.light, 248.0, |ix| if off { Msg.LabTick } else { lab_msg(LabMsg.Light { ix }) })
+    v.spacer("s", .Fill, .Fixed(4.0))
+    v.text("h2", "Filter", note)
+    let labels: Vec<str> = ["None"]
+    let now: u64 = 0
+    for i in glasses(l.pack, mono) { labels.push(l.pack.filters[i].name.clone()); if l.pack.filters[i].id == k.filter { now = labels.len() - 1 } }
+    choices(mut v, "filter", labels, now, 248.0, |ix| if off { Msg.LabTick } else { lab_msg(LabMsg.Glass { ix }) })
+    v.spacer("s2", .Fill, .Fixed(4.0))
+    knob(mut v, "Diffusion", .Diffuse, k.diffuse, percent(k.diffuse), 0.0, 1.0, off)
+}
+
+fn draw_spots(l: Lab, mut v: ui.View<Msg>, k: Look, off: bool) {
+    let note = text_style(mut v, 11.0, ui.FACE_REGULAR, SOFT)
+    choices(mut v, "brush", ["Off", "Dodge", "Burn"], l.brush, 248.0, |ix| if off { Msg.LabTick } else { lab_msg(LabMsg.Brush { ix }) })
+    v.spacer("s", .Fill, .Fixed(4.0))
+    if l.brush == 0 { v.text("t", "Dodge brightens a place, burn darkens it.", note); return }
+    if l.spot >= k.spots.len() { v.text("t", "Click the picture to add a spot.", note); return }
+    let s = k.spots[l.spot]
+    adjust(mut v, "Strength", s.ev, signed(s.ev), -2.0, 2.0, 0.0, false, |x| lab_msg(LabMsg.SpotEv { value: x }), lab_msg(LabMsg.SpotEv { value: 0.0 }))
+    adjust(mut v, "Size", s.r, percent(s.r), 0.03, 0.6, 0.15, false, |x| lab_msg(LabMsg.SpotSize { value: x }), lab_msg(LabMsg.SpotSize { value: 0.15 }))
+    v.spacer("s2", .Fill, .Fixed(4.0))
+    v.row("b", ui.Box {}) { mut v => small_button(mut v, "Remove spot", false, lab_msg(LabMsg.SpotRemove)) }
+}
+
 fn draw_adjust(l: Lab, mut v: ui.View<Msg>) {
     let bg = fill(mut v, PANEL)
     let k = l.photos[l.focus].look
     let off = k.film.is_empty()
     let ix = l.pack.film(k.film) ?? 0
     let f = l.pack.films[ix]
+    let slide = is_slide(f, k)
     let body = ui.Insets { left: 14.0, top: 7.0, right: 14.0, bottom: 9.0 }
     v.col("adjust", ui.Box { w: .Fixed(ADJUST_W), h: .Fill, style: bg }) { mut v =>
         let info = v.style(ui.Style { font: ui.Font.aligned(11.0, ui.FACE_REGULAR, .Center), color: .Some(rgb(SOFT)) })
@@ -1092,25 +1287,38 @@ fn draw_adjust(l: Lab, mut v: ui.View<Msg>) {
                         knob(mut v, "Tint", .Tint, k.tint, signed(k.tint), -1.0, 1.0, off)
                     }
                 }
+                section(mut v, "Lens and light", l.open[4], lab_msg(LabMsg.Fold { ix: 4 }), !off && part_changed(k, 4), lab_msg(LabMsg.ResetPart { ix: 4 }))
+                if l.open[4] { v.col("p4", ui.Box { gap: 4.0, pad: body }) { mut v => draw_light(l, mut v, k, f.mono && !off, off) } }
                 section(mut v, "Film", l.open[1], lab_msg(LabMsg.Fold { ix: 1 }), !off && part_changed(k, 1), lab_msg(LabMsg.ResetPart { ix: 1 }))
                 if l.open[1] {
                     v.col("p1", ui.Box { pad: body }) { mut v =>
+                        if !slide || off { knob(mut v, "Film exposure", .Meter, k.meter, signed(k.meter), -2.0, 4.0, off) }
+                        knob(mut v, "Push", .Push, k.push, signed(k.push), -1.0, 2.0, off)
                         if !f.mono || off { knob(mut v, "Colour depth", .Colour, k.colour, percent(k.colour), 0.0, 2.0, off) }
                         knob(mut v, "Grain", .Grain, k.grain, percent(k.grain), 0.0, 2.5, off)
                         knob(mut v, "Halation", .Halation, k.halation, percent(k.halation), 0.0, 4.0, off)
                         v.spacer("s", .Fill, .Fixed(6.0))
                         choices(mut v, "format", ["Half frame", "35mm", "6x7"], if k.format == 1 { 0 } else if k.format == 0 { 1 } else { 2 }, 248.0, |i| lab_msg(LabMsg.Format { ix: if i == 0 { 1 } else if i == 1 { 0 } else { 2 } }))
+                        if can_cross(f) && !off {
+                            v.spacer("s3", .Fill, .Fixed(6.0))
+                            choices(mut v, "tank", ["Slide process", "Cross-process"], if k.cross { 1 } else { 0 }, 248.0, |i| if (i == 1) == k.cross { Msg.LabTick } else { lab_msg(LabMsg.Cross) })
+                        }
                     }
                 }
-                section(mut v, if f.slide && !off { "Slide" } else { "Print" }, l.open[2], lab_msg(LabMsg.Fold { ix: 2 }), !off && part_changed(k, 2), lab_msg(LabMsg.ResetPart { ix: 2 }))
+                section(mut v, if slide && !off { "Slide" } else { "Print" }, l.open[2], lab_msg(LabMsg.Fold { ix: 2 }), !off && part_changed(k, 2), lab_msg(LabMsg.ResetPart { ix: 2 }))
                 if l.open[2] {
                     v.col("p2", ui.Box { pad: body }) { mut v =>
                         knob(mut v, "Brightness", .Bright, k.bright, signed(k.bright), -1.5, 1.5, off)
                         knob(mut v, "Contrast", .Contrast, k.contrast, percent(k.contrast), 0.5, 1.5, off)
                         if f.mono && !off { knob(mut v, "Tone", .Tone, k.tone, signed(k.tone), -1.0, 1.0, off) }
+                        if f.mono && !off && k.paper == "mgsplit" { knob(mut v, "Split grade", .Split, k.split, signed(k.split), -1.0, 1.0, off) }
+                        if !f.mono || off { knob(mut v, "Bleach bypass", .Bleach, k.bleach, percent(k.bleach), 0.0, 1.0, off) }
+                        knob(mut v, "Edges", .Edges, k.edges, signed(k.edges), -2.0, 1.0, off)
                     }
                 }
-                if !f.slide && !off {
+                section(mut v, "Dodge and burn", l.open[5], lab_msg(LabMsg.Fold { ix: 5 }), !off && part_changed(k, 5), lab_msg(LabMsg.ResetPart { ix: 5 }))
+                if l.open[5] { v.col("p5", ui.Box { gap: 4.0, pad: body }) { mut v => draw_spots(l, mut v, k, off) } }
+                if !slide && !off {
                     let now = l.pack.paper_for(f, k)
                     section(mut v, "Paper", l.open[3], lab_msg(LabMsg.Fold { ix: 3 }), part_changed(k, 3), lab_msg(LabMsg.ResetPart { ix: 3 }))
                     if l.open[3] { v.col("p3", ui.Box { pad: ui.Insets.xy(8.0, 6.0) }) { mut v =>
@@ -1124,7 +1332,7 @@ fn draw_adjust(l: Lab, mut v: ui.View<Msg>) {
                             v.stack(q.id, ui.Box { h: .Fixed(22.0), style: row }) { mut v =>
                                 v.row("r", ui.Box { h: .Fill, align: .Center, justify: .SpaceBetween, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
                                     v.text_box("n", q.name, .Hug, .Hug, name)
-                                    v.text_box("d", if q.mono { if i == now { "Ilford" } else { "" } } else { q.note }, .Hug, .Hug, note)
+                                    v.text_box("d", if q.id == "mgsplit" { "Soft and hard" } else if q.mono { if i == now { "Ilford" } else { "" } } else { q.note }, .Hug, .Hug, note)
                                 }
                                 hit(mut v, q.name, 4.0, false, lab_msg(LabMsg.Paper { ix: i }))
                             }
@@ -1204,6 +1412,25 @@ fn draw_crop_bar(l: Lab, mut v: ui.View<Msg>, width: f32) {
     }
 }
 
+/// Where the print has been dodged or burned. The one in hand is brighter.
+fn draw_rings(l: Lab, mut v: ui.View<Msg>, w: f32, h: f32) {
+    let k = l.photos[l.focus].look
+    let long = std.f64.max(l.photo_w, l.photo_h)
+    let pt = w.to_f64() / (l.photo_w * k.crop_w) // points per photo pixel
+    v.canvas_static("rings", ui.Size { w, h }) { mut c =>
+        for i in 0..k.spots.len() {
+            let s = k.spots[i]
+            let r = (s.r * long * pt * 0.7).to_f32() // where the effect is half gone
+            let x = ((s.x - k.crop_x) / k.crop_w).to_f32() * w
+            let y = ((s.y - k.crop_y) / k.crop_h).to_f32() * h
+            // A dark line outside a light one shows on any picture.
+            for (d, w, ink) in [(1.5f32, 1.5f32, ui.Color.from_rgb(0x000000, 0.45)), (0.0f32, if i == l.spot { 2.0f32 } else { 1.2f32 }, ui.Color.from_rgb(0xffffff, if i == l.spot { 0.95 } else { 0.55 }))] {
+                c.arc(ui.canvas.Pt { x, y }, r + d, 0.0, 6.2832, ui.canvas.StrokeStyle { width: w, ink })
+            }
+        }
+    }
+}
+
 fn draw_picture(l: Lab, mut v: ui.View<Msg>) {
     // Sizes come from the window being drawn, and the boxes fill it, so dragging an edge keeps everything in place.
     let (width, height) = viewer_in(v.vp().w, v.vp().h, l.full)
@@ -1227,7 +1454,11 @@ fn draw_picture(l: Lab, mut v: ui.View<Msg>) {
                 let shade = v.style(ui.Style { shadow_blur: if l.zoom { 0.0 } else { 18.0 }, shadow_dy: 4.0, shadow_alpha: if l.zoom { 0.0 } else { 0.45 }, bg: .Some(rgb(0x101010)) })
                 v.stack("print", ui.Box { w: .Fixed(iw * k), h: .Fixed(ih * k), style: shade }) { mut v =>
                     v.image("main", ui.Size { w: iw * k, h: ih * k }, l.main.image)
-                    if l.cropping { if l.main_whole { draw_frame(l, mut v, iw * k, ih * k) } } else {
+                    if l.brush > 0 {
+                        draw_rings(l, mut v, iw * k, ih * k)
+                        v.rect("dab", ui.Box { h: .Fill })
+                        v.on_drag(|e| { let kind = e.kind; .Some(lab_msg(LabMsg.SpotDrag { kind, x: (e.x - e.rect.x) / e.rect.w, y: (e.y - e.rect.y) / e.rect.h })) })
+                    } else if l.cropping { if l.main_whole { draw_frame(l, mut v, iw * k, ih * k) } } else {
                         v.on_drag(|e| {
                             let kind = e.kind
                             .Some(lab_msg(LabMsg.Drag { kind, x: (e.x - e.rect.x) / e.rect.w, y: (e.y - e.rect.y) / e.rect.h, dx: e.x - e.start_x, dy: e.y - e.start_y }))
@@ -1440,6 +1671,30 @@ fn draw_grid(l: Lab, mut v: ui.View<Msg>) {
     }
 }
 
+fn lab_keys(l: Lab, mut v: ui.View<Msg>) {
+    v.key(.Left, ui.Mods {}, lab_msg(LabMsg.Step { by: -1 }))
+    v.key(.Right, ui.Mods {}, lab_msg(LabMsg.Step { by: 1 }))
+    v.key(.Char { ch: 'b' }, ui.Mods {}, lab_msg(LabMsg.Before))
+    v.key(.Char { ch: 'z' }, ui.Mods {}, lab_msg(LabMsg.Zoom))
+    v.key(.Char { ch: 'f' }, ui.Mods {}, lab_msg(LabMsg.Full))
+    v.key(.Char { ch: 'a' }, ui.Mods { cmd: true }, lab_msg(LabMsg.MarkAll))
+    v.key(.Char { ch: 'z' }, ui.Mods { cmd: true }, lab_msg(LabMsg.Undo))
+    v.key(.Char { ch: 'z' }, ui.Mods { cmd: true, shift: true }, lab_msg(LabMsg.Redo))
+    v.key(.Char { ch: 'Z' }, ui.Mods { cmd: true, shift: true }, lab_msg(LabMsg.Redo))
+    v.key(.Char { ch: '.' }, ui.Mods {}, lab_msg(LabMsg.Favourite))
+    v.key(.Backspace, ui.Mods {}, lab_msg(LabMsg.Remove))
+    v.key(.Delete, ui.Mods {}, lab_msg(LabMsg.Remove))
+    v.key(.Char { ch: 'g' }, ui.Mods {}, lab_msg(LabMsg.Grid))
+    v.key(.Char { ch: 'c' }, ui.Mods {}, lab_msg(LabMsg.Crop))
+    v.key(.Char { ch: 'e' }, ui.Mods { cmd: true }, lab_msg(LabMsg.Export))
+    if l.cropping {
+        v.key(.Enter, ui.Mods {}, lab_msg(LabMsg.Crop))
+        v.key(.Escape, ui.Mods {}, lab_msg(LabMsg.CropCancel))
+    } else if l.brush > 0 { v.key(.Escape, ui.Mods {}, lab_msg(LabMsg.Brush { ix: 0 })) }
+    else if l.exporting { v.key(.Escape, ui.Mods {}, lab_msg(LabMsg.ExportClose)) }
+    else if l.full { v.key(.Escape, ui.Mods {}, lab_msg(LabMsg.Full)) }
+}
+
 pub fn draw_lab(l: Lab, mut v: ui.View<Msg>) {
     if !l.problem.is_empty() || l.photos.is_empty() {
         toolbar(mut v, true, "", "", |mut v| {
@@ -1461,26 +1716,10 @@ pub fn draw_lab(l: Lab, mut v: ui.View<Msg>) {
         if hidden { hairline_h(mut v, "e4"); draw_status(l, mut v) }
         return
     }
-    v.key(.Left, ui.Mods {}, lab_msg(LabMsg.Step { by: -1 }))
-    v.key(.Right, ui.Mods {}, lab_msg(LabMsg.Step { by: 1 }))
-    v.key(.Char { ch: 'b' }, ui.Mods {}, lab_msg(LabMsg.Before))
-    v.key(.Char { ch: 'z' }, ui.Mods {}, lab_msg(LabMsg.Zoom))
-    v.key(.Char { ch: 'f' }, ui.Mods {}, lab_msg(LabMsg.Full))
-    v.key(.Char { ch: 'a' }, ui.Mods { cmd: true }, lab_msg(LabMsg.MarkAll))
-    v.key(.Char { ch: 'z' }, ui.Mods { cmd: true }, lab_msg(LabMsg.Undo))
-    v.key(.Char { ch: 'z' }, ui.Mods { cmd: true, shift: true }, lab_msg(LabMsg.Redo))
-    v.key(.Char { ch: 'Z' }, ui.Mods { cmd: true, shift: true }, lab_msg(LabMsg.Redo))
-    v.key(.Char { ch: '.' }, ui.Mods {}, lab_msg(LabMsg.Favourite))
-    v.key(.Backspace, ui.Mods {}, lab_msg(LabMsg.Remove))
-    v.key(.Delete, ui.Mods {}, lab_msg(LabMsg.Remove))
-    v.key(.Char { ch: 'g' }, ui.Mods {}, lab_msg(LabMsg.Grid))
-    v.key(.Char { ch: 'c' }, ui.Mods {}, lab_msg(LabMsg.Crop))
-    v.key(.Char { ch: 'e' }, ui.Mods { cmd: true }, lab_msg(LabMsg.Export))
-    if l.cropping {
-        v.key(.Enter, ui.Mods {}, lab_msg(LabMsg.Crop))
-        v.key(.Escape, ui.Mods {}, lab_msg(LabMsg.CropCancel))
-    } else if l.exporting { v.key(.Escape, ui.Mods {}, lab_msg(LabMsg.ExportClose)) }
-    else if l.full { v.key(.Escape, ui.Mods {}, lab_msg(LabMsg.Full)) }
+    if l.naming {
+        v.key(.Enter, ui.Mods {}, lab_msg(LabMsg.Named))
+        v.key(.Escape, ui.Mods {}, lab_msg(LabMsg.Named))
+    } else { lab_keys(l, mut v) }
     let at = l.focus + 1
     let all = l.photos.len()
     let place = "$at of $all"

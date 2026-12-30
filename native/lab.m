@@ -23,7 +23,10 @@ static BOOL publish_new(NSURL *from, NSString *dest) {
     return NO;
 }
 #define SLOTS 8192
-#define PARAMS 1790
+#define PARAMS 1822
+// Spread of a diffusion filter as a share of the longer side: estimates, no maker publishes it.
+#define VEIL_NEAR 0.004
+#define VEIL_FAR 0.016
 #include <sys/stdio.h>
 static NSString *str(const uint8_t *p, size_t n) { return [[NSString alloc] initWithBytes:p length:n encoding:NSUTF8StringEncoding] ?: @""; }
 
@@ -42,7 +45,7 @@ static dispatch_queue_t preview_q, thumb_q, export_q;
 static _Atomic uint32_t preview_gen;
 static NSCache<NSString *, id<MTLTexture>> *cache;
 
-typedef struct { simd_float2 origin; float pitch, seed; } Region;
+typedef struct { simd_float2 origin; float pitch, seed; simd_float2 photo, corner, frame; } Region;
 typedef struct { simd_float4 r0, r1, r2, paper; simd_int2 at, size; } Finish;
 typedef struct { simd_float2 centre, first, turn; float outside; } Place;
 static const Finish TO_SRGB = { { 1, 0, 0, 0 }, { 0, 1, 0, 0 }, { 0, 0, 1, 0 } };
@@ -62,7 +65,7 @@ int32_t lab_init(void) {
     NSString *src = [NSString stringWithContentsOfFile:resource(@"film.metal") encoding:NSUTF8StringEncoding error:&e];
     id<MTLLibrary> lib = src ? [dev newLibraryWithSource:src options:nil error:&e] : nil;
     NSMutableDictionary *all = [NSMutableDictionary new];
-    for (NSString *n in @[ @"place", @"expose", @"halate", @"inhibit", @"noise", @"develop", @"finish" ]) {
+    for (NSString *n in @[ @"place", @"expose", @"veil", @"halate", @"inhibit", @"noise", @"develop", @"finish" ]) {
         id<MTLFunction> f = [lib newFunctionWithName:n];
         id<MTLComputePipelineState> s = f ? [dev newComputePipelineStateWithFunction:f error:&e] : nil;
         if (!s) { NSLog(@"lab: %@: %@", n, e); return 0; }
@@ -178,6 +181,7 @@ static NSData *render(id<MTLTexture> src, const float *p, const float *g, CGRect
         CGRect all = CGRectMake(0, 0, cw, ch), want = CGRectIsEmpty(view) ? all : CGRectIntegral(CGRectIntersection(view, all));
         // Light from outside the crop still scattered on the film, so expose three sigmas of the widest blurs around it.
         double margin = p ? ceil(3 * (2.2 * p[41] + p[49]) * full / p[46]) + 4 : 0;
+        if (p && p[51] > 0) margin = MAX(margin, ceil(3 * MIN(VEIL_FAR * full, 160)) + 4);
         CGRect area = CGRectInset(want, -margin, -margin);
         NSUInteger w = area.size.width, h = area.size.height;
         id<MTLTexture> (^tmp)(void) = ^{ return texture(w, h, MTLPixelFormatRGBA16Float, MTLStorageModePrivate); };
@@ -187,9 +191,14 @@ static NSData *render(id<MTLTexture> src, const float *p, const float *g, CGRect
         run(cb, @"place", @[ src, in ], &at, sizeof at, NULL, 0);
         if (p) {
             size_t pn = PARAMS * sizeof(float);
-            Region r = { { (float)(x0 + area.origin.x), (float)(y0 + area.origin.y) }, p[46] / full, p[50] };
+            Region r = { { (float)(x0 + area.origin.x), (float)(y0 + area.origin.y) }, p[46] / full, p[50], { W, H }, { x0, y0 }, { cw, ch } };
             id<MTLTexture> e = tmp();
             run(cb, @"expose", @[ in, e ], p, pn, NULL, 0);
+            if (p[51] > 0) {
+                id<MTLTexture> o = tmp();
+                run(cb, @"veil", @[ e, blur(cb, e, VEIL_NEAR * full), blur(cb, e, VEIL_FAR * full), o ], p, pn, NULL, 0);
+                e = o;
+            }
             e = blur(cb, e, p[48] / r.pitch);
             if (p[38] > 0.0005f) {
                 id<MTLTexture> o = tmp();

@@ -1,0 +1,1996 @@
+{
+ "_meta": {
+  "wavelengths_nm": [
+   380,
+   390,
+   400,
+   410,
+   420,
+   430,
+   440,
+   450,
+   460,
+   470,
+   480,
+   490,
+   500,
+   510,
+   520,
+   530,
+   540,
+   550,
+   560,
+   570,
+   580,
+   590,
+   600,
+   610,
+   620,
+   630,
+   640,
+   650,
+   660,
+   670,
+   680,
+   690,
+   700,
+   710,
+   720,
+   730,
+   740,
+   750,
+   760,
+   770,
+   780
+  ],
+  "tags": {
+   "P": "published",
+   "D": "derived, arithmetic shown",
+   "A": "convention"
+  },
+  "t_unit": "fraction 0..1; 0 means below about 0.1%",
+  "filter_check": "Every table column used was re-typed from the scan and checked: luminous transmittance under Illuminant C matches the printed figure within 0.06 percentage points.",
+  "filter_generations": "The table is the older gelatin series; t_wratten2_current_digitised is Kodak's current series, which differs by up to 0.21 on steep edges (No. 25 at 600 nm: 0.71 against 0.50). Pick one series and stay with it; w47 has only the current one."
+ },
+ "filters": [
+  {
+   "id": "w8",
+   "name": "Yellow 8",
+   "factor": 2,
+   "factor_source": "Kodak F-4017 (Feb 2016) p.1, Tri-X 400, daylight",
+   "method": "table (400-700) + digitised (380-390, 710-780)",
+   "source": "http://www.karmalimbo.com/aro/pics/filters/transmision%20of%20wratten%20filters.pdf , PDF p.2: 'Transmission of Wratten Filters', compiled by Allie C. Peed Jr. for Eastman Kodak, condensed from 'Kodak Wratten Filters for Scientific and Technical Use'; ends from https://www.kodak.com/content/products-brochures/Film/Basic-Color-Filters-w2-8.pdf p.1",
+   "check_luminous_transmittance_illC_pct": {
+    "computed": 82.72,
+    "printed": 82.7
+   },
+   "t_wratten2_current_digitised": [
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.00602,
+    0.06155,
+    0.22641,
+    0.46902,
+    0.66883,
+    0.78507,
+    0.84069,
+    0.85872,
+    0.86983,
+    0.874,
+    0.87755,
+    0.8778,
+    0.88162,
+    0.88162,
+    0.88546,
+    0.88546,
+    0.88546,
+    0.88932,
+    0.88932,
+    0.89319,
+    0.89319,
+    0.89319,
+    0.89708,
+    0.89708,
+    0.89708,
+    0.89708,
+    0.89708,
+    0.89708,
+    0.89708,
+    0.89708,
+    0.90098,
+    0.90098,
+    0.90098
+   ],
+   "extrapolated_nm": [],
+   "factor_derived": {
+    "value": 1.21,
+    "tag": "D",
+    "basis": "1 / luminous transmittance (Illuminant C, CIE 1931 V). Not a film factor."
+   },
+   "t": [
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0025,
+    0.055,
+    0.19,
+    0.41,
+    0.635,
+    0.78,
+    0.841,
+    0.865,
+    0.877,
+    0.884,
+    0.888,
+    0.892,
+    0.895,
+    0.898,
+    0.901,
+    0.903,
+    0.905,
+    0.907,
+    0.909,
+    0.91,
+    0.911,
+    0.912,
+    0.913,
+    0.914,
+    0.915,
+    0.89708,
+    0.89708,
+    0.89708,
+    0.89708,
+    0.89708,
+    0.90098,
+    0.90098,
+    0.90098
+   ]
+  },
+  {
+   "id": "w11",
+   "name": "Yellowish green 11",
+   "factor": 4,
+   "factor_source": "Kodak F-4017 (Feb 2016) p.1, Tri-X 400, daylight",
+   "method": "table (400-700) + extrapolated ends",
+   "source": "http://www.karmalimbo.com/aro/pics/filters/transmision%20of%20wratten%20filters.pdf , PDF p.2: 'Transmission of Wratten Filters', compiled by Allie C. Peed Jr. for Eastman Kodak, condensed from 'Kodak Wratten Filters for Scientific and Technical Use'",
+   "check_luminous_transmittance_illC_pct": {
+    "computed": 40.18,
+    "printed": 40.2
+   },
+   "note": "No Kodak Wratten 2 curve for No. 11 exists on Kodak's page. 380/390 set to 0 (table is blank at 400 but asterisked 'some transmission below 400 nm'). 710-780 holds the 700 nm value; the real dye probably rises in the near infrared.",
+   "extrapolated_nm": [
+    380,
+    390,
+    710,
+    720,
+    730,
+    740,
+    750,
+    760,
+    770,
+    780
+   ],
+   "factor_derived": {
+    "value": 2.49,
+    "tag": "D",
+    "basis": "1 / luminous transmittance (Illuminant C, CIE 1931 V). Not a film factor."
+   },
+   "t": [
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0016,
+    0.0029,
+    0.0056,
+    0.0132,
+    0.04,
+    0.12,
+    0.26,
+    0.437,
+    0.55,
+    0.6,
+    0.602,
+    0.578,
+    0.542,
+    0.5,
+    0.448,
+    0.389,
+    0.331,
+    0.276,
+    0.227,
+    0.19,
+    0.149,
+    0.114,
+    0.091,
+    0.0805,
+    0.075,
+    0.0705,
+    0.065,
+    0.061,
+    0.062,
+    0.062,
+    0.062,
+    0.062,
+    0.062,
+    0.062,
+    0.062,
+    0.062,
+    0.062
+   ]
+  },
+  {
+   "id": "w12",
+   "name": "Deep yellow 12",
+   "factor": 2.5,
+   "factor_source": "Kodak F-4017 (Feb 2016) p.1, Tri-X 400, daylight",
+   "method": "table (400-700) + digitised (380-390, 710-780)",
+   "source": "http://www.karmalimbo.com/aro/pics/filters/transmision%20of%20wratten%20filters.pdf , PDF p.2: 'Transmission of Wratten Filters', compiled by Allie C. Peed Jr. for Eastman Kodak, condensed from 'Kodak Wratten Filters for Scientific and Technical Use'; ends from https://www.kodak.com/content/products-brochures/Film/Basic-Color-Filters-W2-12.pdf p.1",
+   "check_luminous_transmittance_illC_pct": {
+    "computed": 73.83,
+    "printed": 73.8
+   },
+   "t_wratten2_current_digitised": [
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.01796,
+    0.17869,
+    0.52519,
+    0.76939,
+    0.87173,
+    0.90359,
+    0.91576,
+    0.92386,
+    0.92386,
+    0.9198,
+    0.92386,
+    0.92386,
+    0.9198,
+    0.92793,
+    0.9198,
+    0.92793,
+    0.9198,
+    0.92793,
+    0.9198,
+    0.92793,
+    0.9198,
+    0.92793,
+    0.92386,
+    0.9278,
+    0.92793,
+    0.92386,
+    0.92793,
+    0.92386,
+    0.92386
+   ],
+   "extrapolated_nm": [],
+   "factor_derived": {
+    "value": 1.35,
+    "tag": "D",
+    "basis": "1 / luminous transmittance (Illuminant C, CIE 1931 V). Not a film factor."
+   },
+   "t": [
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.015,
+    0.173,
+    0.55,
+    0.778,
+    0.86,
+    0.884,
+    0.894,
+    0.897,
+    0.901,
+    0.903,
+    0.904,
+    0.905,
+    0.907,
+    0.908,
+    0.909,
+    0.91,
+    0.911,
+    0.912,
+    0.912,
+    0.912,
+    0.913,
+    0.92793,
+    0.92386,
+    0.9278,
+    0.92793,
+    0.92386,
+    0.92793,
+    0.92386,
+    0.92386
+   ]
+  },
+  {
+   "id": "w15",
+   "name": "Deep yellow 15",
+   "factor": 2.5,
+   "factor_source": "Kodak F-4017 (Feb 2016) p.1, Tri-X 400, daylight",
+   "method": "table (400-700) + digitised (380-390, 710-780)",
+   "source": "http://www.karmalimbo.com/aro/pics/filters/transmision%20of%20wratten%20filters.pdf , PDF p.3: 'Transmission of Wratten Filters', compiled by Allie C. Peed Jr. for Eastman Kodak, condensed from 'Kodak Wratten Filters for Scientific and Technical Use'; ends from https://www.kodak.com/content/products-brochures/Film/Basic-Color-Filters-W2-15.pdf p.1",
+   "check_luminous_transmittance_illC_pct": {
+    "computed": 66.17,
+    "printed": 66.2
+   },
+   "t_wratten2_current_digitised": [
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0229,
+    0.24799,
+    0.60334,
+    0.80675,
+    0.88152,
+    0.90558,
+    0.91355,
+    0.91607,
+    0.9186,
+    0.92242,
+    0.92561,
+    0.92625,
+    0.92114,
+    0.9148,
+    0.91924,
+    0.92817,
+    0.92156,
+    0.91585,
+    0.92795,
+    0.92368,
+    0.91671,
+    0.93053,
+    0.91585,
+    0.92519,
+    0.92284,
+    0.91902,
+    0.92774,
+    0.91776
+   ],
+   "extrapolated_nm": [],
+   "factor_derived": {
+    "value": 1.51,
+    "tag": "D",
+    "basis": "1 / luminous transmittance (Illuminant C, CIE 1931 V). Not a film factor."
+   },
+   "t": [
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.01,
+    0.16,
+    0.521,
+    0.707,
+    0.843,
+    0.875,
+    0.887,
+    0.893,
+    0.897,
+    0.9,
+    0.901,
+    0.902,
+    0.903,
+    0.904,
+    0.905,
+    0.906,
+    0.906,
+    0.907,
+    0.907,
+    0.908,
+    0.91671,
+    0.93053,
+    0.91585,
+    0.92519,
+    0.92284,
+    0.91902,
+    0.92774,
+    0.91776
+   ]
+  },
+  {
+   "id": "w16",
+   "name": "Yellow-orange 16",
+   "factor": null,
+   "factor_source": "no published factor found; see factor_derived",
+   "method": "table (400-700) + digitised (380-390, 710-780)",
+   "source": "http://www.karmalimbo.com/aro/pics/filters/transmision%20of%20wratten%20filters.pdf , PDF p.3: 'Transmission of Wratten Filters', compiled by Allie C. Peed Jr. for Eastman Kodak, condensed from 'Kodak Wratten Filters for Scientific and Technical Use'; ends from https://www.kodak.com/content/products-brochures/Film/Basic-Color-Filters-W2-16.pdf p.1",
+   "check_luminous_transmittance_illC_pct": {
+    "computed": 57.69,
+    "printed": 57.7
+   },
+   "t_wratten2_current_digitised": [
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.00269,
+    0.08299,
+    0.35554,
+    0.62466,
+    0.78316,
+    0.85738,
+    0.88623,
+    0.89801,
+    0.90791,
+    0.91592,
+    0.91801,
+    0.91995,
+    0.92197,
+    0.91799,
+    0.91592,
+    0.92207,
+    0.92597,
+    0.91793,
+    0.91993,
+    0.92603,
+    0.91781,
+    0.92205,
+    0.92397,
+    0.91793,
+    0.92806,
+    0.91793,
+    0.92613,
+    0.91793
+   ],
+   "extrapolated_nm": [],
+   "factor_derived": {
+    "value": 1.73,
+    "tag": "D",
+    "basis": "1 / luminous transmittance (Illuminant C, CIE 1931 V). Not a film factor."
+   },
+   "t": [
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.03,
+    0.22,
+    0.48,
+    0.695,
+    0.795,
+    0.84,
+    0.863,
+    0.878,
+    0.89,
+    0.896,
+    0.9,
+    0.902,
+    0.903,
+    0.904,
+    0.905,
+    0.906,
+    0.907,
+    0.908,
+    0.908,
+    0.91781,
+    0.92205,
+    0.92397,
+    0.91793,
+    0.92806,
+    0.91793,
+    0.92613,
+    0.91793
+   ]
+  },
+  {
+   "id": "w21",
+   "name": "Orange 21",
+   "factor": null,
+   "factor_source": "no published factor found; see factor_derived",
+   "method": "table (400-700) + digitised (380-390, 710-780)",
+   "source": "http://www.karmalimbo.com/aro/pics/filters/transmision%20of%20wratten%20filters.pdf , PDF p.3: 'Transmission of Wratten Filters', compiled by Allie C. Peed Jr. for Eastman Kodak, condensed from 'Kodak Wratten Filters for Scientific and Technical Use'; ends from https://www.kodak.com/content/products-brochures/Film/Special-Dye-Color-Filters-W2-21.pdf p.1",
+   "check_luminous_transmittance_illC_pct": {
+    "computed": 45.62,
+    "printed": 45.6
+   },
+   "t_wratten2_current_digitised": [
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.00107,
+    0.00124,
+    0.00137,
+    0.00151,
+    0.00179,
+    0.01812,
+    0.34717,
+    0.70513,
+    0.82574,
+    0.8627,
+    0.88166,
+    0.88938,
+    0.89325,
+    0.89714,
+    0.89733,
+    0.90104,
+    0.90104,
+    0.90496,
+    0.90496,
+    0.90496,
+    0.90496,
+    0.90496,
+    0.9089,
+    0.9089,
+    0.9089,
+    0.9089,
+    0.9089,
+    0.9089,
+    0.9089,
+    0.9089
+   ],
+   "extrapolated_nm": [],
+   "factor_derived": {
+    "value": 2.19,
+    "tag": "D",
+    "basis": "1 / luminous transmittance (Illuminant C, CIE 1931 V). Not a film factor."
+   },
+   "t": [
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.025,
+    0.29,
+    0.65,
+    0.806,
+    0.854,
+    0.873,
+    0.881,
+    0.887,
+    0.89,
+    0.895,
+    0.899,
+    0.902,
+    0.904,
+    0.905,
+    0.905,
+    0.906,
+    0.906,
+    0.9089,
+    0.9089,
+    0.9089,
+    0.9089,
+    0.9089,
+    0.9089,
+    0.9089,
+    0.9089
+   ]
+  },
+  {
+   "id": "w25",
+   "name": "Red 25",
+   "factor": 8,
+   "factor_source": "Kodak F-4017 (Feb 2016) p.1, Tri-X 400, daylight",
+   "method": "table (400-700) + digitised (380-390, 710-780)",
+   "source": "http://www.karmalimbo.com/aro/pics/filters/transmision%20of%20wratten%20filters.pdf , PDF p.3: 'Transmission of Wratten Filters', compiled by Allie C. Peed Jr. for Eastman Kodak, condensed from 'Kodak Wratten Filters for Scientific and Technical Use'; ends from https://www.kodak.com/content/products-brochures/Film/Basic-Color-Filters-W2-25.pdf p.1",
+   "check_luminous_transmittance_illC_pct": {
+    "computed": 14.01,
+    "printed": 14.0
+   },
+   "t_wratten2_current_digitised": [
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.00921,
+    0.27496,
+    0.70888,
+    0.85707,
+    0.88785,
+    0.89559,
+    0.91153,
+    0.90369,
+    0.91133,
+    0.91579,
+    0.91176,
+    0.9194,
+    0.91556,
+    0.92353,
+    0.91971,
+    0.9236,
+    0.9237,
+    0.91961,
+    0.93182,
+    0.91556,
+    0.92775
+   ],
+   "extrapolated_nm": [],
+   "factor_derived": {
+    "value": 7.14,
+    "tag": "D",
+    "basis": "1 / luminous transmittance (Illuminant C, CIE 1931 V). Not a film factor."
+   },
+   "t": [
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.126,
+    0.5,
+    0.75,
+    0.826,
+    0.855,
+    0.867,
+    0.876,
+    0.882,
+    0.885,
+    0.89,
+    0.893,
+    0.895,
+    0.92353,
+    0.91971,
+    0.9236,
+    0.9237,
+    0.91961,
+    0.93182,
+    0.91556,
+    0.92775
+   ]
+  },
+  {
+   "id": "w29",
+   "name": "Deep red 29",
+   "factor": 16,
+   "factor_source": "Kodak F-4017 p.1, Tri-X 320 sheet film, daylight (not listed for Tri-X 400)",
+   "method": "table (400-700) + digitised (380-390, 710-780)",
+   "source": "http://www.karmalimbo.com/aro/pics/filters/transmision%20of%20wratten%20filters.pdf , PDF p.3: 'Transmission of Wratten Filters', compiled by Allie C. Peed Jr. for Eastman Kodak, condensed from 'Kodak Wratten Filters for Scientific and Technical Use'; ends from https://www.kodak.com/content/products-brochures/Film/Basic-Color-Filters-W2-29.pdf p.1",
+   "check_luminous_transmittance_illC_pct": {
+    "computed": 6.25,
+    "printed": 6.3
+   },
+   "t_wratten2_current_digitised": [
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.00103,
+    0.09391,
+    0.50968,
+    0.77444,
+    0.85711,
+    0.87996,
+    0.89099,
+    0.90305,
+    0.89907,
+    0.8993,
+    0.90329,
+    0.90302,
+    0.90329,
+    0.90729,
+    0.90329,
+    0.90729,
+    0.90729,
+    0.90722,
+    0.90729
+   ],
+   "extrapolated_nm": [],
+   "factor_derived": {
+    "value": 15.99,
+    "tag": "D",
+    "basis": "1 / luminous transmittance (Illuminant C, CIE 1931 V). Not a film factor."
+   },
+   "t": [
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.1,
+    0.453,
+    0.714,
+    0.827,
+    0.866,
+    0.884,
+    0.894,
+    0.9,
+    0.903,
+    0.904,
+    0.90302,
+    0.90329,
+    0.90729,
+    0.90329,
+    0.90729,
+    0.90729,
+    0.90722,
+    0.90729
+   ]
+  },
+  {
+   "id": "w58",
+   "name": "Green 58",
+   "factor": 6,
+   "factor_source": "Kodak F-4017 (Feb 2016) p.1, Tri-X 400, daylight",
+   "method": "table (400-700) + digitised (380-390, 710-780)",
+   "source": "http://www.karmalimbo.com/aro/pics/filters/transmision%20of%20wratten%20filters.pdf , PDF p.4: 'Transmission of Wratten Filters', compiled by Allie C. Peed Jr. for Eastman Kodak, condensed from 'Kodak Wratten Filters for Scientific and Technical Use'; ends from https://www.kodak.com/content/products-brochures/Film/Basic-Color-Filters-W2-58.pdf p.1",
+   "check_luminous_transmittance_illC_pct": {
+    "computed": 23.76,
+    "printed": 23.7
+   },
+   "t_wratten2_current_digitised": [
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.00676,
+    0.03297,
+    0.11314,
+    0.30262,
+    0.4892,
+    0.5497,
+    0.52427,
+    0.45375,
+    0.35795,
+    0.25516,
+    0.15594,
+    0.07512,
+    0.0274,
+    0.00856,
+    0.00257,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.00516,
+    0.03004,
+    0.10802,
+    0.25091,
+    0.42031,
+    0.57212,
+    0.67926,
+    0.75483
+   ],
+   "extrapolated_nm": [],
+   "factor_derived": {
+    "value": 4.21,
+    "tag": "D",
+    "basis": "1 / luminous transmittance (Illuminant C, CIE 1931 V). Not a film factor."
+   },
+   "t": [
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0023,
+    0.0138,
+    0.049,
+    0.177,
+    0.388,
+    0.522,
+    0.536,
+    0.476,
+    0.384,
+    0.278,
+    0.174,
+    0.09,
+    0.035,
+    0.015,
+    0.0041,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0053,
+    0.00516,
+    0.03004,
+    0.10802,
+    0.25091,
+    0.42031,
+    0.57212,
+    0.67926,
+    0.75483
+   ]
+  },
+  {
+   "id": "w47",
+   "name": "Blue 47",
+   "factor": 6,
+   "factor_source": "Kodak F-4017 (Feb 2016) p.1, Tri-X 400, daylight",
+   "method": "digitised",
+   "source": "https://www.kodak.com/content/products-brochures/Film/Basic-Color-Filters-W2-47.pdf , p.1 (KODAK WRATTEN 2 No. 47, diffuse density 300-900 nm, vector path)",
+   "note": "CRC table NOT used: its No. 47 column is corrupt. It prints 19.6% at 490 nm, then 0.36% at 500, then blanks; its values give 2.04% luminous transmittance (Ill. C) against 2.8% printed, so rows are missing. The 0.36% probably belongs at a longer wavelength (inferred). This Kodak curve is current production.",
+   "crc_table_as_printed_400_700": [
+    0.078,
+    0.174,
+    0.34,
+    0.47,
+    0.503,
+    0.483,
+    0.434,
+    0.36200000000000004,
+    0.285,
+    0.196,
+    0.0036,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "extrapolated_nm": [],
+   "factor_derived": {
+    "value": 44.09,
+    "tag": "D",
+    "basis": "1 / luminous transmittance (Illuminant C, CIE 1931 V). Not a film factor."
+   },
+   "t": [
+    0.0281,
+    0.05618,
+    0.12064,
+    0.25815,
+    0.41323,
+    0.48502,
+    0.49157,
+    0.45806,
+    0.40116,
+    0.32586,
+    0.24011,
+    0.15349,
+    0.07968,
+    0.03114,
+    0.00816,
+    0.00137,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.00101,
+    0.00353,
+    0.00926,
+    0.02184,
+    0.05056,
+    0.11501,
+    0.2312,
+    0.39802,
+    0.55421,
+    0.69403
+   ]
+  },
+  {
+   "id": "w85",
+   "name": "85 amber, daylight to tungsten film conversion",
+   "factor": null,
+   "factor_source": "no published factor found; see factor_derived",
+   "method": "table (400-700) + extrapolated ends",
+   "source": "http://www.karmalimbo.com/aro/pics/filters/transmision%20of%20wratten%20filters.pdf , PDF p.6: 'Transmission of Wratten Filters', compiled by Allie C. Peed Jr. for Eastman Kodak, condensed from 'Kodak Wratten Filters for Scientific and Technical Use'",
+   "check_luminous_transmittance_illC_pct": {
+    "computed": 62.48,
+    "printed": 62.5
+   },
+   "note": "Kodak's 85-series Wratten 2 curve also stops at 400 and 700. 380/390 continue the 400-410 log slope; 710-780 hold the 700 value.",
+   "extrapolated_nm": [
+    380,
+    390,
+    710,
+    720,
+    730,
+    740,
+    750,
+    760,
+    770,
+    780
+   ],
+   "factor_derived": {
+    "value": 1.6,
+    "tag": "D",
+    "basis": "1 / luminous transmittance (Illuminant C, CIE 1931 V). Not a film factor."
+   },
+   "t": [
+    0.00667,
+    0.02,
+    0.06,
+    0.18,
+    0.284,
+    0.334,
+    0.362,
+    0.381,
+    0.404,
+    0.43,
+    0.453,
+    0.472,
+    0.489,
+    0.492,
+    0.482,
+    0.483,
+    0.492,
+    0.51,
+    0.558,
+    0.645,
+    0.75,
+    0.83,
+    0.872,
+    0.889,
+    0.9,
+    0.905,
+    0.907,
+    0.909,
+    0.91,
+    0.91,
+    0.91,
+    0.91,
+    0.91,
+    0.91,
+    0.91,
+    0.91,
+    0.91,
+    0.91,
+    0.91,
+    0.91,
+    0.91
+   ]
+  },
+  {
+   "id": "w81a",
+   "name": "81A warming",
+   "factor": null,
+   "factor_source": "no published factor found; see factor_derived",
+   "method": "table (400-700) + extrapolated ends",
+   "source": "http://www.karmalimbo.com/aro/pics/filters/transmision%20of%20wratten%20filters.pdf , PDF p.5: 'Transmission of Wratten Filters', compiled by Allie C. Peed Jr. for Eastman Kodak, condensed from 'Kodak Wratten Filters for Scientific and Technical Use'",
+   "check_luminous_transmittance_illC_pct": {
+    "computed": 82.03,
+    "printed": 82.0
+   },
+   "note": "Kodak's current sheet also stops at 400 and 700. Ends hold the nearest tabulated value.",
+   "extrapolated_nm": [
+    380,
+    390,
+    710,
+    720,
+    730,
+    740,
+    750,
+    760,
+    770,
+    780
+   ],
+   "factor_derived": {
+    "value": 1.22,
+    "tag": "D",
+    "basis": "1 / luminous transmittance (Illuminant C, CIE 1931 V). Not a film factor."
+   },
+   "t": [
+    0.6509999999999999,
+    0.6509999999999999,
+    0.651,
+    0.659,
+    0.676,
+    0.702,
+    0.728,
+    0.748,
+    0.76,
+    0.771,
+    0.778,
+    0.783,
+    0.786,
+    0.79,
+    0.795,
+    0.804,
+    0.815,
+    0.823,
+    0.826,
+    0.827,
+    0.828,
+    0.831,
+    0.84,
+    0.85,
+    0.861,
+    0.87,
+    0.874,
+    0.877,
+    0.88,
+    0.882,
+    0.885,
+    0.89,
+    0.892,
+    0.892,
+    0.892,
+    0.892,
+    0.892,
+    0.892,
+    0.892,
+    0.892,
+    0.892
+   ]
+  },
+  {
+   "id": "w82a",
+   "name": "82A cooling",
+   "factor": null,
+   "factor_source": "no published factor found; see factor_derived",
+   "method": "table (400-700) + extrapolated ends",
+   "source": "http://www.karmalimbo.com/aro/pics/filters/transmision%20of%20wratten%20filters.pdf , PDF p.5: 'Transmission of Wratten Filters', compiled by Allie C. Peed Jr. for Eastman Kodak, condensed from 'Kodak Wratten Filters for Scientific and Technical Use'",
+   "check_luminous_transmittance_illC_pct": {
+    "computed": 72.47,
+    "printed": 72.5
+   },
+   "note": "Kodak's current sheet also stops at 400 and 700. Ends hold the nearest tabulated value.",
+   "extrapolated_nm": [
+    380,
+    390,
+    710,
+    720,
+    730,
+    740,
+    750,
+    760,
+    770,
+    780
+   ],
+   "factor_derived": {
+    "value": 1.38,
+    "tag": "D",
+    "basis": "1 / luminous transmittance (Illuminant C, CIE 1931 V). Not a film factor."
+   },
+   "t": [
+    0.8009999999999999,
+    0.8009999999999999,
+    0.801,
+    0.808,
+    0.816,
+    0.822,
+    0.824,
+    0.824,
+    0.817,
+    0.807,
+    0.793,
+    0.78,
+    0.766,
+    0.753,
+    0.74,
+    0.731,
+    0.727,
+    0.724,
+    0.718,
+    0.715,
+    0.715,
+    0.717,
+    0.715,
+    0.703,
+    0.685,
+    0.669,
+    0.655,
+    0.648,
+    0.646,
+    0.645,
+    0.644,
+    0.642,
+    0.646,
+    0.6459999999999999,
+    0.6459999999999999,
+    0.6459999999999999,
+    0.6459999999999999,
+    0.6459999999999999,
+    0.6459999999999999,
+    0.6459999999999999,
+    0.6459999999999999
+   ]
+  }
+ ],
+ "filters_omitted": [],
+ "push": {
+  "trix_400": [
+   {
+    "time": "6 min",
+    "stops": -1.2,
+    "kind": "extrapolated",
+    "basis": "F-4017 (Feb 2016) pp.3,5, D-76 large tank 20C (same as the curves): 7.75 min = EI 400, 10.75 min = EI 1600, i.e. 1.5 min/stop. (6-7.75)/1.5 = -1.17. Kodak publishes no pull time for this film."
+   },
+   {
+    "time": "8 min",
+    "stops": 0.2,
+    "kind": "interpolated",
+    "basis": "F-4017 (Feb 2016) pp.3,5, D-76 large tank 20C (same as the curves): (8-7.75)/1.5 = +0.17. In effect the normal time."
+   },
+   {
+    "time": "10 min",
+    "stops": 1.5,
+    "kind": "interpolated",
+    "basis": "F-4017 (Feb 2016) pp.3,5, D-76 large tank 20C (same as the curves): between 7.75 min (EI 400) and 10.75 min (EI 1600): (10-7.75)/1.5 = +1.5"
+   },
+   {
+    "time": "12 min",
+    "stops": 2.7,
+    "kind": "extrapolated",
+    "basis": "F-4017 (Feb 2016) pp.3,5, D-76 large tank 20C (same as the curves): beyond EI 1600 (10.75 min); the large-tank EI 3200 cell is blank. Small-tank D-76 goes 9.5 to 11 min from EI 1600 to 3200, ratio 1.158, so 10.75 x 1.158 = 12.45 min est. for EI 3200; 2+(12-10.75)/(12.45-10.75) = +2.74"
+   }
+  ],
+  "tmax_100": [
+   {
+    "time": "6 min",
+    "stops": -0.3,
+    "kind": "extrapolated",
+    "basis": "F-4016 (T-MAX 100) pp.3,5, D-76 small tank 20C (same as the curves): 6.5 min serves BOTH EI 100 and EI 200; 8.25 min = EI 400. No pull time is published. (6-6.5)/1.75 = -0.29, taking 6.5 min as 0."
+   },
+   {
+    "time": "7.5 min",
+    "stops": 1.6,
+    "kind": "interpolated",
+    "basis": "F-4016 (T-MAX 100) pp.3,5, D-76 small tank 20C (same as the curves): between 6.5 min (EI 200, +1) and 8.25 min (EI 400, +2): 1+(7.5-6.5)/1.75 = +1.57"
+   },
+   {
+    "time": "10 min",
+    "stops": 3.0,
+    "kind": "extrapolated",
+    "basis": "F-4016 (T-MAX 100) pp.3,5, D-76 small tank 20C (same as the curves): 2+(10-8.25)/1.75 = +3.0, but Kodak marks EI 800 in D-76 'NR' (not recommended), so this is past the published range."
+   }
+  ],
+  "tmax_p3200": [
+   {
+    "time": "8 min",
+    "stops": -3.5,
+    "kind": "extrapolated",
+    "basis": "F-4016 (Oct 2007) p.21, T-MAX Developer small tank 20C (same as the curves): 8.5 min = EI 400 (-3), 9.5 = EI 800: (8-8.5)/1 = -0.5 further",
+    "stops_from_nominal_EI800": -1.5
+   },
+   {
+    "time": "9 min",
+    "stops": -2.5,
+    "kind": "interpolated",
+    "basis": "F-4016 (Oct 2007) p.21, T-MAX Developer small tank 20C (same as the curves): midway between 8.5 min (EI 400) and 9.5 min (EI 800)",
+    "stops_from_nominal_EI800": -0.5
+   },
+   {
+    "time": "11 min",
+    "stops": -0.7,
+    "kind": "interpolated",
+    "basis": "F-4016 (Oct 2007) p.21, T-MAX Developer small tank 20C (same as the curves): between 10.5 min (EI 1600) and 12 min (EI 3200): -1+0.5/1.5 = -0.67",
+    "stops_from_nominal_EI800": 1.3
+   },
+   {
+    "time": "13 min",
+    "stops": 0.7,
+    "kind": "interpolated",
+    "basis": "F-4016 (Oct 2007) p.21, T-MAX Developer small tank 20C (same as the curves): between 12 min (EI 3200) and 13.5 min (EI 6400): 1/1.5 = +0.67",
+    "stops_from_nominal_EI800": 2.7
+   }
+  ],
+  "hp5_plus": [
+   {
+    "time": "6 1/2 min",
+    "stops": 0.0,
+    "kind": "P",
+    "basis": "Ilford HP5 Plus sheet (July 2004) p.3, ILFOTEC HC 1+31 20C: EI 400 = 6.5 min. Same table: EI 800 = 9.5, EI 1600 = 14 min (no curves published for those)."
+   }
+  ],
+  "fp4_plus": [
+   {
+    "time": "8 min",
+    "stops": 0.0,
+    "kind": "P",
+    "basis": "Ilford FP4 Plus sheet (April 2004) p.3, ILFOTEC HC 1+31 20C: EI 125 = 8 min. Same table: EI 50 = 6, EI 200 = 9 min (no curves published for those)."
+   }
+  ],
+  "delta_3200": [
+   {
+    "time": "7 min",
+    "stops": -2.0,
+    "kind": "P",
+    "basis": "Ilford Delta 3200 sheet (Sept 2002) p.3, ILFOTEC DD-X 1+4, 20C (same as the curves): 7 min = EI 800 exactly"
+   },
+   {
+    "time": "9 min",
+    "stops": -0.3,
+    "kind": "interpolated",
+    "basis": "Ilford Delta 3200 sheet (Sept 2002) p.3, ILFOTEC DD-X 1+4, 20C (same as the curves): between 8 min (EI 1600) and 9.5 min (EI 3200): -1+1/1.5 = -0.33"
+   },
+   {
+    "time": "12 min",
+    "stops": 0.8,
+    "kind": "interpolated",
+    "basis": "Ilford Delta 3200 sheet (Sept 2002) p.3, ILFOTEC DD-X 1+4, 20C (same as the curves): between 9.5 min (EI 3200) and 12.5 min (EI 6400): 2.5/3 = +0.83"
+   },
+   {
+    "time": "16 min",
+    "stops": 1.8,
+    "kind": "interpolated",
+    "basis": "Ilford Delta 3200 sheet (Sept 2002) p.3, ILFOTEC DD-X 1+4, 20C (same as the curves): between 12.5 min (EI 6400) and 17 min (EI 12500): 1+3.5/4.5 = +1.78"
+   }
+  ]
+ },
+ "push_notes": [
+  "Interpolation is linear in time between adjacent published EIs; stops are rounded to 0.1.",
+  "Sign: + = push (underexposed, longer development), relative to the number on the box.",
+  "Tri-X: Kodak says a 1-stop push uses the normal time (F-4017 p.4), so its EI 800 time is 7.75 min, not the 9.25 min the straight line implies.",
+  "P3200 and Delta 3200: 3200 is the box number, not ISO speed. Kodak gives nominal EI 1000 in T-MAX Developer, rounded to EI 800 (F-4016 2007 p.19)."
+ ],
+ "push_colour": {
+  "c41_contrast": {
+   "definition": "Status M. gamma_mid = mean slope from 0.3 to 1.5 log H above the point 0.15 over D-min; gamma_0p9 = slope over the 0.9 log H above that point.",
+   "films": [
+    {
+     "film": "portra_800",
+     "source": "Kodak E-4040 (2025), local copy /tmp/film-research/datasheets/portra800_e4040_2025.pdf",
+     "page": 4,
+     "tag": "P (curves), digitised here from vector paths",
+     "rows": [
+      {
+       "push": 0,
+       "channels": {
+        "R": {
+         "dmin": 0.309,
+         "gamma_0p9": 0.491,
+         "gamma_mid": 0.516,
+         "speed_logH": -2.654,
+         "gamma_ratio_to_normal": 1.0
+        },
+        "G": {
+         "dmin": 0.706,
+         "gamma_0p9": 0.534,
+         "gamma_mid": 0.536,
+         "speed_logH": -2.746,
+         "gamma_ratio_to_normal": 1.0
+        },
+        "B": {
+         "dmin": 1.021,
+         "gamma_0p9": 0.561,
+         "gamma_mid": 0.595,
+         "speed_logH": -2.726,
+         "gamma_ratio_to_normal": 1.0
+        }
+       }
+      },
+      {
+       "push": 1,
+       "channels": {
+        "R": {
+         "dmin": 0.244,
+         "gamma_0p9": 0.599,
+         "gamma_mid": 0.624,
+         "speed_logH": -2.876,
+         "gamma_ratio_to_normal": 1.21
+        },
+        "G": {
+         "dmin": 0.666,
+         "gamma_0p9": 0.65,
+         "gamma_mid": 0.652,
+         "speed_logH": -2.864,
+         "gamma_ratio_to_normal": 1.22
+        },
+        "B": {
+         "dmin": 1.017,
+         "gamma_0p9": 0.649,
+         "gamma_mid": 0.699,
+         "speed_logH": -2.878,
+         "gamma_ratio_to_normal": 1.17
+        }
+       }
+      },
+      {
+       "push": 2,
+       "channels": {
+        "R": {
+         "dmin": 0.297,
+         "gamma_0p9": 0.645,
+         "gamma_mid": 0.68,
+         "speed_logH": -2.913,
+         "gamma_ratio_to_normal": 1.32
+        },
+        "G": {
+         "dmin": 0.692,
+         "gamma_0p9": 0.729,
+         "gamma_mid": 0.74,
+         "speed_logH": -2.905,
+         "gamma_ratio_to_normal": 1.38
+        },
+        "B": {
+         "dmin": 1.049,
+         "gamma_0p9": 0.708,
+         "gamma_mid": 0.769,
+         "speed_logH": -2.906,
+         "gamma_ratio_to_normal": 1.29
+        }
+       }
+      }
+     ]
+    },
+    {
+     "film": "ektapress_pj400",
+     "source": "https://125px.com/docs/film/kodak/e116-Ektapress.pdf",
+     "page": 6,
+     "tag": "P (curves), digitised here from vector paths",
+     "rows": [
+      {
+       "push": 0,
+       "channels": {
+        "R": {
+         "dmin": 0.366,
+         "gamma_0p9": 0.563,
+         "gamma_mid": 0.591,
+         "speed_logH": -2.365,
+         "gamma_ratio_to_normal": 1.0
+        },
+        "G": {
+         "dmin": 0.788,
+         "gamma_0p9": 0.585,
+         "gamma_mid": 0.615,
+         "speed_logH": -2.377,
+         "gamma_ratio_to_normal": 1.0
+        },
+        "B": {
+         "dmin": 1.003,
+         "gamma_0p9": 0.668,
+         "gamma_mid": 0.712,
+         "speed_logH": -2.409,
+         "gamma_ratio_to_normal": 1.0
+        }
+       }
+      },
+      {
+       "push": 1,
+       "channels": {
+        "R": {
+         "dmin": 0.434,
+         "gamma_0p9": 0.631,
+         "gamma_mid": 0.682,
+         "speed_logH": -2.441,
+         "gamma_ratio_to_normal": 1.15
+        },
+        "G": {
+         "dmin": 0.83,
+         "gamma_0p9": 0.677,
+         "gamma_mid": 0.713,
+         "speed_logH": -2.459,
+         "gamma_ratio_to_normal": 1.16
+        },
+        "B": {
+         "dmin": 1.042,
+         "gamma_0p9": 0.79,
+         "gamma_mid": 0.86,
+         "speed_logH": -2.506,
+         "gamma_ratio_to_normal": 1.21
+        }
+       }
+      },
+      {
+       "push": 2,
+       "channels": {
+        "R": {
+         "dmin": 0.461,
+         "gamma_0p9": 0.668,
+         "gamma_mid": 0.691,
+         "speed_logH": -2.43,
+         "gamma_ratio_to_normal": 1.17
+        },
+        "G": {
+         "dmin": 0.841,
+         "gamma_0p9": 0.736,
+         "gamma_mid": 0.779,
+         "speed_logH": -2.449,
+         "gamma_ratio_to_normal": 1.27
+        },
+        "B": {
+         "dmin": 1.081,
+         "gamma_0p9": 0.833,
+         "gamma_mid": 0.934,
+         "speed_logH": -2.473,
+         "gamma_ratio_to_normal": 1.31
+        }
+       }
+      }
+     ]
+    },
+    {
+     "film": "ektapress_pj800",
+     "source": "https://125px.com/docs/film/kodak/e116-Ektapress.pdf",
+     "page": "7-8",
+     "tag": "P (curves), digitised here from vector paths",
+     "rows": [
+      {
+       "push": 0,
+       "channels": {
+        "R": {
+         "dmin": 0.31,
+         "gamma_0p9": 0.579,
+         "gamma_mid": 0.609,
+         "speed_logH": -2.593,
+         "gamma_ratio_to_normal": 1.0
+        },
+        "G": {
+         "dmin": 0.76,
+         "gamma_0p9": 0.61,
+         "gamma_mid": 0.63,
+         "speed_logH": -2.575,
+         "gamma_ratio_to_normal": 1.0
+        },
+        "B": {
+         "dmin": 1.012,
+         "gamma_0p9": 0.68,
+         "gamma_mid": 0.72,
+         "speed_logH": -2.618,
+         "gamma_ratio_to_normal": 1.0
+        }
+       }
+      },
+      {
+       "push": 1,
+       "channels": {
+        "R": {
+         "dmin": 0.338,
+         "gamma_0p9": 0.646,
+         "gamma_mid": 0.682,
+         "speed_logH": -2.669,
+         "gamma_ratio_to_normal": 1.12
+        },
+        "G": {
+         "dmin": 0.789,
+         "gamma_0p9": 0.667,
+         "gamma_mid": 0.715,
+         "speed_logH": -2.681,
+         "gamma_ratio_to_normal": 1.13
+        },
+        "B": {
+         "dmin": 1.081,
+         "gamma_0p9": 0.707,
+         "gamma_mid": 0.771,
+         "speed_logH": -2.647,
+         "gamma_ratio_to_normal": 1.07
+        }
+       }
+      },
+      {
+       "push": 2,
+       "channels": {
+        "R": {
+         "dmin": 0.38,
+         "gamma_0p9": 0.694,
+         "gamma_mid": 0.732,
+         "speed_logH": -2.713,
+         "gamma_ratio_to_normal": 1.2
+        },
+        "G": {
+         "dmin": 0.821,
+         "gamma_0p9": 0.715,
+         "gamma_mid": 0.784,
+         "speed_logH": -2.747,
+         "gamma_ratio_to_normal": 1.24
+        },
+        "B": {
+         "dmin": 1.144,
+         "gamma_0p9": 0.735,
+         "gamma_mid": 0.803,
+         "speed_logH": -2.683,
+         "gamma_ratio_to_normal": 1.12
+        }
+       }
+      }
+     ]
+    }
+   ],
+   "summary": {
+    "tag": "D",
+    "push1_ratio_mean": 1.16,
+    "push1_range": [
+     1.07,
+     1.22
+    ],
+    "push2_ratio_mean": 1.26,
+    "push2_range": [
+     1.12,
+     1.38
+    ],
+    "basis": "mean and range of gamma_ratio_to_normal, 3 films x 3 layers"
+   }
+  },
+  "c41_density_aims": {
+   "tag": "P",
+   "source": "Kodak E-4040 (2025), local copy /tmp/film-research/datasheets/portra800_e4040_2025.pdf p.3",
+   "value": "grey card red Status M density 0.75-0.95 (EI 800), 0.85-1.05 (push 1), 0.95-1.15 (push 2)"
+  },
+  "c41_granularity": {
+   "value": null,
+   "note": "DOES NOT EXIST per push stop in anything found. Portra 800 (E-4040) and Ektapress (E-116) print Print Grain Index for normal processing only, and Kodak says that scale cannot be compared with rms."
+  },
+  "ecn2_push": {
+   "tag": "P",
+   "source": "https://www.kodak.com/en/motion/page/push-pull-processing",
+   "values": {
+    "developer_time_s": {
+     "pull1": 150,
+     "normal": 180,
+     "push1": 220,
+     "push2": 280
+    },
+    "real_speed_gain_stops": {
+     "push1": "less than 1/3",
+     "push2": "around 1/2"
+    },
+    "rms_granularity_increase": "up to 10-12 units, push AND underexposure combined, versus normal; no per-stop split",
+    "layer_order": "contrast rises most in cyan (red) layer, then magenta, least in yellow"
+   },
+   "note": "Motion picture negative (ECN-2), not C-41. The layer order does not hold for every C-41 curve digitised here (Ektapress PJ400 blue rises most)."
+  },
+  "e6": {
+   "first_developer_min": {
+    "tag": "P",
+    "source": "https://125px.com/docs/film/kodak/e28-Ektachrome_E200.pdf p.3",
+    "values": {
+     "push1": {
+      "EI": 320,
+      "min": 8
+     },
+     "push2": {
+      "EI": 640,
+      "min": 11
+     },
+     "push3": {
+      "EI": 800,
+      "min": 13
+     }
+    },
+    "note": "E200 is ISO 200, so push 1/2/3 gain 0.68/1.68/2.0 stops of EI (D: log2(EI/200))."
+   },
+   "e100": {
+    "tag": "P",
+    "source": "Kodak E100 sheet, /tmp/film-research/datasheets/e100_official.pdf p.3",
+    "value": "push 1 = EI 200 at 8 min first developer; rms 8 at normal; a short push 'slightly' increases contrast"
+   },
+   "p1600": {
+    "tag": "P",
+    "source": "https://125px.com/docs/film/kodak/e147-Ektachrome_P1600_EPH.pdf pp.3,5",
+    "value": "rms 34 at EI 1600 / push 2; curve published for push 2 only"
+   },
+   "contrast_per_stop": {
+    "value": null,
+    "note": "DOES NOT EXIST in the sheets checked (E100, E200, P1600, E100VS, Provia 100F/400F/400X, Velvia 50): no film has both a normal and a pushed curve, nor rms at two push levels."
+   }
+  }
+ },
+ "process": {
+  "bleach_bypass": {
+   "print": [
+    {
+     "item": "IR density (1000 nm) x100 at D-max of a 21-step wedge, normal print",
+     "value": [
+      58,
+      60
+     ],
+     "tag": "P",
+     "source": "Probst, 'Soup du Jour', American Cinematographer Nov 1998, read in the reprint at https://cinematographyquotes.blogspot.com/2009/05/soup-de-jour-custom-processes-defined.html (the theasc.com original returns 404), Deluxe (B. Wood)",
+     "also": "https://www.filmatlas.com/entry/622 gives 55 for a control patch"
+    },
+    {
+     "item": "same, 100% silver (bleach fully skipped)",
+     "value": 240,
+     "tag": "P",
+     "source": "Probst, 'Soup du Jour', American Cinematographer Nov 1998, read in the reprint at https://cinematographyquotes.blogspot.com/2009/05/soup-de-jour-custom-processes-defined.html (the theasc.com original returns 404), Deluxe; CFI gives the same for Enhanced Silver Tint"
+    },
+    {
+     "item": "same, Deluxe CCE, 'about 75 percent silver'",
+     "value": [
+      180,
+      190
+     ],
+     "tag": "P",
+     "source": "Probst, 'Soup du Jour', American Cinematographer Nov 1998, read in the reprint at https://cinematographyquotes.blogspot.com/2009/05/soup-de-jour-custom-processes-defined.html (the theasc.com original returns 404)",
+     "also": "https://www.filmatlas.com/entry/622 (180)"
+    },
+    {
+     "item": "same, Deluxe ACE, 30-60% silver",
+     "value": [
+      120,
+      150
+     ],
+     "tag": "P",
+     "source": "https://www.filmatlas.com/entry/622"
+    },
+    {
+     "item": "same, CFI Standard Silver Tint",
+     "value": [
+      165,
+      175
+     ],
+     "tag": "P",
+     "source": "Probst, 'Soup du Jour', American Cinematographer Nov 1998, read in the reprint at https://cinematographyquotes.blogspot.com/2009/05/soup-de-jour-custom-processes-defined.html (the theasc.com original returns 404)"
+    },
+    {
+     "item": "Technicolor ENR settings",
+     "value": [
+      40,
+      60,
+      80
+     ],
+     "tag": "P",
+     "source": "Probst, 'Soup du Jour', American Cinematographer Nov 1998, read in the reprint at https://cinematographyquotes.blogspot.com/2009/05/soup-de-jour-custom-processes-defined.html (the theasc.com original returns 404)",
+     "note": "Technicolor's own IR density x100, aim point not stated. Ricotta warns '60 IR' is NOT 60% silver. Do not mix with the Deluxe scale: Deluxe's normal print already reads 58-60."
+    },
+    {
+     "item": "retained silver density at D-max, full skip (IR, net)",
+     "value": 1.81,
+     "tag": "D",
+     "source": "2.40 - 0.59"
+    },
+    {
+     "item": "silver : dye density ratio at D-max, full skip",
+     "value": 0.44,
+     "tag": "D",
+     "source": "1.81 / 4.1; 4.1 = Status A D-max of 2383, Kodak H-1-2383t p.5 (read off the graph)",
+     "note": "Assumes silver density in the visible equals that at 1000 nm, and that the 1998 stock resembles 2383. Neither is published."
+    },
+    {
+     "item": "net silver fraction for CCE from the readings",
+     "value": 0.7,
+     "tag": "D",
+     "source": "(1.85-0.59)/(2.40-0.59); without subtracting the normal reading 1.85/2.40 = 0.77, near the quoted 75%"
+    },
+    {
+     "item": "contrast multiplier, full skip",
+     "value": 1.44,
+     "tag": "D",
+     "source": "1 + 0.44, if silver density is proportional to dye density at every exposure",
+     "note": "Upper-scale estimate only; not a measured gamma."
+    },
+    {
+     "item": "desaturation equivalent of full skip",
+     "value": "each dye layer also forming the other two dyes at about 1/10 of its own neutral density (10:1)",
+     "tag": "P",
+     "source": "Kodak US 6,077,654, https://patents.google.com/patent/US6077654A/en: ratio 'particularly useful for approximating the look' of skip-bleach; desaturation has little visual impact below that crosstalk (over 20:1)"
+    },
+    {
+     "item": "total silver coated, conventional print film",
+     "value": 1775,
+     "unit": "mg/m2",
+     "tag": "D",
+     "source": "US 5,985,529 element 101: 236+174+25+415+24+676+225",
+     "note": "The table is headed mg/m2 of emulsion; that this means mg of silver is the usual reading, not stated beside the table."
+    }
+   ],
+   "negative": [
+    {
+     "item": "retained silver density, contrast or saturation change",
+     "value": null,
+     "note": "DOES NOT EXIST in anything found."
+    },
+    {
+     "item": "direction of the effect",
+     "value": "more contrast and grain, lighter or blown highlights in the print",
+     "tag": "P",
+     "source": "https://www.kodak.com/en/motion/page/processing-techniques/"
+    },
+    {
+     "item": "exposure advice",
+     "value": "underexpose (amount not given)",
+     "tag": "P",
+     "source": "Probst, 'Soup du Jour', American Cinematographer Nov 1998, read in the reprint at https://cinematographyquotes.blogspot.com/2009/05/soup-de-jour-custom-processes-defined.html (the theasc.com original returns 404), Fotokem"
+    },
+    {
+     "item": "1 stop underexposure for a skip-bleach negative",
+     "value": 1,
+     "unit": "stop",
+     "tag": "A",
+     "source": "common practice, no measurement found"
+    }
+   ],
+   "does_not_exist": [
+    "measured contrast (gamma) of a skip-bleach or ENR print against a normal one",
+    "chroma or saturation as a number (Kodak's patents plot a*b* only as figures)",
+    "any figures for camera negative"
+   ]
+  },
+  "cross_process_e6_in_c41": [
+   {
+    "item": "gamma per layer, Ektachrome Elite II 100 in C-41, Status M",
+    "value": {
+     "R": 1.52,
+     "G": 2.26,
+     "B": 2.0
+    },
+    "tag": "P",
+    "source": "https://patents.google.com/patent/US6686136B1/en (PDF cols. 49-50, Table I)",
+    "note": "Slope from 0.15 over D-min to 0.9 log H further. The row is labelled '102 (C)', repeating the row above; the text names the reversal film as Sample 201, and the high gamma and short latitude fit only that film. The identification is inferred."
+   },
+   {
+    "item": "latitude, same row, log lux-s",
+    "value": {
+     "R": 2.3,
+     "G": 2.2,
+     "B": 2.6
+    },
+    "tag": "P",
+    "source": "https://patents.google.com/patent/US6686136B1/en (PDF cols. 49-50, Table I)"
+   },
+   {
+    "item": "conventional colour negative in the same test (Sample 102)",
+    "value": {
+     "R": 0.67,
+     "G": 0.67,
+     "B": 0.76
+    },
+    "tag": "P",
+    "source": "https://patents.google.com/patent/US6686136B1/en (PDF cols. 49-50, Table I)"
+   },
+   {
+    "item": "contrast ratio, cross-processed to colour negative",
+    "value": {
+     "R": 2.27,
+     "G": 3.37,
+     "B": 2.63
+    },
+    "tag": "D",
+    "source": "1.52/0.67, 2.26/0.67, 2.00/0.76"
+   },
+   {
+    "item": "D-min",
+    "value": null,
+    "note": "No number exists in anything found. Published qualitatively: a negative 'on a clear-based original reversal film', no orange mask.",
+    "tag": "P",
+    "source": "Probst, 'Soup du Jour', American Cinematographer Nov 1998, read in the reprint at https://cinematographyquotes.blogspot.com/2009/05/soup-de-jour-custom-processes-defined.html (the theasc.com original returns 404), Duart"
+   },
+   {
+    "item": "dye set",
+    "value": null,
+    "note": "No published spectra for E-6 couplers developed with C-41's CD-4 instead of E-6's CD-3. Using the film's E-6 dye curves is a convention (A)."
+   },
+   {
+    "item": "colour shift",
+    "value": "highlights toward magenta, shadows toward cyan",
+    "tag": "P",
+    "source": "Probst, 'Soup du Jour', American Cinematographer Nov 1998, read in the reprint at https://cinematographyquotes.blogspot.com/2009/05/soup-de-jour-custom-processes-defined.html (the theasc.com original returns 404)",
+    "note": "qualitative"
+   },
+   {
+    "item": "colour shift by brand",
+    "value": "Provia green/cyan, Ektachrome yellow/gold; contrast '+30-50%'",
+    "tag": "A",
+    "source": "https://www.kubusphoto.com/blog/cross-processing-explained, seen only as a search summary; vendor opinion, not measured. The contrast figure is far below the patent's."
+   }
+  ],
+  "split_grade": [
+   {
+    "item": "paper structure",
+    "value": "three emulsions of equal contrast and equal blue speed, differing only in green speed",
+    "tag": "P",
+    "source": "Ilford Contrast Control (Dec 2001) p.1, /tmp/film-research/datasheets/mg_contrast.pdf"
+   },
+   {
+    "item": "exposure times",
+    "value": "same for filters 00 to 3 1/2, double for 4 to 5",
+    "tag": "P",
+    "source": "same, p.2"
+   },
+   {
+    "item": "negative range printed from density 0.10 to 2.10, by exposure of filter 5 relative to 00, MGIV RC",
+    "unit": "stops",
+    "value": {
+     "-4": 5.86,
+     "-3": 5.42,
+     "-2": 5.01,
+     "-1": 4.46,
+     "0": 3.89,
+     "+1": 3.18,
+     "+2": 2.65,
+     "+3": 2.26
+    },
+    "tag": "P",
+    "source": "http://nolindan.com/darkroomautomation/support/appnotesgmeasured.pdf p.8, 'Actual' line, digitised here; the text states 3.9 stops for equal exposures"
+   },
+   {
+    "item": "which filter sets which end",
+    "value": "filter 5 sets the blacks only in high-contrast prints, filter 00 sets the whites only in low-contrast prints; errors up to 0.2 stop",
+    "tag": "P",
+    "source": "http://nolindan.com/darkroomautomation/support/appnotesgmeasured.pdf pp.3-9"
+   },
+   {
+    "item": "combination rule",
+    "value": "at each density D: E00/E00(D) + E5/E5(D) = 1, where E00(D) and E5(D) are the exposures that reach D through one filter alone",
+    "tag": "D",
+    "source": "tested here with the bw.json Multigrade IV RC curves against the measured row above. Model gives 5.82, 5.52, 5.07, 4.49, 3.83, 3.18, 2.62, 2.20 stops: within 0.1 stop at all eight points.",
+    "note": "That fit uses net densities 0.04 to 1.95. I tried three density pairs and 1.95 fitted best; 0.05 to 2.0 runs 0.2-0.5 stop long and 0.04 to 1.845 runs 0.3-0.6 short. The shape holds in all three."
+   },
+   {
+    "item": "does the bw.json grade 5 curve already include the doubled time?",
+    "value": "apparently not needed: use it on the same axis as 00",
+    "tag": "D",
+    "source": "adding a 0.30 log shift made the fit worse at 0.04-1.95 (up to 0.65 stop out)"
+   },
+   {
+    "item": "equal 00 and 5 exposures",
+    "value": "about grade 2",
+    "tag": "D",
+    "source": "3.89 stops against 3.97 for the grade 2 curve over the same densities"
+   }
+  ]
+ }
+}

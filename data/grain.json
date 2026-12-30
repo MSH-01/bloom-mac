@@ -366,5 +366,37 @@
   "halo_um": 65,
   "soft": 1.56,
   "why": "Ilford publishes none; estimate"
+ },
+ "kodak_verita_200d": {
+  "rms": [
+   5.0,
+   5.9,
+   12.6
+  ],
+  "cloud": 6.5,
+  "halo": [
+   0.015,
+   0.005,
+   0
+  ],
+  "halo_um": 65,
+  "soft": 1.44,
+  "why": "Estimate: just finer than Vision3 250D, whose speed is close"
+ },
+ "kodak_vision3_200t": {
+  "rms": [
+   4.9,
+   5.7,
+   12.2
+  ],
+  "cloud": 6.5,
+  "halo": [
+   0.015,
+   0.005,
+   0
+  ],
+  "halo_um": 65,
+  "soft": 1.44,
+  "why": "Estimate: between Vision3 50D and 250D, nearer the faster film"
  }
 }
