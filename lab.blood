@@ -23,6 +23,11 @@ extern service Dark {
     fn info(path: [u8], mut out: [u8]) -> u64 = "lab_info"
     fn trash(path: [u8]) -> i32 = "lab_trash"
     fn pick_folder(mut out: [u8]) -> u64 = "lab_pick_folder"
+    fn loupe_base(job: u32) -> i32 = "lab_loupe_base"
+    fn loupe_sharp(job: u32) -> u64 = "lab_loupe_sharp"
+    fn loupe_draw(p: [f32], mut out: [u8], side: u32) -> i32 = "lab_loupe_draw"
+    fn loupe_drop() = "lab_loupe_drop"
+    fn loupe_pointer() -> u64 = "lab_loupe_pointer"
 }
 
 const ZOOM_W: f32 = 4200.0
@@ -43,7 +48,7 @@ pub enum LabMsg {
     Favourite, Remove, Delete, Trash, TrashNo, Filter { ix: u64 }, Order, Grid, GridPage { by: i64 }, Open { at: u64 }
     Light { ix: u64 }, Glass { ix: u64 }, Cross, SaveLook, UseLook { ix: u64 }, DropLook, Rename, Named
     Brush { ix: u64 }, SpotDrag { kind: ui.DragKind, x: f32, y: f32 }, SpotSize { value: f32 }, SpotEv { value: f32 }, SpotRemove
-    Before, Zoom, Full, Undo, Redo, Scroll { by: f32 }
+    Before, Zoom, Full, Undo, Redo, Scroll { by: f32 }, Loupe { m: LoupeMsg }
     Drag { kind: ui.DragKind, x: f32, y: f32, dx: f32, dy: f32 }, Stop, AddFolder
     Crop, CropCancel, CropReset, CropFlip, CropRatio { ix: u64 }, CropAngle { value: f32 }, CropDrag { kind: ui.DragKind, x: f32, y: f32, dx: f32, dy: f32, near_x: f32, near_y: f32 }
     Export, ExportClose, ExportGo, ExportPick { ix: u64 }, ExportBorder { ix: u64 }, ExportFolder, Sheets, Anchor { ix: u64, kind: ui.DragKind, dx: f32, dy: f32, w: f32, h: f32 }
@@ -154,6 +159,7 @@ pub struct Lab {
     border: u64 = 0
     anchor_x: f64 = 0.5
     anchor_y: f64 = 0.5
+    loupe: Loupe
 }
 
 const SAVED: u64 = 4
@@ -161,7 +167,7 @@ const FAMILIES: [str; 5] = ["Colour negative", "Slide", "Cinema", "Black and whi
 
 pub fn Lab.new(root: str, store: str, out: str) -> Lab {
     let pack = Pack { cmf: [], primaries: [], d55: [], tungsten: [], d50: [], projector: [], enlarger: [], films: [], papers: [] }
-    Lab { pack, root: root.clone(), store: store.clone(), looks: Map.new(), favs: Set.new(), gone: Set.new(), main: Tile.empty(), out: out.clone(), hist: ui.ImageId.none() }
+    Lab { pack, root: root.clone(), store: store.clone(), looks: Map.new(), favs: Set.new(), gone: Set.new(), main: Tile.empty(), out: out.clone(), hist: ui.ImageId.none(), loupe: Loupe.new() }
 }
 
 /// Loads the film data and saved looks the first time the Lab is opened.
@@ -435,7 +441,7 @@ pub fn Lab.marked(l: Lab) -> u64 {
 pub fn Lab.busy(l: Lab) -> bool {
     if l.photos.is_empty() { return l.main_busy || !l.batch.is_empty() || !l.stale.is_empty() }
     l.main_dirty || l.main_busy || l.settle > 0 || l.resized > 0 || !l.batch.is_empty()
-        || l.tiles_due()
+        || l.tiles_due() || l.loupe_busy()
 }
 
 fn Lab.on_strip(l: Lab, i: u64) -> bool {
@@ -857,7 +863,7 @@ pub fn Lab.on(mut l: Lab, m: LabMsg) needs { Dark, std.sys.Fs } {
         .Rename => l.naming = l.recipe < l.recipes.len()
         .Named => {}
         .DropLook => { if l.recipe < l.recipes.len() { let _ = try l.recipes.remove(l.recipe); l.recipe = 99999; l.unsaved = true } }
-        .Brush { ix } => { if l.cropping { l.end_crop() }; l.brush = ix; l.spot = 99; l.zoom = false; l.before = false; l.main_dirty = true }
+        .Brush { ix } => { if l.cropping { l.end_crop() }; if ix > 0 { l.loupe_close() }; l.brush = ix; l.spot = 99; l.zoom = false; l.before = false; l.main_dirty = true }
         .SpotDrag { kind, x, y } => l.spot_drag(kind, x.to_f64(), y.to_f64())
         .SpotSize { value } => { let at = l.spot; l.edit_some(31, true) { mut k => if at < k.spots.len() { k.spots[at].r = value.to_f64() } } }
         .SpotEv { value } => { let at = l.spot; l.edit_some(32, true) { mut k => if at < k.spots.len() { k.spots[at].ev = value.to_f64() } } }
@@ -868,6 +874,7 @@ pub fn Lab.on(mut l: Lab, m: LabMsg) needs { Dark, std.sys.Fs } {
             l.spot = 99
         }
         .Before => { l.before = !l.before; l.main_dirty = true }
+        .Loupe { m } => l.loupe_on(m, if m is .Toggle { Dark.loupe_pointer() } else { 0 })
         .Drag { kind, x, y, dx, dy } => {
             if kind == .Start { l.from_x = l.cx; l.from_y = l.cy }
             if kind == .Move && l.zoom && l.main.w > 0 {
@@ -1135,7 +1142,8 @@ pub fn Lab.pump(mut l: Lab, mut sh: ui.Window, mut pixels: Vec<u8>) -> bool need
     }
     let before = l.batch.len()
     l.step_batch()
-    changed || before != l.batch.len()
+    let glass = l.loupe_pump(mut sh, mut pixels)
+    changed || glass || before != l.batch.len()
 }
 
 // ------------------------------------------------------------------ Drawing
@@ -1499,6 +1507,7 @@ fn draw_picture(l: Lab, mut v: ui.View<Msg>) {
                             let kind = e.kind
                             .Some(lab_msg(LabMsg.Drag { kind, x: (e.x - e.rect.x) / e.rect.w, y: (e.y - e.rect.y) / e.rect.h, dx: e.x - e.start_x, dy: e.y - e.start_y }))
                         })
+                        v.on_input(|move e| l.loupe_hears(e, .View))
                     }
                 }
             }
@@ -1514,6 +1523,7 @@ fn draw_picture(l: Lab, mut v: ui.View<Msg>) {
             }
         }
     }
+    v.on_input(|move e| l.loupe_hears(e, .View))
 }
 
 // ------------------------------------------------------------------ Export
@@ -1642,15 +1652,17 @@ fn draw_filmstrip(l: Lab, mut v: ui.View<Msg>) {
                 if l.pack.film(p.look.film) is .Some(ix) { v.text_box("f", ui.tokens.fit(l.pack.films[ix].name, 18, .Right), .Fill, .Hug, film) }
             }
             v.on_input(|move e| match e.kind {
+                .Wheel { .. } if l.loupe.open => l.loupe_hears(e, .Strip)
                 .Wheel { dx, dy, .. } => .Send(lab_msg(LabMsg.Scroll { by: if std.f32.abs(dx) > std.f32.abs(dy) { dx } else { dy } }))
                 .Down { button, .. } => if button == .Left { .Send(lab_msg(LabMsg.Click { at: i, cmd: e.mods.cmd, shift: e.mods.shift })) } else { .Pass }
-                _ => .Pass
+                _ => l.loupe_hears(e, .Strip)
             })
         }
     }
     v.on_input(|move e| match e.kind {
+        .Wheel { .. } if l.loupe.open => l.loupe_hears(e, .Strip)
         .Wheel { dx, dy, .. } => .Send(lab_msg(LabMsg.Scroll { by: if std.f32.abs(dx) > std.f32.abs(dy) { dx } else { dy } }))
-        _ => .Pass
+        _ => l.loupe_hears(e, .Strip)
     })
 }
 
@@ -1688,7 +1700,7 @@ fn draw_grid(l: Lab, mut v: ui.View<Msg>) {
                         }
                         v.on_input(|move e| match e.kind {
                             .Down { button, clicks } => if button != .Left { .Pass } else if clicks >= 2 { .Send(lab_msg(LabMsg.Open { at: i })) } else { .Send(lab_msg(LabMsg.Click { at: i, cmd: e.mods.cmd, shift: e.mods.shift })) }
-                            _ => .Pass
+                            _ => l.loupe_hears(e, grid_seat(i, e, h))
                         })
                     }
                 }
@@ -1703,6 +1715,7 @@ fn draw_grid(l: Lab, mut v: ui.View<Msg>) {
                 }
             }
         }
+        v.on_input(|move e| l.loupe_hears(e, GRID_GAP))
     }
 }
 
@@ -1727,10 +1740,11 @@ fn lab_keys(l: Lab, mut v: ui.View<Msg>) {
         v.key(.Escape, ui.Mods {}, lab_msg(LabMsg.CropCancel))
     } else if l.brush > 0 { v.key(.Escape, ui.Mods {}, lab_msg(LabMsg.Brush { ix: 0 })) }
     else if l.exporting { v.key(.Escape, ui.Mods {}, lab_msg(LabMsg.ExportClose)) }
-    else if l.full { v.key(.Escape, ui.Mods {}, lab_msg(LabMsg.Full)) }
+    else if l.full && !l.loupe.open { v.key(.Escape, ui.Mods {}, lab_msg(LabMsg.Full)) }
 }
 
 pub fn draw_lab(l: Lab, mut v: ui.View<Msg>) {
+    draw_loupe(l, mut v)
     if !l.problem.is_empty() || l.photos.is_empty() {
         toolbar(mut v, true, "", "", |mut v| {
             tool(mut v, "arrow.uturn.backward", "Undo", false, l.undo.is_empty(), lab_msg(LabMsg.Undo))
@@ -1783,6 +1797,7 @@ pub fn draw_lab(l: Lab, mut v: ui.View<Msg>) {
         else { tool(mut v, "minus.circle", "Remove", false, false, lab_msg(LabMsg.Remove)) }
         tool(mut v, "crop", "Crop", l.photos[l.focus].look.cropped(), false, lab_msg(LabMsg.Crop))
         tool(mut v, "square.split.2x1", "Original", l.before, false, lab_msg(LabMsg.Before))
+        tool(mut v, "magnifyingglass.circle", "Loupe", l.loupe.open, false, loupe_msg(.Toggle))
         tool(mut v, "plus.magnifyingglass", "Zoom", l.zoom, false, lab_msg(LabMsg.Zoom))
         tool(mut v, "arrow.up.left.and.arrow.down.right", "Full view", l.full, false, lab_msg(LabMsg.Full))
         v.spacer("gap", .Fixed(8.0), .Fixed(1.0))

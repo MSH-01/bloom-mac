@@ -31,6 +31,7 @@ static BOOL publish_new(NSURL *from, NSString *dest) {
 static NSString *str(const uint8_t *p, size_t n) { return [[NSString alloc] initWithBytes:p length:n encoding:NSUTF8StringEncoding] ?: @""; }
 
 static void measure(NSData *d);
+void loupe_keep(uint32_t job, NSData *d, uint32_t w, uint32_t h); // loupe.m
 // A request is known by a handle, never just its slot, so a late worker can't answer someone else's question.
 typedef struct { uint32_t id, w, h; int state; BOOL running; NSData *pixels; } Job; // 0 pending, 1 done, -1 failed, -2 superseded
 static Job jobs[SLOTS];
@@ -41,8 +42,8 @@ static id<MTLCommandQueue> queue;
 static NSDictionary<NSString *, id<MTLComputePipelineState>> *pipes;
 static CIContext *ci;
 static CGColorSpaceRef linear_srgb, p3, srgb;
-static dispatch_queue_t preview_q, thumb_q, export_q;
-static _Atomic uint32_t preview_gen;
+static dispatch_queue_t preview_q, thumb_q, export_q, loupe_q;
+static _Atomic uint32_t preview_gen, loupe_gen;
 static NSCache<NSString *, id<MTLTexture>> *cache;
 
 typedef struct { simd_float2 origin; float pitch, seed; simd_float2 photo, corner, frame, turn; } Region;
@@ -84,6 +85,7 @@ int32_t lab_init(void) {
     preview_q = dispatch_queue_create("gr.lab.preview", hi);
     thumb_q = dispatch_queue_create("gr.lab.thumb", lo);
     export_q = dispatch_queue_create("gr.lab.export", lo);
+    loupe_q = dispatch_queue_create("gr.lab.loupe", dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INITIATED, 0));
     return 1;
 }
 uint64_t lab_resource(const uint8_t *n, size_t nn, uint8_t *out, size_t cap) {
@@ -103,6 +105,15 @@ static id<MTLTexture> texture(NSUInteger w, NSUInteger h, MTLPixelFormat f, MTLS
 static BOOL is_raw(NSString *path) { return [@[ @"dng" ] containsObject:path.pathExtension.lowercaseString]; }
 
 static NSString *cache_key(NSString *path, uint32_t edge, NSDate *when) { return [NSString stringWithFormat:@"%@|%u|%f", path, edge, when.timeIntervalSince1970]; }
+
+// The Loupe visits many photos at full size, 200 MB each, so only its last three stay decoded.
+static void loupe_visit(NSString *path) {
+    static NSMutableArray<NSString *> *seen; // touched only on loupe_q
+    if (!seen) seen = [NSMutableArray new];
+    NSString *key = cache_key(path, 0, [NSFileManager.defaultManager attributesOfItemAtPath:path error:nil][NSFileModificationDate]);
+    [seen removeObject:key]; [seen addObject:key];
+    if (seen.count > 3) { [cache removeObjectForKey:seen[0]]; [seen removeObjectAtIndex:0]; }
+}
 
 // The photo upright in linear sRGB (values outside 0...1 allowed), longest edge at most `edge` (0 = full size).
 static id<MTLTexture> load_now(NSString *path, uint32_t edge) {
@@ -291,16 +302,17 @@ void lab_cancel(uint32_t id) {
 }
 static NSData *copy_params(const float *p, size_t n) { return n >= PARAMS ? [NSData dataWithBytes:p length:n * sizeof(float)] : nil; }
 
-// kind 0: main preview, only the newest matters. kind 1: thumbnails.
+// kind 0: main preview, only the newest matters. kind 1: thumbnails. kind 2: the Loupe's close-up, newest only.
 // For a preview, w x h > 0 shows that window of the full-size crop centred on (cx, cy), in 0...1.
 uint32_t lab_render(int32_t kind, const uint8_t *path, size_t pn, const float *p, size_t n, const float *geo, size_t gn, uint32_t edge, uint32_t w, uint32_t h, float cx, float cy) {
     uint32_t s = new_job();
     NSString *file = str(path, pn);
     NSData *params = copy_params(p, n), *shape = gn >= GEOMETRY ? [NSData dataWithBytes:geo length:gn * sizeof(float)] : nil;
-    uint32_t gen = kind == 0 ? ++preview_gen : 0;
-    dispatch_async(kind == 0 ? preview_q : thumb_q, ^{
+    uint32_t gen = kind == 0 ? ++preview_gen : kind == 2 ? ++loupe_gen : 0;
+    dispatch_async(kind == 0 ? preview_q : kind == 2 ? loupe_q : thumb_q, ^{
         @autoreleasepool {
-            if (!wanted(s) || (kind == 0 && gen != preview_gen)) { finish_job(s, -2, nil, 0, 0); return; }
+            if (!wanted(s) || (kind == 0 && gen != preview_gen) || (kind == 2 && gen != loupe_gen)) { finish_job(s, -2, nil, 0, 0); return; }
+            if (kind == 2) loupe_visit(file);
             BOOL zoom = w > 0;
             const float *g = shape.bytes;
             // A tight crop needs a bigger decode to stay sharp; the second decode size is cached like the first.
@@ -333,7 +345,16 @@ uint64_t lab_take(uint32_t s, uint8_t *out, size_t cap) { // width << 32 | heigh
     [lock unlock];
     if (!d || d.length > cap) return 0;
     memcpy(out, d.bytes, d.length);
+    loupe_keep(s, d, (uint32_t)(r >> 32), (uint32_t)r);
     return r;
+}
+NSData *lab_pixels(uint32_t s, uint32_t *w, uint32_t *h) { // the same hand-over, without the copy
+    [lock lock];
+    Job *j = &jobs[s % SLOTS];
+    NSData *d = j->id == s && j->state == 1 ? j->pixels : nil;
+    if (d) { *w = j->w; *h = j->h; j->pixels = nil; }
+    [lock unlock];
+    return d;
 }
 
 // Writes finished pixels as a JPEG under a free name. `file` is the photo whose shooting data it keeps, or nil.

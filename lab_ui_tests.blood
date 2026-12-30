@@ -340,3 +340,15 @@ test "the film border and the contact sheet button answer a click, and fit the s
         assert d.asked[1] is .Lab { m: .Sheets }
     }
 }
+
+test "the loupe and the dodging brush take turns" {
+    provide { std.sys.Host, Dark } {
+        let d = desk()?
+        let l = d.lab
+        l.on(LabMsg.Brush { ix: 1 })
+        l.loupe_on(LoupeMsg.Toggle, 0)
+        assert l.loupe.open && l.brush == 0
+        l.on(LabMsg.Brush { ix: 2 })
+        assert !l.loupe.open && l.brushing()
+    }
+}
