@@ -155,3 +155,27 @@ test "the navigation box shows only while zoomed, answers through the window, an
         } }
     }
 }
+
+test "the Grid button answers near its edges, off and on" {
+    provide { std.sys.Host, Dark } {
+        for on in [false, true] {
+            for y in [12.0f32, 38.0] {
+                let d = desk()?
+                let l = zoomed()
+                l.pack = d.lab.pack.clone()
+                for _ in 0..l.pack.films.len() { l.films.push(Tile.empty()) }
+                l.grid = on
+                d.lab = move l
+                let sh = ui.FakeShell {}
+                let w = ui.Scene.open<Msg>(8192, 1360.0, 880.0)
+                w.step_with(d, mut sh, ui.OutlineText {}, show)
+                w.input_with(mut d, .Move { x: 296.0, y }, show, hear)
+                w.input_with(mut d, .Down { x: 296.0, y }, show, hear)
+                w.input_with(mut d, .Up { x: 296.0, y }, show, hear)
+                let hits = 0u64
+                for m in d.asked { if m is .Lab { m: .Grid } { hits += 1 } }
+                assert hits == 1
+            }
+        }
+    }
+}

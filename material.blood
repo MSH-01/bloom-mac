@@ -11,25 +11,46 @@ fn sloped(mut v: ui.View<Msg>, top: u32, bottom: u32) -> ui.StyleId { v.style(ui
 
 /// Something that stands out from the surface, with the shadow it drops.
 fn plate(mut v: ui.View<Msg>, radius: f32, top: u32, bottom: u32, edge: u32) -> ui.StyleId {
-    v.style(ui.Style { radius, gradient: ramp(top, bottom), border_w: 1.0, border: .Some(rgb(edge)), shadow_blur: 2.0, shadow_dy: 1.0, shadow_alpha: 0.35 })
+    v.style(ui.Style { radius, gradient: ramp(top, bottom), border_w: 1.0, border: .Some(rgb(edge)), shadow_blur: 2.0, shadow_dy: 1.0, shadow_alpha: 0.25 })
 }
-/// Something cut into the surface: dark at the top where the edge shades it.
-fn well(mut v: ui.View<Msg>, radius: f32) -> ui.StyleId { v.style(ui.Style { radius, gradient: ramp(0x171717, 0x262626), border_w: 1.0, border: .Some(rgb(0x0e0e0e)) }) }
 
-/// The lit upper edge of a raised part. Drawn over it, in the same stack.
-fn shine(mut v: ui.View<Msg>, radius: f32, alpha: f32) {
-    let st = v.style(ui.Style { bg: .Some(lighten(alpha)) })
-    v.col("shine", ui.Box { h: .Fill, pad: ui.Insets { left: radius * 0.7, top: 1.0, right: radius * 0.7 } }) { mut v => v.rect("l", ui.Box { h: .Fixed(1.0), style: st }) }
+/// The greys of a raised part, and how much light its upper edge catches.
+@derive(Copy) struct Metal { top: u32, bottom: u32, edge: u32, light: f32 }
+
+/// A colour moved towards white.
+fn lit(color: u32, by: f32) -> u32 {
+    let out = 0u32
+    for shift in [16u32, 8u32, 0u32] {
+        let c = ((color >> shift) & 0xff).to_f32()
+        out = out | (((c + (255.0 - c) * by).to_u32() & 0xff) << shift)
+    }
+    out
 }
-/// The shade under the upper edge of a well, and the light its lower edge catches.
+/// The face of a raised part, drawn first in its stack. The lit edge is a whole rounded shape showing half a point above the face,
+/// so it follows the corners and thins out around them. A straight line could only stop short of them.
+fn skin(mut v: ui.View<Msg>, radius: f32, inset: f32, m: Metal) {
+    let r = radius - inset
+    let rim = v.style(ui.Style { radius: r, gradient: ramp(lit(m.top, m.light), m.bottom) })
+    let face = v.style(ui.Style { radius: r, gradient: ramp(m.top, m.bottom) })
+    v.col("rim", ui.Box { h: .Fill, pad: ui.Insets.all(inset) }) { mut v => v.rect("l", ui.Box { h: .Fill, style: rim }) }
+    v.col("face", ui.Box { h: .Fill, pad: ui.Insets { left: inset, top: inset + 0.5, right: inset, bottom: inset } }) { mut v => v.rect("l", ui.Box { h: .Fill, style: face }) }
+}
+/// Something cut into the surface, drawn first in its stack, from the same nested shapes: light on the lower lip, the shaded wall, the floor.
+fn well(mut v: ui.View<Msg>, radius: f32) {
+    let lip = v.style(ui.Style { radius, gradient: .Some(ui.Gradient { from: lighten(0.0), to: lighten(0.10), vertical: true }) })
+    let wall = v.style(ui.Style { radius, gradient: ramp(0x101010, 0x1b1b1b) })
+    let floor = v.style(ui.Style { radius: radius - 0.5, gradient: ramp(0x1b1b1b, 0x232323) })
+    v.rect("lip", ui.Box { h: .Fill, style: lip })
+    v.col("wall", ui.Box { h: .Fill, pad: ui.Insets { bottom: 0.5 } }) { mut v => v.rect("l", ui.Box { h: .Fill, style: wall }) }
+    v.col("floor", ui.Box { h: .Fill, pad: ui.Insets { left: 0.5, top: 1.0, right: 0.5, bottom: 1.0 } }) { mut v => v.rect("l", ui.Box { h: .Fill, style: floor }) }
+}
+/// The shade an edge throws over a picture set into the panel.
 fn sunk(mut v: ui.View<Msg>, radius: f32) {
-    let dark = v.style(ui.Style { gradient: .Some(ui.Gradient { from: shade(0.42), to: shade(0.0), vertical: true }) })
-    v.col("sunk", ui.Box { h: .Fill, pad: ui.Insets { left: radius * 0.4 + 1.0, top: 1.0, right: radius * 0.4 + 1.0 } }) { mut v => v.rect("l", ui.Box { h: .Fixed(4.0), style: dark }) }
+    let dark = v.style(ui.Style { radius, gradient: .Some(ui.Gradient { from: shade(0.35), to: shade(0.0), vertical: true }) })
+    v.rect("sunk", ui.Box { h: .Fixed(radius * 2.0), style: dark })
 }
-fn lip(mut v: ui.View<Msg>, radius: f32, alpha: f32) {
-    let st = v.style(ui.Style { bg: .Some(lighten(alpha)) })
-    v.col("lip", ui.Box { h: .Fill, justify: .End, pad: ui.Insets { left: radius * 0.7, right: radius * 0.7 } }) { mut v => v.rect("l", ui.Box { h: .Fixed(1.0), style: st }) }
-}
+/// The lit top of a bar that runs from edge to edge.
+fn shine(mut v: ui.View<Msg>, alpha: f32) { let st = v.style(ui.Style { bg: .Some(lighten(alpha)) }); v.rect("shine", ui.Box { h: .Fixed(1.0), style: st }) }
 
 /// Text pressed into the surface: a dark copy sits one point above it.
 fn carved(mut v: ui.View<Msg>, key: str, text: str, w: ui.Sizing, size: f32, face: u8, align: ui.TextAlign, ink: u32) {
@@ -48,15 +69,16 @@ fn carved_symbol(mut v: ui.View<Msg>, key: str, symbol: str, box: f32, size: f32
 }
 
 /// A button that stands out from its bar.
-fn raised(mut v: ui.View<Msg>, key: str, label: str, high: f32, radius: f32, side: f32, face: ui.StyleId, size: f32, weight: u8, ink: u32, dark: bool, off: bool, msg: Msg) {
+fn raised(mut v: ui.View<Msg>, key: str, label: str, high: f32, radius: f32, side: f32, m: Metal, size: f32, weight: u8, ink: u32, dark: bool, off: bool, msg: Msg) {
     let under = v.style(ui.Style { font: ui.Font.aligned(size, weight, .Center), color: .Some(if dark { lighten(0.45) } else { shade(0.5) }) })
     let over = v.style(ui.Style { font: ui.Font.aligned(size, weight, .Center), color: .Some(rgb(ink)) })
-    v.stack(key, ui.Box { w: .Hug, h: .Fixed(high), style: face }) { mut v =>
+    let base = plate(mut v, radius, m.edge, m.edge, m.edge)
+    v.stack(key, ui.Box { w: .Hug, h: .Fixed(high), style: base }) { mut v =>
+        skin(mut v, radius, 1.0, m)
         // Dark labels are lit from below, light ones shaded from above, as if stamped.
         for (name, st, down) in [("u", under, if dark { 1.0f32 } else { -1.0f32 }), ("t", over, 0.0f32)] {
             v.row(name, ui.Box { w: .Hug, h: .Fixed(high), align: .Center, pad: ui.Insets { left: side, right: side, top: std.num.max(down, 0.0f32) * 2.0, bottom: std.num.max(-down, 0.0f32) * 2.0 } }) { mut v => v.text_box("t", label, .Hug, .Hug, st) }
         }
-        shine(mut v, radius, if off { 0.05 } else if dark { 0.6 } else { 0.16 })
         hit(mut v, label, radius, off, msg)
     }
 }

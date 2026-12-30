@@ -43,9 +43,9 @@ fn hit(mut v: ui.View<Msg>, label: str, radius: f32, off: bool, msg: Msg) {
 /// A toolbar tool: symbol above, name below, so nothing needs a tooltip.
 fn tool(mut v: ui.View<Msg>, symbol: str, label: str, on: bool, off: bool, msg: Msg) {
     let ink = if off { 0x626262u32 } else if on { WHITE } else { 0xd2d2d2u32 }
-    let base = if on { well(mut v, 6.0) } else { v.style(ui.Style { radius: 6.0 }) }
+    let base = v.style(ui.Style { radius: 6.0 })
     v.stack(label, ui.Box { w: .Fixed(if label.len() > 9 { 60.0 } else { 50.0 }), h: .Fixed(44.0), style: base }) { mut v =>
-        if on { sunk(mut v, 6.0); lip(mut v, 6.0, 0.10) }
+        if on { well(mut v, 6.0) }
         v.col("c", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 1.0 }) { mut v =>
             carved_symbol(mut v, "s", symbol, 20.0, 15.0, ink)
             carved(mut v, "n", label, .Hug, 10.0, ui.FACE_REGULAR, .Center, ink)
@@ -56,23 +56,24 @@ fn tool(mut v: ui.View<Msg>, symbol: str, label: str, on: bool, off: bool, msg: 
 
 /// A quiet text button for panels and status bars.
 fn small_button(mut v: ui.View<Msg>, label: str, off: bool, msg: Msg) {
-    let face = if off { plate(mut v, 4.0, 0x3a3a3a, 0x343434, 0x202020) } else { plate(mut v, 4.0, 0x555555, 0x3c3c3c, 0x171717) }
+    let face = if off { Metal { top: 0x3a3a3a, bottom: 0x353535, edge: 0x242424, light: 0.03 } } else { Metal { top: 0x505050, bottom: 0x404040, edge: 0x1c1c1c, light: 0.12 } }
     raised(mut v, label, label, 21.0, 4.0, 9.0, face, 11.0, ui.FACE_MEDIUM, if off { 0x6c6c6c } else { 0xe2e2e2 }, false, off, msg)
 }
 
 /// The one coloured button on screen.
 fn main_button(mut v: ui.View<Msg>, label: str, off: bool, msg: Msg) {
-    let face = if off { plate(mut v, 6.0, 0x424242, 0x383838, 0x232323) } else { plate(mut v, 6.0, 0xe0694a, 0xb2391e, 0x541a0d) }
+    let face = if off { Metal { top: 0x424242, bottom: 0x3a3a3a, edge: 0x262626, light: 0.03 } } else { Metal { top: 0xd95f40, bottom: 0xb83f24, edge: 0x5a1e10, light: 0.18 } }
     raised(mut v, "go", label, 30.0, 6.0, 16.0, face, 12.5, ui.FACE_SEMIBOLD, if off { 0x868686 } else { 0xffffff }, false, off, msg)
 }
 
 /// A row of choices where exactly one is on.
 fn choices(mut v: ui.View<Msg>, key: str, labels: [str], now: u64, width: f32, pick: |u64| -> Msg) {
-    let bed = well(mut v, 6.0)
+    // The chosen one has no outline of its own: the well around it is dark enough.
+    let raised_up = v.style(ui.Style { radius: 4.0, shadow_blur: 2.0, shadow_dy: 0.5, shadow_alpha: 0.35 })
+    let level = v.style(ui.Style { radius: 4.0 })
     let w = (width - 4.0) / labels.len().to_f64().to_f32()
-    v.stack(key, ui.Box { w: .Fixed(width), h: .Fixed(24.0), style: bed }) { mut v =>
-        sunk(mut v, 6.0)
-        lip(mut v, 6.0, 0.09)
+    v.stack(key, ui.Box { w: .Fixed(width), h: .Fixed(24.0) }) { mut v =>
+        well(mut v, 6.0)
         v.row("r", ui.Box { h: .Fill, pad: ui.Insets.xy(2.0, 2.0) }) { mut v =>
             for i in 0..labels.len() {
                 let on = i == now
@@ -80,8 +81,8 @@ fn choices(mut v: ui.View<Msg>, key: str, labels: [str], now: u64, width: f32, p
                     font: ui.Font.aligned(11.0, if on { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }, .Center), color: .Some(rgb(if on { WHITE } else { SOFT })), radius: 4.0, pad: ui.Insets.zero()
                     bg: .Some(ui.Color.clear()), hover_bg: .Some(if on { ui.Color.clear() } else { lighten(0.06) }), pressed_bg: .Some(shade(0.15)), focus_for: v.scope_id().child(labels[i])
                 })
-                v.stack(labels[i], ui.Box { w: .Fixed(w), h: .Fill, style: if on { plate(mut v, 4.0, 0x6a6a6a, 0x4a4a4a, 0x101010) } else { v.style(ui.Style { radius: 4.0 }) } }) { mut v =>
-                    if on { shine(mut v, 4.0, 0.18) }
+                v.stack(labels[i], ui.Box { w: .Fixed(w), h: .Fill, style: if on { raised_up } else { level } }) { mut v =>
+                    if on { skin(mut v, 4.0, 0.0, Metal { top: 0x565656, bottom: 0x494949, edge: 0, light: 0.10 }) }
                     v.button_box("b", labels[i], .Fill, .Fill, st, pick(i))
                     v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
                 }
@@ -95,7 +96,7 @@ fn section(mut v: ui.View<Msg>, title: str, open: bool, fold: Msg, changed: bool
     let bar = sloped(mut v, 0x434343, 0x343434)
     v.row(title, ui.Box { h: .Fixed(26.0), style: bar }) { mut v =>
         v.stack("fold", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-            shine(mut v, 0.0, 0.08)
+            shine(mut v, 0.08)
             v.row("r", ui.Box { h: .Fill, align: .Center, gap: 6.0, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
                 carved_symbol(mut v, "tri", if open { "arrowtriangle.down.fill" } else { "arrowtriangle.right.fill" }, 12.0, 7.5, 0xb8b8b8)
                 carved(mut v, "t", title, .Hug, 11.5, ui.FACE_SEMIBOLD, .Left, 0xdedede)
@@ -131,7 +132,7 @@ fn adjust(mut v: ui.View<Msg>, name: str, value: f64, shown: str, lo: f64, hi: f
             let under = v.style(ui.Style { radius: 2.5, bg: .Some(lighten(0.09)) })
             let bar = v.style(ui.Style { radius: 1.5, gradient: ramp(0x8a8a8a, 0xb4b4b4) })
             let dot = v.style(ui.Style { radius: 6.5, gradient: if off { ramp(0x606060, 0x484848) } else { ramp(0xf4f4f4, 0xa2a2a2) }, border_w: 1.0, border: .Some(rgb(0x121212)), shadow_blur: 2.5, shadow_dy: 1.0, shadow_alpha: if off { 0.2 } else { 0.55 } })
-            v.col("e", ui.Box { h: .Fill, justify: .Center, pad: ui.Insets { top: 2.0 } }) { mut v => v.rect("line", ui.Box { h: .Fixed(5.0), style: under }) }
+            v.col("e", ui.Box { h: .Fill, justify: .Center, pad: ui.Insets { top: 1.0 } }) { mut v => v.rect("line", ui.Box { h: .Fixed(5.0), style: under }) }
             v.col("g", ui.Box { h: .Fill, justify: .Center }) { mut v => v.rect("line", ui.Box { h: .Fixed(5.0), style: groove }) }
             if moved && !off {
                 v.row("b", ui.Box { h: .Fill, align: .Center }) { mut v =>
