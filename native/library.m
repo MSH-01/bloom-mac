@@ -35,11 +35,11 @@ static NSString *facts_of(NSString *path) {
     if (!when && file.fileModificationDate) when = (long long)(file.fileModificationDate.timeIntervalSince1970 + [NSTimeZone.localTimeZone secondsFromGMTForDate:file.fileModificationDate]);
     double w = [d[(id)kCGImagePropertyPixelWidth] doubleValue], h = [d[(id)kCGImagePropertyPixelHeight] doubleValue];
     if ([d[(id)kCGImagePropertyOrientation] intValue] >= 5) { double x = w; w = h; h = x; }
-    NSNumber *iso = [e[(id)kCGImagePropertyExifISOSpeedRatings] firstObject], *f = e[(id)kCGImagePropertyExifFNumber], *s = e[(id)kCGImagePropertyExifExposureTime], *mm = e[(id)kCGImagePropertyExifFocalLength];
+    NSNumber *iso = [e[(id)kCGImagePropertyExifISOSpeedRatings] firstObject], *f = e[(id)kCGImagePropertyExifFNumber], *s = e[(id)kCGImagePropertyExifExposureTime], *mm = e[(id)kCGImagePropertyExifFocalLength], *ev = e[(id)kCGImagePropertyExifExposureBiasValue];
     double sec = s.doubleValue;
-    return [NSString stringWithFormat:@"%@\n%lld|%@|%@|%.0f|%.0f|%llu|%@|%@|%@|%@", path, when, clean(t[(id)kCGImagePropertyTIFFModel]), clean(e[(id)kCGImagePropertyExifLensModel]), w, h, file.fileSize,
+    return [NSString stringWithFormat:@"%@\n%lld|%@|%@|%.0f|%.0f|%llu|%@|%@|%@|%@|%@", path, when, clean(t[(id)kCGImagePropertyTIFFModel]), clean(e[(id)kCGImagePropertyExifLensModel]), w, h, file.fileSize,
         iso ? [NSString stringWithFormat:@"ISO %@", iso] : @"", f ? [NSString stringWithFormat:@"f/%.1f", f.doubleValue] : @"",
-        sec > 0 ? (sec < 0.4 ? [NSString stringWithFormat:@"1/%.0f s", 1 / sec] : [NSString stringWithFormat:@"%.1f s", sec]) : @"", mm ? [NSString stringWithFormat:@"%.0f mm", mm.doubleValue] : @""];
+        sec > 0 ? (sec < 0.4 ? [NSString stringWithFormat:@"1/%.0f s", 1 / sec] : [NSString stringWithFormat:@"%.1f s", sec]) : @"", mm ? [NSString stringWithFormat:@"%.0f mm", mm.doubleValue] : @"", ev ? [NSString stringWithFormat:fabs(ev.doubleValue) < 0.05 ? @"0" : @"%+.1f", ev.doubleValue] : @""];
 }
 
 static NSOperationQueue *readers;

@@ -34,7 +34,7 @@ pub struct Stack { photos: Vec<str>, open: bool = true }
 pub struct Shelf { groups: Vec<Group> = [], stacks: Vec<Stack> = [] }
 
 /// Shooting data, read in the background.
-pub struct Facts { when: i64 = 0, camera: str = "", lens: str = "", w: u64 = 0, h: u64 = 0, bytes: u64 = 0, iso: str = "", f: str = "", t: str = "", mm: str = "" }
+pub struct Facts { when: i64 = 0, camera: str = "", lens: str = "", w: u64 = 0, h: u64 = 0, bytes: u64 = 0, iso: str = "", f: str = "", t: str = "", mm: str = "", ev: str = "" }
 
 /// A project as the Projects view shows it. Number 0 gathers what is in no project.
 pub struct Deck { id: u64, name: str, photos: Vec<str>, key: str, from: i64 = 0, to: i64 = 0 }
@@ -83,7 +83,7 @@ pub enum LibMsg {
     RateMenu, SortMenu, NewMenu, Over { at: u64 }, Off { at: u64 }, PhotoMenu { at: u64 }, RowMenu { id: u64 }, FilmMenu, StarsMenu, DaysMenu
     New { kind: u64, fill: bool }, NewIn { kind: u64, id: u64 }, Rename { id: u64 }, Drop { id: u64 }, Fold { id: u64 }, Put { id: u64 }, TakeOut, KeyPhoto, MoveInto { id: u64, to: u64 }, ByDay, Keep
     Stack, Unstack, Pick, Pile { at: u64 }, Piles { open: bool }, Gap { value: f32 }
-    Compare, Hold
+    Compare, Hold, Together, Among { at: u64 }
     Hud { ix: u64 }, HudDrag { kind: ui.DragKind, dx: f32, dy: f32 }, Word { ix: u64 }, WordOff { ix: u64 }, WordEnter, WordDrop { ix: u64 }
     RuleStars { n: i64 }, RuleDays { n: i64 }, RuleFilm { ix: u64 }, RuleFav, RuleEdited
     Type { what: u64 }, ClearSearch
@@ -593,10 +593,10 @@ fn Lab.learn_facts(mut l: Lab) needs { Dark } {
         let two = text.split("\n")
         if two.len() != 2 { continue }
         let v = two[1].split("|")
-        if v.len() != 10 { continue }
+        if v.len() != 11 { continue }
         l.facts.insert(two[0].clone(), Facts {
             when: std.num.parse_i64(v[0]) ?? 0, camera: v[1].clone(), lens: v[2].clone(), w: std.num.parse_u64(v[3]) ?? 0, h: std.num.parse_u64(v[4]) ?? 0, bytes: std.num.parse_u64(v[5]) ?? 0
-            iso: v[6].clone(), f: v[7].clone(), t: v[8].clone(), mm: v[9].clone()
+            iso: v[6].clone(), f: v[7].clone(), t: v[8].clone(), mm: v[9].clone(), ev: v[10].clone()
         })
         if l.unknown == 0 { break }
     }

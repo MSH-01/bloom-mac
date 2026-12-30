@@ -80,7 +80,7 @@ pub struct Photo {
 @derive(std.Json) pub struct SavedLook { path: str, look: Look }
 /// A look with a name, to use again. It never carries a crop or dodging, which belong to one picture.
 @derive(std.Json) pub struct Recipe { name: str, look: Look }
-@derive(std.Json) pub struct SavedLab { folders: Vec<str> = [], looks: Vec<SavedLook> = [], sizes: Vec<u64> = [], border: u64 = 0, out: str = "", favourites: Vec<str> = [], removed: Vec<str> = [], oldest_first: bool = false, recipes: Vec<Recipe> = [], tags: Vec<Tag> = [], shelf: Shelf = Shelf {}, vocab: Vec<str> = [], sort: u64 = 0, left: u64 = 0, by_day: Vec<str> = [], view: u64 = 1, plain: bool = false, strip_w: f64 = 88.0, grid_w: f64 = 170.0 }
+@derive(std.Json) pub struct SavedLab { folders: Vec<str> = [], looks: Vec<SavedLook> = [], sizes: Vec<u64> = [], border: u64 = 0, out: str = "", favourites: Vec<str> = [], removed: Vec<str> = [], oldest_first: bool = false, recipes: Vec<Recipe> = [], tags: Vec<Tag> = [], shelf: Shelf = Shelf {}, vocab: Vec<str> = [], sort: u64 = 0, left: u64 = 0, by_day: Vec<str> = [], view: u64 = 1, plain: bool = false, strip_w: f64 = 88.0, grid_w: f64 = 170.0, apart: bool = false }
 
 /// Where a photo stood in the library.
 pub struct Flag { path: str, fav: bool, gone: bool, tag: Tag }
@@ -213,6 +213,7 @@ pub struct Lab {
     spare_name: str = "" // what a group is called if its field is left empty
     want_focus: u64 = 0
     word: str = ""
+    together: bool = true // selected photos share the viewer
     held: str = "" // the photo others are compared with
     held_tile: Tile
     held_look: Look = Look {}
@@ -283,6 +284,7 @@ pub fn Lab.open(mut l: Lab) needs { Dark, std.sys.Fs } {
         l.grid = saved.view == 0
         l.bare = saved.view == 2
         l.captions = !saved.plain
+        l.together = !saved.apart
         l.strip_w = std.f64.clamp(saved.strip_w, STRIP_LEAST.to_f64(), STRIP_MOST.to_f64()).to_f32()
         l.grid_w = std.f64.clamp(saved.grid_w, GRID_LEAST.to_f64(), GRID_MOST.to_f64()).to_f32()
         l.ready = true
@@ -352,6 +354,7 @@ pub fn Lab.save(mut l: Lab) needs { std.sys.Fs } {
     out.left = l.left
     out.view = l.view()
     out.plain = !l.captions
+    out.apart = !l.together
     out.strip_w = l.strip_w.to_f64()
     out.grid_w = l.grid_w.to_f64()
     for q in l.recipes { out.recipes.push(Recipe { name: q.name.clone(), look: q.look.clone() }) }
@@ -1588,6 +1591,14 @@ fn draw_caption(l: Lab, mut v: ui.View<Msg>, w: f32) {
     }
 }
 
+fn draw_original(mut v: ui.View<Msg>) {
+    let tag = v.style(ui.Style { radius: 4.0, pad: ui.Insets.xy(9.0, 4.0), bg: .Some(ui.Color.from_rgb(0x161616, 0.82)) })
+    let ink = text_style(mut v, 11.0, ui.FACE_MEDIUM, WHITE)
+    v.row("tag", ui.Box { pad: ui.Insets.xy(12.0, 12.0) }) { mut v =>
+        v.row("bg", ui.Box { w: .Hug, style: tag }) { mut v => v.text_box("t", "Original", .Hug, .Hug, ink) }
+    }
+}
+
 fn draw_picture(l: Lab, mut v: ui.View<Msg>) {
     // Sizes come from the window being drawn, and the boxes fill it, so dragging an edge keeps everything in place.
     let (width, height) = l.viewer_in(v.vp().w, v.vp().h)
@@ -1600,6 +1611,10 @@ fn draw_picture(l: Lab, mut v: ui.View<Msg>) {
     let bad = text_style(mut v, 13.0, ui.FACE_REGULAR, SOFT)
     if l.comparing() {
         v.stack("viewer", ui.Box { h: .Fill, style: bg }) { mut v => draw_compare(l, mut v, width, height) }
+        return
+    }
+    if l.several() {
+        v.stack("viewer", ui.Box { h: .Fill, style: bg }) { mut v => draw_several(l, mut v, width, height); if l.before { draw_original(mut v) } }
         return
     }
     v.stack("viewer", ui.Box { h: .Fill, style: bg }) { mut v =>
@@ -1632,11 +1647,7 @@ fn draw_picture(l: Lab, mut v: ui.View<Msg>) {
             v.col("bar", ui.Box { h: .Fill, align: .Center, justify: .End, pad: ui.Insets { bottom: 14.0 } }) { mut v => draw_crop_bar(l, mut v, width) }
         }
         if l.before {
-            let tag = v.style(ui.Style { radius: 4.0, pad: ui.Insets.xy(9.0, 4.0), bg: .Some(ui.Color.from_rgb(0x161616, 0.82)) })
-            let ink = text_style(mut v, 11.0, ui.FACE_MEDIUM, WHITE)
-            v.row("tag", ui.Box { pad: ui.Insets.xy(12.0, 12.0) }) { mut v =>
-                v.row("bg", ui.Box { w: .Hug, style: tag }) { mut v => v.text_box("t", "Original", .Hug, .Hug, ink) }
-            }
+            draw_original(mut v)
         }
         draw_nav(l, mut v)
     }
@@ -1995,7 +2006,7 @@ fn draw_tools(l: Lab, mut v: ui.View<Msg>) {
         }
         if l.cropping { v.spacer("s", .Fill, .Fixed(1.0)); strip_tool(mut v, wide, "crop", "Crop", true, false, lab_msg(LabMsg.Crop)); return }
         if alone && !l.batch.is_empty() { draw_progress(l, mut v); v.spacer("s", .Fill, .Fixed(1.0)) } else {
-            if l.caption_h() == 0.0 || l.grid || l.at_table() || l.comparing() { draw_stars(mut v, p.stars, false); v.spacer("g", .Fixed(4.0), .Fixed(1.0)) }
+            if l.caption_h() == 0.0 || l.grid || l.at_table() || l.comparing() || l.several() { draw_stars(mut v, p.stars, false); v.spacer("g", .Fixed(4.0), .Fixed(1.0)) }
             if !l.at_table() {
                 strip_tool(mut v, wide, if p.fav { "heart.fill" } else { "heart" }, "Favourite", p.fav, false, lab_msg(LabMsg.Favourite))
                 if l.filter == REMOVED { strip_tool(mut v, wide, "arrow.uturn.up", "Put back", false, false, lab_msg(LabMsg.Remove)); strip_tool(mut v, wide, "trash", "Move to Trash", false, false, lab_msg(LabMsg.Trash)) }
@@ -2008,6 +2019,7 @@ fn draw_tools(l: Lab, mut v: ui.View<Msg>) {
             v.spacer("s", .Fill, .Fixed(1.0))
         }
         if l.at_table() { table_tools(l, mut v, wide); return }
+        if n > 1 && !l.grid && !l.comparing() { strip_tool(mut v, wide, "square.grid.2x2", "Together", l.together, false, lib_msg(.Together)) }
         strip_tool(mut v, wide, "rectangle.split.2x1", "Compare", l.comparing(), l.photos.len() < 2, lib_msg(.Compare))
         if l.grid { return }
         strip_tool(mut v, wide, "crop", "Crop", p.look.cropped(), false, lab_msg(LabMsg.Crop))

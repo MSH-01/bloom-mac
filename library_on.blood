@@ -490,6 +490,8 @@ pub fn Lab.lib(mut l: Lab, m: LibMsg) needs { Dark, std.sys.Fs } {
             l.held = l.photos[l.focus].path.clone()
             if l.focus + 1 < l.photos.len() { l.on(LabMsg.Step { by: 1 }) }
         }
+        .Together => { l.together = !l.together; l.zoom = false; l.main_dirty = true; l.unsaved = true }
+        .Among { at } => { if at < l.photos.len() && l.photos[at].marked { let plain = l.before; l.go(at); if plain { l.before = true; l.main_dirty = true } } }
         .Hud { ix } => {
             l.make_room()
             l.hud = if l.hud == ix { 0 } else { ix }
@@ -677,6 +679,6 @@ pub fn Lab.right_clicked(mut l: Lab, x: f32, y: f32) needs { Dark, std.sys.Fs } 
     let at = if l.loupe.open { if l.loupe_spot() is .Some(s) { s.at } else { NOWHERE } } else { l.over }
     let (w, h) = l.viewer()
     let left = l.viewer_x()
-    if !l.grid && !l.comparing() && x >= left && x < left + w && y > TOOLBAR_H && y < TOOLBAR_H + h { at = if l.at_table() { l.table_hit(x - left, y - TOOLBAR_H) ?? NOWHERE } else { l.focus } }
+    if !l.grid && !l.comparing() && x >= left && x < left + w && y > TOOLBAR_H && y < TOOLBAR_H + h { at = if l.at_table() { l.table_hit(x - left, y - TOOLBAR_H) ?? NOWHERE } else if l.several() { if l.several_hit(x, y) is .Some((k, _)) { k } else { NOWHERE } } else { l.focus } }
     if at < l.photos.len() { l.on(LabMsg.Lib { m: .PhotoMenu { at } }) }
 }

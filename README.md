@@ -52,6 +52,9 @@ Library:
 - Light tables: a free surface for planning a set or a layout. Drag photos up from the filmstrip, move them, resize them by
   a corner and overlap them. They line up with their neighbours; hold Command to place them freely. Arrange tidies, aligns
   and spaces them, Command-scroll zooms, and Export saves the table as one picture in "Light tables".
+- Select several photos and the viewer shows them side by side, up to twelve. Click one to make it current, double-click to see it
+  alone, and press S (or Together) to go back to one at a time. Films and adjustments show on all of them as you change them.
+- Info: the camera, lens and settings of the photo on one display, with its stars; caption, keywords and the rest in a form below.
 - Compare: one photo stays on the left while the arrows change the other.
 - Keywords and captions. Exports carry them, and the stars, as standard IPTC data.
 - Search covers names, captions, keywords, projects, albums, films and cameras. Any filter can be kept as a smart album.

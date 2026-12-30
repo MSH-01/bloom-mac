@@ -1,0 +1,164 @@
+/// Several photos at once in the viewer: every selected photo, up to twelve, as large as they will go together.
+namespace gr_transfer
+
+/// More than this and each would be no larger than in the browser.
+const SEVERAL_MOST: u64 = 12
+const SEVERAL_GAP: f32 = 12.0
+
+pub fn Lab.several(l: Lab) -> bool {
+    l.together && !l.grid && !l.zoom && !l.cropping && !l.exporting && !l.comparing() && l.brush == 0 && l.filter != PROJECTS && l.focus < l.photos.len() && l.marked() > 1 && !l.at_table()
+}
+
+/// The photos on show: a run of the selection with the current one in it.
+fn Lab.several_of(l: Lab) -> Vec<u64> {
+    let all: Vec<u64> = []
+    let mine: u64 = 0
+    for i in 0..l.photos.len() { if l.photos[i].marked { if i == l.focus { mine = all.len() }; all.push(i) } }
+    if all.len() <= SEVERAL_MOST { return all }
+    // Whole pages, so stepping along changes nothing until the last one on show.
+    let from = std.num.min(mine / SEVERAL_MOST * SEVERAL_MOST, all.len() - SEVERAL_MOST)
+    let out: Vec<u64> = []
+    for i in from..from + SEVERAL_MOST { out.push(all[i]) }
+    out
+}
+
+/// How many go in a row, and the size of a cell, so the photos together cover as much as they can.
+fn Lab.several_grid(l: Lab, which: Vec<u64>, width: f32, height: f32) -> (u64, f32, f32) {
+    let n = which.len()
+    let cap = if l.captions { 22.0f32 } else { 0.0 }
+    let best: f32 = -1.0
+    let out: (u64, f32, f32) = (1u64, 1.0f32, 1.0f32)
+    for cols in 1..n + 1 {
+        let rows = (n + cols - 1) / cols
+        let cw = (width - SEVERAL_GAP * (cols + 1).to_f64().to_f32()) / cols.to_f64().to_f32()
+        let ch = (height - SEVERAL_GAP * (rows + 1).to_f64().to_f32()) / rows.to_f64().to_f32()
+        if cw < 24.0 || ch - cap < 24.0 { continue }
+        let sum: f32 = 0.0
+        for i in which { let (w, h) = l.several_fit(i, cw, ch - cap); sum += w * h }
+        if sum > best { best = sum; out = (cols, cw, ch) }
+    }
+    out
+}
+
+fn Lab.several_fit(l: Lab, at: u64, w: f32, h: f32) -> (f32, f32) {
+    let shape = l.aspect(l.photos[at].path).to_f32()
+    if w / h > shape { (h * shape, h) } else { (w, w / shape) }
+}
+
+/// Where each photo lies, in the window. The drawing, the loupe and clicks all go by this.
+pub fn Lab.several_rects(l: Lab, width: f32, height: f32) -> Vec<(u64, ui.Rect)> {
+    let which = l.several_of()
+    let (cols, cw, ch) = l.several_grid(which, width, height)
+    let cap = if l.captions { 22.0f32 } else { 0.0 }
+    // Rows are packed by the photos themselves, not their cells, and the whole group sits in the middle.
+    let sizes: Vec<(f32, f32)> = []
+    for i in which { sizes.push(l.several_fit(i, cw, ch - cap)) }
+    let tall: Vec<f32> = []
+    let total: f32 = 0.0 - SEVERAL_GAP
+    for k in 0..which.len() {
+        if k % cols == 0 { tall.push(0.0) }
+        let r = tall.len() - 1
+        tall[r] = std.num.max(tall[r], sizes[k].1)
+    }
+    for h in tall { total += h + cap + SEVERAL_GAP }
+    let out: Vec<(u64, ui.Rect)> = []
+    let y = (height - total) / 2.0
+    for r in 0..tall.len() {
+        let from = r * cols
+        let to = std.num.min(from + cols, which.len())
+        let long: f32 = 0.0 - SEVERAL_GAP
+        for k in from..to { long += sizes[k].0 + SEVERAL_GAP }
+        let x = (width - long) / 2.0
+        for k in from..to {
+            let (w, h) = sizes[k]
+            out.push((which[k], ui.Rect { x: l.viewer_x() + x, y: TOOLBAR_H + y + (tall[r] - h) / 2.0, w, h }))
+            x += w + SEVERAL_GAP
+        }
+        y += tall[r] + cap + SEVERAL_GAP
+    }
+    out
+}
+
+/// The photo at a place in the window, if any.
+pub fn Lab.several_hit(l: Lab, x: f32, y: f32) -> Option<(u64, ui.Rect)> {
+    let (w, h) = l.viewer()
+    for (at, r) in l.several_rects(w, h) { if x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h { return .Some((at, r)) } }
+    .None
+}
+
+/// The next photo that needs a better picture than it has.
+fn Lab.several_due(l: Lab) -> Option<(str, u64)> {
+    let (w, h) = l.viewer()
+    for (at, r) in l.several_rects(w, h) {
+        let p = l.photos[at]
+        let px = std.num.max(r.w, r.h) * l.scale
+        let edge: u64 = if px <= 440.0 { 420 } else if px <= 950.0 { 900 } else if px <= 1700.0 { 1600 } else { 2600 }
+        if (l.prints.find_index { t => t.path == p.path }) is .Some(i) {
+            if l.prints[i].tile.state == .Loading || (l.prints[i].edge >= edge && l.prints[i].look == p.look && l.prints[i].plain == l.before) { continue }
+        }
+        return .Some((p.path.clone(), edge))
+    }
+    .None
+}
+
+/// Lets go of pictures of photos no longer on show.
+fn Lab.trim_several(mut l: Lab) {
+    let which = l.several_of()
+    let i: u64 = 0
+    while i < l.prints.len() {
+        if (which.any { k => l.photos[k].path == l.prints[i].path }) { i += 1; continue }
+        if l.prints[i].tile.state == .Loading { l.dropped.push(l.prints[i].tile.req) }
+        if !l.prints[i].tile.image.is_none() { l.stale.push(l.prints[i].tile.image) }
+        let _ = try l.prints.remove(i)
+    }
+}
+
+fn draw_several(l: Lab, mut v: ui.View<Msg>, width: f32, height: f32) {
+    let all = l.several_rects(width, height)
+    let shade = v.style(ui.Style { shadow_blur: 14.0, shadow_dy: 3.0, shadow_alpha: 0.45, bg: .Some(rgb(0x101010)) })
+    v.stack("several", ui.Box { h: .Fill }) { mut v =>
+        for (at, r) in all {
+            let p = l.photos[at]
+            let on = at == l.focus
+            let ring = v.style(ui.Style { border_w: 2.0, border: .Some(rgb(WHITE)), radius: 2.0 })
+            let ink = v.style(ui.Style { font: ui.Font.aligned(11.0, if on { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }, .Center), color: .Some(rgb(if on { TEXT } else { SOFT })) })
+            let x = r.x - l.viewer_x()
+            let y = r.y - TOOLBAR_H
+            let have = l.prints.find_index { t => t.path == p.path }
+            v.col_ix(at, ui.Box { h: .Fill, pad: ui.Insets { left: x - 4.0, top: y - 4.0 } }) { mut v =>
+                v.stack("p", ui.Box { w: .Fixed(r.w + 8.0), h: .Fixed(r.h + 8.0) }) { mut v =>
+                    v.col("in", ui.Box { h: .Fill, pad: ui.Insets.all(4.0) }) { mut v =>
+                        v.stack("print", ui.Box { h: .Fill, style: shade }) { mut v =>
+                            let ready = if have is .Some(k) { !l.prints[k].tile.image.is_none() } else { false }
+                            if have is .Some(k) {
+                                if ready { v.image("i", ui.Size { w: r.w, h: r.h }, l.prints[k].tile.image) }
+                                else if l.prints[k].tile.state == .Failed { v.col("bad", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => v.text_box("t", "Couldn't be opened", .Hug, .Hug, ink) } }
+                            }
+                            // The small picture stands in at once, where it has the same shape.
+                            if !ready && !p.tile.image.is_none() && std.f32.abs(r.w / r.h - 1.5) < 0.02 { v.image("small", ui.Size { w: r.w, h: r.h }, p.tile.image) }
+                        }
+                    }
+                    if on { v.rect("ring", ui.Box { h: .Fill, style: ring }) }
+                }
+                if l.captions {
+                    let s = p.stars
+                    let words = if s > 0 { "${p.name}  ${star_row(s)}" } else if s == REJECTED { "${p.name}  rejected" } else { p.name.clone() }
+                    v.text_box("n", ui.tokens.fit(words, std.num.max((r.w / 7.0).to_f64().to_u64(), 8), .Right), .Fixed(r.w + 8.0), .Hug, ink)
+                }
+            }
+        }
+        // One surface over them all: a click makes a photo the current one, a second click opens it alone.
+        v.rect("hit", ui.Box { h: .Fill })
+        v.on_input(|move e| match e.kind {
+            .Down { button, clicks } => {
+                if button != .Left { return .Take }
+                if l.several_hit(e.x + e.rect.x, e.y + e.rect.y) is .Some((at, _)) {
+                    if e.mods.cmd { return .Send(lab_msg(LabMsg.Click { at, cmd: true, shift: false })) }
+                    return .Send(if clicks >= 2 { lab_msg(LabMsg.Click { at, cmd: false, shift: false }) } else { lib_msg(.Among { at }) })
+                }
+                .Pass
+            }
+            _ => l.loupe_hears(e, .View)
+        })
+    }
+}

@@ -98,7 +98,7 @@ pub fn Lab.field_id(l: Lab) -> ui.Id {
         }
         2 => root.child("lab").child("main").child("status").child("search")
         3 => root.child("hud").child("over").child("at").child("panel").child("body").child("word")
-        4 => root.child("lab").child("films").child("about").child("list").child("caption")
+        4 => root.child("lab").child("films").child("about").child("list").child("Caption").child("caption")
         5 => root.child("hud").child("over").child("at").child("panel").child("body").child("text").child("rule")
         _ => root.child("lab").child("films").child("saved").child("rows").child("name")
     }
@@ -323,7 +323,7 @@ fn draw_status(l: Lab, mut v: ui.View<Msg>) {
             }
         }
         if !l.batch.is_empty() { v.row("run", ui.Box { w: .Hug, align: .Center }) { mut v => draw_progress(l, mut v) } } else {
-            let count = if decks { let d = l.decks.len(); if d == 1 { "1 project" } else { "$d projects" } } else if l.exporting { "$n of $all to export" } else if n > 1 { "$n of $all selected" } else { things(all) }
+            let count = if decks { let d = l.decks.len(); if d == 1 { "1 project" } else { "$d projects" } } else if l.exporting { "$n of $all to export" } else if n > SEVERAL_MOST && l.several() { "$n of $all selected, $SEVERAL_MOST shown" } else if n > 1 { "$n of $all selected" } else { things(all) }
             let told = !l.note.is_empty()
             v.text_box("count", if told { l.note } else { count }, .Hug, .Hug, text_style(mut v, 11.0, if told { ui.FACE_MEDIUM } else { ui.FACE_REGULAR }, if told { AMBER } else { SOFT }))
         }
@@ -427,11 +427,63 @@ fn draw_compare(l: Lab, mut v: ui.View<Msg>, width: f32, height: f32) {
 
 fn size_name(bytes: u64) -> str { let tenth = bytes / 100000; "${tenth / 10}.${tenth % 10} MB" }
 
+/// The name at the start of a line of the form, on the right of its column so the names and what they name meet.
+fn form_name(mut v: ui.View<Msg>, name: str, line: f32) {
+    let left = v.style(ui.Style { font: ui.Font.aligned(11.0, ui.FACE_REGULAR, .Right), color: .Some(rgb(SOFT)) })
+    v.row("n", ui.Box { w: .Fixed(56.0), h: .Fixed(line), align: .Center }) { mut v => v.text_box("t", name, .Fill, .Hug, left) }
+}
+
 fn fact(mut v: ui.View<Msg>, name: str, value: str) {
     if value.is_empty() { return }
-    let left = v.style(ui.Style { font: ui.Font.aligned(11.0, ui.FACE_REGULAR, .Right), color: .Some(rgb(FAINT)) })
     let right = text_style(mut v, 11.0, ui.FACE_REGULAR, TEXT)
-    v.row(name, ui.Box { h: .Fixed(19.0), align: .Center, gap: 9.0 }) { mut v => v.text_box("n", name, .Fixed(62.0), .Hug, left); v.text_box("v", ui.tokens.fit(value, 27, .Middle), .Fill, .Hug, right) }
+    v.row(name, ui.Box { h: .Fixed(19.0), align: .Center, gap: 9.0 }) { mut v => form_name(mut v, name, 19.0); v.text_box("v", ui.tokens.fit(value, 28, .Middle), .Fill, .Hug, right) }
+}
+
+/// The number out of a setting such as "ISO 1600", "f/2.8", "1/30 s" or "18 mm": the display names the unit underneath.
+fn bare_number(x: str) -> str {
+    let out = std.text.replace(std.text.replace(x, "ISO ", ""), "f/", "")
+    std.text.trim(std.text.replace(std.text.replace(out, " mm", ""), " s", ""))
+}
+
+fn megapixels(f: Facts) -> str { let tenth = (f.w * f.h + 50000) / 100000; if tenth == 0 { "" } else { "${tenth / 10}.${tenth % 10} MP" } }
+
+/// Everything the camera recorded, set out like the display on its back: what took it, how, and what you thought of it.
+fn draw_display(l: Lab, mut v: ui.View<Msg>, p: Photo, f: Facts) {
+    let glass = v.style(ui.Style { gradient: .Some(ui.Gradient { from: lighten(0.07), to: lighten(0.0), vertical: true }), radius: 6.0 })
+    let rule = v.style(ui.Style { bg: .Some(lighten(0.06)) })
+    let camera = text_style(mut v, 12.0, ui.FACE_SEMIBOLD, WHITE)
+    let soft = text_style(mut v, 10.5, ui.FACE_REGULAR, SOFT)
+    let chip = v.style(ui.Style { radius: 3.0, bg: .Some(lighten(0.16)), pad: ui.Insets.xy(5.0, 1.0) })
+    let kind = text_style(mut v, 9.5, ui.FACE_SEMIBOLD, 0xe0e0e0)
+    let big = v.style(ui.Style { font: ui.Font.aligned(13.0, ui.FACE_MEDIUM, .Center), color: .Some(rgb(WHITE)) })
+    let unit = v.style(ui.Style { font: ui.Font.aligned(9.5, ui.FACE_REGULAR, .Center), color: .Some(rgb(SOFT)) })
+    v.stack("plate", ui.Box {}) { mut v =>
+        well(mut v, 6.0)
+        v.col("glass", ui.Box { h: .Fill, pad: ui.Insets.all(1.0) }) { mut v => v.rect("g", ui.Box { h: .Fixed(26.0), style: glass }) }
+        v.col("in", ui.Box { gap: 7.0, pad: ui.Insets { left: 10.0, top: 9.0, right: 10.0, bottom: 5.0 } }) { mut v =>
+            v.col("who", ui.Box { gap: 2.0 }) { mut v =>
+                v.row("a", ui.Box { align: .Center }) { mut v =>
+                    v.text_box("cam", ui.tokens.fit(if f.camera.is_empty() { "Unknown camera" } else { f.camera }, 26, .Right), .Fill, .Hug, camera)
+                    v.row("kind", ui.Box { w: .Hug, style: chip }) { mut v => v.text_box("t", if p.raw { "RAW" } else { "JPEG" }, .Hug, .Hug, kind) }
+                }
+                v.row("b", ui.Box { align: .Center }) { mut v =>
+                    v.text_box("lens", if f.lens.is_empty() { if f.w > 0 { "${f.w} x ${f.h}" } else { "No camera details" } } else { ui.tokens.fit(f.lens, 30, .Right) }, .Fill, .Hug, soft)
+                    v.text_box("mp", megapixels(f), .Hug, .Hug, soft)
+                }
+            }
+            v.rect("r1", ui.Box { h: .Fixed(1.0), style: rule })
+            v.row("set", ui.Box {}) { mut v =>
+                for (key, x) in [("ISO", f.iso.clone()), ("f", f.f.clone()), ("sec", f.t.clone()), ("mm", f.mm.clone()), ("EV", f.ev.clone())] {
+                    v.col(key, ui.Box { w: .Fill, gap: 1.0 }) { mut v =>
+                        v.text_box("x", if x.is_empty() { "–" } else { bare_number(x) }, .Fill, .Hug, big)
+                        v.text_box("u", key, .Fill, .Hug, unit)
+                    }
+                }
+            }
+            v.rect("r2", ui.Box { h: .Fixed(1.0), style: rule })
+            v.row("rate", ui.Box { h: .Fixed(22.0), justify: .Center }) { mut v => draw_stars(mut v, p.stars, false) }
+        }
+    }
 }
 
 pub fn draw_info(l: Lab, mut v: ui.View<Msg>) {
@@ -439,59 +491,53 @@ pub fn draw_info(l: Lab, mut v: ui.View<Msg>) {
     let f = l.facts.lookup(p.path) ?? Facts {}
     let t = l.tag(p.path)
     let n = l.marked()
-    let label = text_style(mut v, 11.0, ui.FACE_SEMIBOLD, SOFT)
-    let board = plate(mut v, 6.0, 0x474747, 0x333333, 0x191919)
-    let cell = v.style(ui.Style { font: ui.Font.aligned(11.0, ui.FACE_MEDIUM, .Center), color: .Some(rgb(0xd0d0d0)) })
-    let camera = v.style(ui.Style { font: ui.Font.aligned(12.0, ui.FACE_SEMIBOLD, .Center), color: .Some(rgb(TEXT)) })
     v.scroll("about", ui.Box { h: .Fill, pad: ui.Insets { left: 14.0, top: 12.0, right: 14.0, bottom: 12.0 } }) { mut v =>
-        v.col("list", ui.Box { gap: 7.0 }) { mut v =>
-            // The camera's own settings, set out like the display on its top plate.
-            v.col("plate", ui.Box { gap: 6.0, pad: ui.Insets.xy(8.0, 9.0), style: board }) { mut v =>
-                v.text_box("cam", if f.camera.is_empty() { "Unknown camera" } else { f.camera }, .Fill, .Hug, camera)
-                v.row("set", ui.Box {}) { mut v => for (key, x) in [("iso", f.iso), ("f", f.f), ("t", f.t), ("mm", f.mm)] { v.text_box(key, if x.is_empty() { "–" } else { x }, .Fixed(58.0), .Hug, cell) } }
-            }
-            v.row("rate", ui.Box { h: .Fixed(24.0), justify: .Center }) { mut v => draw_stars(mut v, p.stars, false) }
-            v.text("l1", "Caption", label)
-            typing_box(l, mut v, "caption", TYPE_CAPTION, "Caption", t.caption, "Add a caption", .Fill, 26.0)
-            v.spacer("g1", .Fill, .Fixed(2.0))
-            v.text("l2", if n > 1 { "Keywords on this photo" } else { "Keywords" }, label)
-            if !t.words.is_empty() {
-                // Laid out in lines by a rough width, because the panel never changes size.
-                let lines: Vec<Vec<u64>> = [[]]
-                let used: f32 = 0.0
-                for i in 0..t.words.len() {
-                    let w = v.measure_text(t.words[i], ui.Font.sized(11.0, ui.FACE_REGULAR)) + 34.0
-                    if used + w > 246.0 && used > 0.0 { lines.push([]); used = 0.0 }
-                    lines[lines.len() - 1].push(i)
-                    used += w
-                }
-                let chip = plate(mut v, 9.0, 0x505050, 0x3c3c3c, 0x1a1a1a)
-                let ink = text_style(mut v, 11.0, ui.FACE_REGULAR, TEXT)
-                for r in 0..lines.len() {
-                    v.row_ix(r, ui.Box { gap: 5.0 }) { mut v =>
-                        for i in lines[r] {
-                            let word = t.words[i]
-                            v.row_ix(i, ui.Box { w: .Hug, h: .Fixed(19.0), align: .Center, pad: ui.Insets { left: 8.0, right: 2.0 }, style: chip }) { mut v =>
-                                v.text_box("t", ui.tokens.fit(word, 30, .Right), .Hug, .Hug, ink)
-                                v.stack("x", ui.Box { w: .Fixed(17.0), h: .Fill }) { mut v =>
-                                    v.col("c", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => v.system_symbol("s", "xmark", 9.0, 7.0, 2u8, .Color { color: rgb(SOFT) }) }
-                                    hit(mut v, "Take off $word", 8.0, false, lib_msg(.WordOff { ix: i }))
+        v.col("list", ui.Box { gap: 8.0 }) { mut v =>
+            draw_display(l, mut v, p, f)
+            if n > 1 { v.text_box("one", "$n photos selected. These details are for ${p.name}.", .Fill, .Hug, text_style(mut v, 11.0, ui.FACE_REGULAR, FAINT)) }
+            v.spacer("g1", .Fill, .Fixed(1.0))
+            v.row("Caption", ui.Box { gap: 9.0 }) { mut v => form_name(mut v, "Caption", 24.0); typing_box(l, mut v, "caption", TYPE_CAPTION, "Caption", t.caption, "Add a caption", .Fill, 24.0) }
+            v.row("Keywords", ui.Box { gap: 9.0 }) { mut v =>
+                form_name(mut v, "Keywords", 21.0)
+                v.col("v", ui.Box { w: .Fill, gap: 5.0 }) { mut v =>
+                    if !t.words.is_empty() {
+                        // Laid out in lines by a rough width, because the panel never changes size.
+                        let lines: Vec<Vec<u64>> = [[]]
+                        let used: f32 = 0.0
+                        for i in 0..t.words.len() {
+                            let w = v.measure_text(ui.tokens.fit(t.words[i], 22, .Right), ui.Font.sized(11.0, ui.FACE_REGULAR)) + 32.0
+                            if used + w > 183.0 && used > 0.0 { lines.push([]); used = 0.0 }
+                            lines[lines.len() - 1].push(i)
+                            used += w
+                        }
+                        let chip = plate(mut v, 9.0, 0x505050, 0x3c3c3c, 0x1a1a1a)
+                        let ink = text_style(mut v, 11.0, ui.FACE_REGULAR, TEXT)
+                        for r in 0..lines.len() {
+                            v.row_ix(r, ui.Box { gap: 5.0 }) { mut v =>
+                                for i in lines[r] {
+                                    let word = t.words[i]
+                                    v.row_ix(i, ui.Box { w: .Hug, h: .Fixed(19.0), align: .Center, pad: ui.Insets { left: 8.0, right: 2.0 }, style: chip }) { mut v =>
+                                        v.text_box("t", ui.tokens.fit(word, 22, .Right), .Hug, .Hug, ink)
+                                        v.stack("x", ui.Box { w: .Fixed(17.0), h: .Fill }) { mut v =>
+                                            v.col("c", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => v.system_symbol("s", "xmark", 9.0, 7.0, 2u8, .Color { color: rgb(SOFT) }) }
+                                            hit(mut v, "Take off $word", 8.0, false, lib_msg(.WordOff { ix: i }))
+                                        }
+                                    }
                                 }
                             }
                         }
                     }
+                    v.row("add", ui.Box {}) { mut v => lit_button(mut v, "Add keywords", l.hud == HUD_WORDS, lib_msg(.Hud { ix: HUD_WORDS })) }
                 }
             }
-            v.row("add", ui.Box {}) { mut v => lit_button(mut v, "Keywords", l.hud == HUD_WORDS, lib_msg(.Hud { ix: HUD_WORDS })) }
-            v.spacer("g2", .Fill, .Fixed(4.0))
             hairline_h(mut v, "line")
             v.col("facts", ui.Box {}) { mut v =>
-                fact(mut v, "Name", if p.raw { "${p.name} RAW" } else { p.name })
+                fact(mut v, "Name", p.name)
                 fact(mut v, "Taken", if f.when > 0 { time_name(f.when) } else { "" })
                 fact(mut v, "Size", if f.w > 0 { "${f.w} x ${f.h}" } else { "" })
                 fact(mut v, "File", if f.bytes > 0 { size_name(f.bytes) } else { "" })
-                fact(mut v, "Lens", f.lens)
-                fact(mut v, "Film", if l.pack.film(p.look.film) is .Some(ix) { l.pack.films[ix].name.clone() } else { "" })
+                fact(mut v, "Film", if l.pack.film(p.look.film) is .Some(ix) { l.pack.films[ix].name.clone() } else { "None" })
+                fact(mut v, "Crop", if p.look.cropped() { "Cropped" } else { "" })
                 for g in l.shelf.groups { if g.kind == PROJECT && g.photos.contains(p.path) { fact(mut v, "Project", g.name) } }
                 let albums: Vec<str> = []
                 for g in l.shelf.groups { if g.kind == ALBUM && g.photos.contains(p.path) { albums.push(g.name.clone()) } }
@@ -634,6 +680,7 @@ fn library_keys(l: Lab, mut v: ui.View<Msg>) {
     v.key(.Char { ch: 'i' }, ui.Mods {}, lib_msg(.Panels))
     v.key(.Char { ch: 'v' }, ui.Mods {}, lib_msg(.Layout))
     v.key(.Char { ch: 'd' }, ui.Mods {}, lib_msg(.Captions))
+    v.key(.Char { ch: 's' }, ui.Mods {}, lib_msg(.Together))
     if !l.at_table() {
         v.key(.Left, ui.Mods { shift: true }, lib_msg(.StepMore { by: -1 }))
         v.key(.Right, ui.Mods { shift: true }, lib_msg(.StepMore { by: 1 }))

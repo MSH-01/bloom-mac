@@ -440,7 +440,7 @@ pub fn Lab.table_on(mut l: Lab, m: TableMsg) needs { Dark, std.sys.Fs } {
 // ------------------------------------------------------------------ Pictures
 
 /// A photo developed for the table, at the size and look it was last asked for.
-pub struct Print { path: str, tile: Tile, edge: u64, look: Look }
+pub struct Print { path: str, tile: Tile, edge: u64, look: Look, plain: bool = false }
 
 /// Long edge worth rendering for a photo at this zoom, in steps so small changes ask for nothing.
 fn Lab.print_edge(l: Lab, a: Area) -> u64 {
@@ -457,6 +457,7 @@ fn Lab.on_view(l: Lab, a: Area) -> bool {
 
 /// The next photo on the table that needs a better picture than it has.
 fn Lab.print_due(l: Lab) -> Option<(str, u64)> {
+    if l.several() { return l.several_due() }
     if !l.at_table() { return .None }
     let g = l.table_group() ?? return .None
     for p in l.shelf.groups[g].lays {
@@ -465,7 +466,7 @@ fn Lab.print_due(l: Lab) -> Option<(str, u64)> {
         if !l.on_view(a) { continue }
         let edge = l.print_edge(a)
         if (l.prints.find_index { t => t.path == p.path }) is .Some(i) {
-            if l.prints[i].tile.state == .Loading || (l.prints[i].edge >= edge && l.prints[i].look == l.photos[at].look) { continue }
+            if l.prints[i].tile.state == .Loading || (l.prints[i].edge >= edge && l.prints[i].look == l.photos[at].look && !l.prints[i].plain) { continue }
         }
         return .Some((p.path.clone(), edge))
     }
@@ -478,7 +479,7 @@ fn Lab.pump_prints(mut l: Lab, mut sh: ui.Window, mut pixels: Vec<u8>) -> bool n
     let changed = false
     let flying: u64 = 0
     for i in 0..l.prints.len() { if l.prints[i].tile.state == .Loading { if collect_tile(mut l.prints[i].tile, mut sh, mut pixels) { changed = true } else { flying += 1 } } }
-    if l.table_group().is_none() { l.drop_prints(); return changed }
+    if l.several() { l.trim_several() } else if l.table_group().is_none() { l.drop_prints(); return changed }
     while flying < 3 {
         let (path, edge) = l.print_due() ?? break
         let ph = l.photo_of(path)
@@ -487,7 +488,9 @@ fn Lab.pump_prints(mut l: Lab, mut sh: ui.Window, mut pixels: Vec<u8>) -> bool n
         // Never back to a smaller picture, unless the photo itself has changed.
         l.prints[at].edge = if l.prints[at].look == ph.look { std.num.max(edge, l.prints[at].edge) } else { edge }
         l.prints[at].look = ph.look.clone()
-        l.prints[at].tile.req = Dark.render(1, path, l.recipe(ph, ph.look.film), geometry(ph.look, 0.0, 0, 0, 0, false, false), l.prints[at].edge.to_u32(), 0u32, 0u32, 0.5f32, 0.5f32)
+        let plain = l.before && l.several()
+        l.prints[at].plain = plain
+        l.prints[at].tile.req = Dark.render(1, path, l.recipe(ph, if plain { "" } else { ph.look.film }), geometry(ph.look, 0.0, 0, 0, 0, false, false), l.prints[at].edge.to_u32(), 0u32, 0u32, 0.5f32, 0.5f32)
         l.prints[at].tile.state = .Loading
         flying += 1
     }

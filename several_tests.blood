@@ -1,0 +1,105 @@
+namespace gr_transfer
+
+priv fn roll_of(mut l: Lab, n: u64) {
+    l.photos.clear()
+    l.files.clear()
+    for i in 0..n {
+        let path = "/p/$i.JPG"
+        l.files.push(path.clone())
+        let k = Look {}
+        if i % 3 == 1 { k.set_frame(Frame { x: 0.3, y: 0.0, w: 0.4, h: 1.0 }) }
+        l.looks.insert(path.clone(), k.clone())
+        l.photos.push(Photo { path, name: "R$i", raw: false, look: move k, tile: Tile.empty() })
+    }
+    l.focus = 0
+    l.photos[0].marked = true
+}
+
+test "selected photos share the viewer without touching, and none is lost" {
+    provide { std.sys.Host, Dark } {
+        for size in [(1040.0f32, 680.0f32), (1360.0, 880.0), (2560.0, 1410.0)] {
+            for n in [2u64, 3, 5, 12, 17] {
+                for captions in [true, false] {
+                    let d = desk()?
+                    roll_of(mut d.lab, 20)
+                    d.lab.captions = captions
+                    d.lab.win_w = size.0
+                    d.lab.win_h = size.1
+                    for i in 0..20u64 { d.lab.photos[i].marked = i < n }
+                    assert d.lab.several()
+                    let (w, h) = d.lab.viewer()
+                    let all = d.lab.several_rects(w, h)
+                    assert all.len() == std.num.min(n, SEVERAL_MOST)
+                    for a in 0..all.len() {
+                        let r = all[a].1
+                        assert r.x >= d.lab.viewer_x() && r.y >= TOOLBAR_H && right_edge(r) <= size.0 && bottom(r) <= TOOLBAR_H + h && r.w > 20.0
+                        assert close_to((r.w / r.h).to_f64(), d.lab.aspect(d.lab.photos[all[a].0].path), 0.01)
+                        for b in a + 1..all.len() { let q = all[b].1; assert right_edge(r) < q.x || right_edge(q) < r.x || bottom(r) < q.y || bottom(q) < r.y }
+                    }
+                    let sh = ui.FakeShell {}
+                    let s = ui.Scene.open<Msg>(8192, size.0, size.1)
+                    s.step_with(d, mut sh, ui.OutlineText {}, show)
+                    let tools = ui.key("root").child("lab").child("main").child("tools")
+                    assert right_edge(spot(s, tools.child("Stack"))) <= spot(s, tools.child("Together")).x && right_edge(spot(s, tools.child("Zoom"))) <= size.0
+                    for (at, r) in all {
+                        let print = spot(s, ui.key("root").child("lab").child("main").child("viewer").child("several").index(at).child("p").child("in").child("print"))
+                        assert near_enough(print.x, r.x) && near_enough(print.y, r.y) && near_enough(print.w, r.w) && near_enough(print.h, r.h)
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "clicking one of several makes it current, twice opens it alone" {
+    provide { std.sys.Host, Dark } {
+        let d = desk()?
+        roll_of(mut d.lab, 6)
+        for i in 0..4u64 { d.lab.photos[i].marked = true }
+        let sh = ui.FakeShell {}
+        let s = ui.Scene.open<Msg>(8192, 1360.0, 880.0)
+        s.step_with(d, mut sh, ui.OutlineText {}, show)
+        let (w, h) = d.lab.viewer()
+        let r = d.lab.several_rects(w, h)[2].1
+        press(mut s, mut d, r)
+        assert d.asked[0] is .Lab { m: .Lib { m: .Among { at: 2 } } }
+        d.lab.lib(.Among { at: 2 })
+        assert d.lab.focus == 2 && d.lab.marked() == 4 && d.lab.several()
+        // The arrows stay inside the selection, and the loupe reads whichever photo it is over.
+        d.lab.on(LabMsg.Step { by: 1 })
+        assert d.lab.focus == 3 && d.lab.marked() == 4
+        d.lab.loupe.open = true
+        d.lab.loupe.seat = .View
+        d.lab.loupe.x = (r.x + r.w * 0.25).to_f64()
+        d.lab.loupe.y = (r.y + r.h * 0.5).to_f64()
+        if d.lab.loupe_spot() is .Some(p) { assert p.at == 2 && close_to(p.x, 0.25, 0.01) && close_to(p.y, 0.5, 0.01) } else { assert false }
+        d.lab.on(LabMsg.Click { at: 2, cmd: false, shift: false })
+        assert d.lab.marked() == 1 && d.lab.focus == 2 && !d.lab.several()
+    }
+}
+
+test "several gives way to zoom, crop, compare and its own switch" {
+    provide { std.sys.Host, Dark } {
+        let d = desk()?
+        roll_of(mut d.lab, 6)
+        d.lab.on(LabMsg.MarkAll)
+        assert d.lab.several()
+        d.lab.on(LabMsg.Zoom)
+        assert !d.lab.several()
+        d.lab.on(LabMsg.Zoom)
+        d.lab.on(LabMsg.Crop)
+        assert !d.lab.several()
+        d.lab.on(LabMsg.Crop)
+        assert d.lab.several()
+        d.lab.lib(.Together)
+        assert !d.lab.several() && d.lab.marked() == 6
+        d.lab.lib(.Together)
+        d.lab.on(LabMsg.Grid)
+        assert !d.lab.several()
+    }
+}
+
+test "the display drops units, never numbers" {
+    assert bare_number("ISO 1600") == "1600" && bare_number("f/2.8") == "2.8" && bare_number("1/30 s") == "1/30" && bare_number("18 mm") == "18" && bare_number("+0.3") == "+0.3"
+    assert megapixels(Facts { w: 6192, h: 4128 }) == "25.6 MP" && megapixels(Facts {}) == ""
+}

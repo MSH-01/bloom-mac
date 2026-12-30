@@ -182,6 +182,10 @@ pub fn Lab.loupe_spot(l: Lab) -> Option<LoupeSpot> {
             l.thumb_spot(l.first + cell.to_u64(), (along - cell * l.cell().to_f64()) / l.strip_w.to_f64(), (p.y - (l.win_h - l.strip_h() + 1.0 + 10.0).to_f64()) / l.thumb_h().to_f64())
         }
         .View => {
+            if l.several() {
+                let (at, r) = l.several_hit(p.x.to_f32(), p.y.to_f32()) ?? return .None
+                return .Some(LoupeSpot { at, x: (p.x - r.x.to_f64()) / r.w.to_f64(), y: (p.y - r.y.to_f64()) / r.h.to_f64() })
+            }
             if l.grid || l.comparing() || l.focus >= l.photos.len() || l.main_whole || l.shown != l.photos[l.focus].path || l.main.w == 0 { return .None }
             let r = l.print_rect()
             let fx = (p.x - r.x.to_f64()) / r.w.to_f64()
@@ -313,7 +317,7 @@ pub fn Loupe.tick(mut p: Loupe) {
 /// The look the lens should show: the viewer's Original switch applies to the lens as well.
 fn Lab.loupe_look(l: Lab, at: u64) -> Look {
     let k = l.photos[at].look.clone()
-    if l.before && at == l.focus { k.film = "" }
+    if l.before && (at == l.focus || l.several()) { k.film = "" }
     k
 }
 
@@ -380,7 +384,7 @@ fn Lab.loupe_soft(mut l: Lab, at: u64) needs { Dark } {
         l.loupe.base = Patch { w: cw, h: ch }
         l.loupe.base_req = l.main.req
         l.loupe.base_on = true
-    } else if !(l.before && at == l.focus) && l.photos[at].tile.state == .Ready && Dark.loupe_base(l.photos[at].tile.req) == 1 {
+    } else if !(l.before && (at == l.focus || l.several())) && l.photos[at].tile.state == .Ready && Dark.loupe_base(l.photos[at].tile.req) == 1 {
         l.loupe.base = thumb_patch(cw, ch, k.ax, k.ay)
         l.loupe.base_req = l.photos[at].tile.req
         l.loupe.base_on = true

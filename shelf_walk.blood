@@ -28,6 +28,8 @@ pub fn walk_shelf(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut pixels
     settle(mut r, mut a, mut pixels)
     let n = a.lab.photos.len()
     wrong(a.lab.unknown == 0 && a.lab.facts.len() == n, "shooting data for ${a.lab.facts.len()} of $n")
+    let f = a.lab.facts.lookup(a.lab.photos[0].path) ?? Facts {}
+    wrong(!f.camera.is_empty() && !f.iso.is_empty() && !f.ev.is_empty() && f.w > 0, "the first photo says ${f.camera}, ${f.iso}, ${f.ev} EV, ${f.w} wide")
     shelf_shot(mut r, "01-start")
     let lights = Hand.lights()
     wrong(std.f32.abs(lights - (TOOLBAR_H - 1.0) / 2.0) < 1.0, "the window buttons sit at $lights")
@@ -127,6 +129,40 @@ pub fn walk_shelf(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut pixels
     a.on(lib_msg(.Piles { open: true }))
     settle(mut r, mut a, mut pixels)
     shelf_shot(mut r, "11-grid-open")
+    // Several at once: every selected photo in the viewer, then one of them on its own.
+    a.on(lab_msg(LabMsg.Open { at: 0 }))
+    for (n, name) in [(3u64, "20-three"), (7, "21-seven"), (13, "22-all")] {
+        for i in 0..a.lab.photos.len() { a.lab.photos[i].marked = i < n }
+        settle(mut r, mut a, mut pixels)
+        wrong(a.lab.several() && a.lab.prints.len() == std.num.min(n, SEVERAL_MOST), "$n selected gave ${a.lab.prints.len()} pictures")
+        shelf_shot(mut r, name)
+    }
+    for i in 0..a.lab.photos.len() { a.lab.photos[i].marked = i < 3 }
+    a.on(lab_msg(LabMsg.Film { ix: 1 }))
+    settle(mut r, mut a, mut pixels)
+    shelf_shot(mut r, "23-film-on-three")
+    let (vw, vh) = a.lab.viewer()
+    let third = a.lab.several_rects(vw, vh)[2].1
+    Hand.mouse(1, third.x + third.w / 2.0, third.y + third.h / 2.0)
+    run_for(mut r, mut a, mut pixels, 300)
+    wrong(a.lab.focus == 2 && a.lab.marked() == 3, "clicking the third made ${a.lab.focus} current with ${a.lab.marked()} selected")
+    a.on(lib_msg(.View { ix: 2 }))
+    a.on(lab_msg(LabMsg.Before))
+    settle(mut r, mut a, mut pixels)
+    shelf_shot(mut r, "24-viewer-original")
+    a.on(lab_msg(LabMsg.Before))
+    a.on(loupe_msg(.Toggle))
+    Hand.mouse(0, third.x + third.w / 2.0, third.y + third.h / 2.0)
+    settle(mut r, mut a, mut pixels)
+    shelf_shot(mut r, "25-loupe")
+    a.on(loupe_msg(.Toggle))
+    a.on(lib_msg(.View { ix: 1 }))
+    a.on(lab_msg(LabMsg.Undo))
+    settle(mut r, mut a, mut pixels)
+    let one = a.lab.several_rects(vw, vh)[1].1
+    Hand.mouse(6, one.x + one.w / 2.0, one.y + one.h / 2.0)
+    settle(mut r, mut a, mut pixels)
+    wrong(a.lab.marked() == 1 && a.lab.focus == 1 && a.lab.prints.is_empty(), "a double click left ${a.lab.marked()} selected, ${a.lab.focus} current, ${a.lab.prints.len()} pictures")
     // Compare.
     a.on(lab_msg(LabMsg.Open { at: 1 }))
     settle(mut r, mut a, mut pixels)
