@@ -1,0 +1,526 @@
+/// The Loupe: a small ring follows the pointer over any photo, and a round lens joined to it shows that spot
+/// with its film, crop and straightening, from the photo's real pixels. native/loupe.m draws the glass.
+namespace gr_transfer
+
+/// What the ring is over. The filmstrip and viewer are worked out from the pointer each time, because the photo
+/// under a still pointer changes with the arrow keys; the grid scrolls, so its tiles report themselves.
+@derive(Copy, Eq) pub enum Seat { Nowhere, View, Strip, Grid { at: u64, fx: f32, fy: f32 } }
+
+@derive(Copy)
+pub enum LoupeMsg { Toggle, Close, At { seat: Seat, x: f32, y: f32 }, Leave, Zoom { by: i64 }, Wheel { dy: f32, precise: bool, ns: u64 }, Size { by: i64 } }
+
+/// A place on a photo: which one, and where on its finished crop, in 0...1.
+@derive(Copy) pub struct Spot { at: u64, x: f64, y: f64 }
+
+/// A window onto a photo, in pixels of its finished crop.
+@derive(Copy, Eq) pub struct Patch { x: f64 = 0.0, y: f64 = 0.0, w: f64 = 0.0, h: f64 = 0.0 }
+
+pub struct Loupe {
+    open: bool = false
+    seat: Seat = .Nowhere
+    x: f64 = 0.0 // the ring, in points
+    y: f64 = 0.0
+    parked: bool = false // the pointer has gone to the panels; the lens stays on its spot
+    level: u64 = 1
+    size: u64 = 1
+    wheel: f32 = 0.0
+    wheel_ns: u64 = 0
+    left: bool = false
+    spin: f64 = 0.0 // what is left of the turn to the other side
+    fade: f64 = 0.0 // how far the lens has appeared
+    clear: f64 = 0.0 // how far the sharp picture has replaced the soft one
+    still: u64 = 0 // ticks since a new photo came under the ring
+
+    path: str = "" // the photo on the glass
+    at_x: f64 = 0.5
+    at_y: f64 = 0.5
+    photo_w: f64 = 1.0 // full size, upright, before cropping
+    photo_h: f64 = 1.0
+    base: Patch = Patch {}
+    base_on: bool = false
+    base_req: u32 = 0
+    sharp: Patch = Patch {}
+    sharp_on: bool = false
+    sharp_look: Look = Look {}
+    asked: Patch = Patch {}
+    asked_look: Look = Look {}
+    req: u32 = 0
+    busy: bool = false
+    failed: bool = false
+
+    image: ui.ImageId
+    drawn: Vec<f32> = [] // what the picture on screen was made from
+    serial: u64 = 0 // counts new photo pictures
+    drawn_serial: u64 = 0
+    left_px: u64 = 0 // where that picture sits, in pixels
+    top_px: u64 = 0
+    side: u64 = 0
+    scale: f32 = 2.0
+    label_x: f32 = 0.0
+    label_y: f32 = 0.0
+}
+
+pub fn Loupe.new() -> Loupe { Loupe { image: ui.ImageId.none() } }
+
+pub const LEVELS: [f64; 4] = [0.5, 1.0, 2.0, 4.0]
+const LENSES: [f64; 3] = [110.0, 150.0, 200.0]
+const HOLE: f64 = 10.0
+const RING: f64 = 15.0
+const RIM: f64 = 9.0
+const GAP: f64 = 26.0 // ring to lens, the length of the neck
+const NECK: f64 = 38.0 // how gently the neck widens
+const HALO: f64 = 28.0 // room for the shadow
+const DWELL: u64 = 3 // a new photo must stay this many ticks before its close-up is worth decoding
+
+fn Loupe.inner(p: Loupe) -> f64 { LENSES[p.size] }
+fn Loupe.outer(p: Loupe) -> f64 { p.inner() + RIM }
+fn Loupe.reach(p: Loupe) -> f64 { p.outer() + RING + GAP }
+fn Loupe.zoom(p: Loupe) -> f64 { LEVELS[p.level] }
+
+// ------------------------------------------------------------------ Where things are
+
+pub fn stepped(now: u64, by: i64, count: u64) -> u64 {
+    let to = now.to_i64() + by
+    if to < 0 { 0 } else if to >= count.to_i64() { count - 1 } else { to.to_u64() }
+}
+
+/// Where the lens sits relative to the ring. It slides round the ring at one distance to stay inside the window's top
+/// and bottom, and changes sides when there is no room across. Only in the very corners does the neck stretch.
+/// `want` is how far below the ring it would like to be, from -1 to 1.
+pub fn lens_place(x: f64, y: f64, lo_x: f64, hi_x: f64, h: f64, outer: f64, reach: f64, want: f64, left: bool) -> (f64, f64, bool) {
+    let m = outer + 8.0
+    let lo = std.f64.max(m - y, -reach)
+    let hi = std.f64.min(h - m - y, reach)
+    let dy = if lo > hi { std.f64.clamp((lo + hi) / 2.0, -reach, reach) } else { std.f64.clamp(reach * want, lo, hi) }
+    let dx = std.f64.sqrt(std.f64.max(reach * reach - dy * dy, 0.0))
+    let right_room = hi_x - m - x - dx
+    let left_room = x - dx - m - lo_x
+    // Coming back takes a little more room than staying, so the lens can't flutter at the edge.
+    let to_left = if left { !(right_room >= 48.0 || (left_room < 0.0 && right_room > left_room)) } else { right_room < 0.0 && left_room > right_room }
+    // Near a side, come round level with the ring before stretching.
+    let across = if to_left { x + m - hi_x } else { lo_x + m - x }
+    if across > dx && lo <= hi {
+        let up = std.f64.sqrt(std.f64.max(reach * reach - across * across, 0.0))
+        dy = std.f64.clamp(if dy < 0.0 { -up } else { up }, lo, hi)
+        dx = std.f64.sqrt(std.f64.max(reach * reach - dy * dy, 0.0))
+    }
+    if to_left { (-std.f64.max(dx, x + m - hi_x), dy, true) } else { (std.f64.max(dx, lo_x + m - x), dy, false) }
+}
+
+/// The curve that joins ring and lens, wide enough that the neck never pinches shut when it stretches.
+pub fn neck_curve(reach: f64, outer: f64) -> f64 {
+    let f = NECK
+    for _ in 0..60 {
+        let a = RING + f
+        let b = outer + f
+        let along = (a * a - b * b + reach * reach) / (2.0 * reach)
+        if std.f64.sqrt(std.f64.max(a * a - along * along, 0.0)) - f >= 9.0 { break }
+        f *= 1.08
+    }
+    f
+}
+
+/// A place on a 3:2 thumbnail as a place on the whole crop; thumbnails trim the rest around the anchor.
+pub fn thumb_patch(cw: f64, ch: f64, ax: f64, ay: f64) -> Patch {
+    let w = std.f64.min(cw, ch * 1.5)
+    let h = w / 1.5
+    Patch { x: (cw - w) * ax, y: (ch - h) * ay, w, h }
+}
+
+/// The first pixel of a view `size` wide centred on `centre`, as lab_render works it out.
+pub fn view_start(centre: f64, size: f64, whole: f64) -> f64 { std.f64.floor(std.f64.min(std.f64.max(centre * whole - size / 2.0, 0.0), whole - size)) }
+
+/// The close-up to ask for around a spot: what the lens shows and half as much again, so small moves need nothing new.
+pub fn closeup(cx: f64, cy: f64, foot: f64, cw: f64, ch: f64) -> Patch {
+    let side = std.f64.ceil(std.f64.max(foot * 1.5, 640.0))
+    let w = std.f64.min(side, cw)
+    let h = std.f64.min(side, ch)
+    Patch { x: view_start(cx / cw, w, cw), y: view_start(cy / ch, h, ch), w, h }
+}
+
+/// True when a patch holds everything the lens can see.
+pub fn Patch.covers(p: Patch, cx: f64, cy: f64, foot: f64, cw: f64, ch: f64) -> bool {
+    let r = foot / 2.0
+    p.w > 0.0 && std.f64.max(cx - r, 0.0) >= p.x && std.f64.max(cy - r, 0.0) >= p.y && std.f64.min(cx + r, cw) <= p.x + p.w && std.f64.min(cy + r, ch) <= p.y + p.h
+}
+
+/// Where the main picture is drawn, in window points. Follows draw_picture.
+pub fn Lab.print_rect(l: Lab) -> ui.Rect {
+    let (vw, vh) = l.viewer()
+    let iw = l.main.w.to_f64().to_f32()
+    let ih = l.main.h.to_f64().to_f32()
+    let margin: f32 = if l.zoom { 0.0 } else if l.full { 24.0 } else { 40.0 }
+    let fit = std.num.min((vw - margin) / iw, (vh - margin) / ih)
+    let k = if l.zoom && iw > 400.0 { std.num.min(1.0f32 / l.scale, fit) } else { fit }
+    ui.Rect { x: (if l.full { 0.0f32 } else { FILMS_W + 1.0 }) + (vw - iw * k) / 2.0, y: TOOLBAR_H + (vh - ih * k) / 2.0, w: iw * k, h: ih * k }
+}
+
+fn unit(x: f64) -> bool { x >= 0.0 && x <= 1.0 }
+
+fn Lab.thumb_spot(l: Lab, at: u64, fx: f64, fy: f64) -> Option<Spot> {
+    if at >= l.photos.len() || !unit(fx) || !unit(fy) { return .None }
+    let k = l.photos[at].look
+    // Only the proportions matter here, and the glass learns a photo's real size as it arrives.
+    let (pw, ph) = if l.loupe.path == l.photos[at].path { (l.loupe.photo_w, l.loupe.photo_h) } else { (3.0f64, 2.0f64) }
+    let cw = pw * k.crop_w
+    let ch = ph * k.crop_h
+    let t = thumb_patch(cw, ch, k.ax, k.ay)
+    .Some(Spot { at, x: (t.x + fx * t.w) / cw, y: (t.y + fy * t.h) / ch })
+}
+
+/// The photo under the ring, and where. Nothing in the gaps between photos.
+pub fn Lab.loupe_spot(l: Lab) -> Option<Spot> {
+    let p = l.loupe
+    match p.seat {
+        .Nowhere => .None
+        .Grid { at, fx, fy } => if l.grid { l.thumb_spot(at, fx.to_f64(), fy.to_f64()) } else { .None }
+        .Strip => {
+            if l.grid || l.full { return .None }
+            let along = p.x - 12.0
+            if along < 0.0 { return .None }
+            let cell = std.f64.floor(along / CELL.to_f64())
+            l.thumb_spot(l.first + cell.to_u64(), (along - cell * CELL.to_f64()) / 100.0, (p.y - (l.win_h - STRIP_H + 1.0 + 10.0).to_f64()) / 67.0)
+        }
+        .View => {
+            if l.grid || l.focus >= l.photos.len() || l.main_whole || l.shown != l.photos[l.focus].path || l.main.w == 0 { return .None }
+            let r = l.print_rect()
+            let fx = (p.x - r.x.to_f64()) / r.w.to_f64()
+            let fy = (p.y - r.y.to_f64()) / r.h.to_f64()
+            if !unit(fx) || !unit(fy) { return .None }
+            if !l.zoom { return .Some(Spot { at: l.focus, x: fx, y: fy }) }
+            // At actual size the picture is only a window onto the crop.
+            let k = l.photos[l.focus].look
+            let cw = std.f64.round(l.photo_w * k.crop_w)
+            let ch = std.f64.round(l.photo_h * k.crop_h)
+            let w = l.main.w.to_f64()
+            let h = l.main.h.to_f64()
+            .Some(Spot { at: l.focus, x: (view_start(l.cx, w, cw) + fx * w) / cw, y: (view_start(l.cy, h, ch) + fy * h) / ch })
+        }
+    }
+}
+
+/// What a point in the window belongs to, for opening with the keyboard.
+fn Lab.seat_at(l: Lab, x: f64, y: f64) -> Seat {
+    if l.grid { return .Nowhere }
+    let (vw, vh) = l.viewer()
+    let from = if l.full { 0.0 } else { (FILMS_W + 1.0).to_f64() }
+    if x >= from && x < from + vw.to_f64() && y >= TOOLBAR_H.to_f64() && y < (TOOLBAR_H + vh).to_f64() { return .View }
+    if !l.full && y > (l.win_h - STRIP_H).to_f64() { .Strip } else { .Nowhere }
+}
+
+// ------------------------------------------------------------------ Answering the pointer
+
+/// Cropping and exporting have handles of their own, so the lens steps aside until they finish.
+pub fn Lab.loupe_out(l: Lab) -> bool { l.loupe.open && l.loupe.seat != .Nowhere && !l.cropping && !l.exporting && l.focus < l.photos.len() }
+
+/// Shared by everything that holds photos: moves guide the lens, the wheel zooms it, clicks carry on as usual.
+pub fn Lab.loupe_hears(l: Lab, e: ui.InputEvent, seat: Seat) -> ui.Reply<Msg> {
+    if !l.loupe.open || l.cropping || l.exporting { return .Pass }
+    let to = match e.kind {
+        .Move => LoupeMsg.At { seat, x: e.x + e.rect.x, y: e.y + e.rect.y }
+        .Leave => LoupeMsg.Leave
+        .Wheel { dy, precise, .. } => LoupeMsg.Wheel { dy, precise, ns: e.time_ns }
+        _ => return .Pass
+    }
+    .Send(loupe_msg(to))
+}
+
+fn loupe_msg(m: LoupeMsg) -> Msg { lab_msg(LabMsg.Loupe { m }) }
+
+pub fn grid_seat(at: u64, e: ui.InputEvent, h: f32) -> Seat { .Grid { at, fx: e.x / e.rect.w, fy: e.y / h } }
+
+/// Between grid tiles: the ring keeps moving and the lens keeps its photo.
+pub const GRID_GAP: Seat = Seat.Grid { at: 0xffffffff, fx: 0.0, fy: 0.0 }
+
+/// `pointer` is only used when opening: x << 32 | y, or 0 when unknown.
+pub fn Lab.loupe_on(mut l: Lab, m: LoupeMsg, pointer: u64) {
+    match m {
+        .Toggle => {
+            if l.loupe.open { l.loupe_close(); return }
+            if l.photos.is_empty() || l.cropping || l.exporting { return }
+            l.loupe.open = true
+            l.loupe.parked = false
+            l.loupe.left = false
+            l.loupe.spin = 0.0
+            l.loupe.fade = 0.0
+            let x = (pointer >> 32).to_f64()
+            let y = (pointer & 0xffffffff).to_f64()
+            l.loupe.seat = if pointer == 0 { .Nowhere } else { l.seat_at(x, y) }
+            l.loupe.x = x
+            l.loupe.y = y
+            if l.loupe.seat == .Nowhere && !l.grid {
+                let r = l.print_rect()
+                l.loupe.seat = .View
+                l.loupe.x = (r.x + r.w / 2.0).to_f64()
+                l.loupe.y = (r.y + r.h / 2.0).to_f64()
+            }
+        }
+        .Close => l.loupe_close()
+        .At { seat, x, y } => {
+            if !l.loupe.open { return }
+            l.loupe.seat = seat
+            l.loupe.x = x.to_f64()
+            l.loupe.y = y.to_f64()
+            l.loupe.parked = false
+        }
+        .Leave => l.loupe.parked = true
+        .Zoom { by } => { l.loupe.level = stepped(l.loupe.level, by, LEVELS.len()); l.loupe.wheel = 0.0 }
+        .Wheel { dy, precise, ns } => {
+            // A trackpad sends a long stream: one level per 40 points, and never two in a flick.
+            if !precise { if dy != 0.0 { l.loupe.level = stepped(l.loupe.level, if dy < 0.0 { 1 } else { -1 }, LEVELS.len()) }; return }
+            if ns < l.loupe.wheel_ns + 180000000 { return }
+            l.loupe.wheel += dy
+            if std.f32.abs(l.loupe.wheel) < 40.0 { return }
+            l.loupe.level = stepped(l.loupe.level, if l.loupe.wheel < 0.0 { 1 } else { -1 }, LEVELS.len())
+            l.loupe.wheel = 0.0
+            l.loupe.wheel_ns = ns
+        }
+        .Size { by } => l.loupe.size = stepped(l.loupe.size, by, LENSES.len())
+    }
+}
+
+fn Lab.loupe_close(mut l: Lab) {
+    l.loupe.open = false
+    l.loupe.seat = .Nowhere
+    l.loupe_forget()
+}
+
+/// Clears the glass. An answer still on its way is dropped, never shown.
+fn Lab.loupe_forget(mut l: Lab) {
+    if l.loupe.busy { l.dropped.push(l.loupe.req) }
+    l.loupe.busy = false
+    l.loupe.failed = false
+    l.loupe.path = ""
+    l.loupe.base_on = false
+    l.loupe.sharp_on = false
+    l.loupe.still = 0
+    l.loupe.clear = 0.0
+}
+
+/// One animation step, about 60 a second while anything is moving.
+pub fn Loupe.tick(mut p: Loupe) {
+    p.still += 1
+    p.spin = if std.f64.abs(p.spin) < 0.01 { 0.0 } else { p.spin * 0.74 }
+    if p.seat != .Nowhere { p.fade = std.f64.min(p.fade + 0.2, 1.0) }
+    if p.sharp_on { p.clear = std.f64.min(p.clear + 0.25, 1.0) }
+}
+
+// ------------------------------------------------------------------ Pictures for the glass
+
+/// The look the lens should show: the viewer's Original switch applies to the lens as well.
+fn Lab.loupe_look(l: Lab, at: u64) -> Look {
+    let k = l.photos[at].look.clone()
+    if l.before && at == l.focus { k.film = "" }
+    k
+}
+
+fn Lab.loupe_photo(l: Lab) -> Option<u64> { l.photos.find_index { p => p.path == l.loupe.path } }
+
+fn Lab.loupe_crop(l: Lab, at: u64) -> (f64, f64) {
+    let k = l.photos[at].look
+    (std.f64.max(std.f64.round(l.loupe.photo_w * k.crop_w), 1.0), std.f64.max(std.f64.round(l.loupe.photo_h * k.crop_h), 1.0))
+}
+
+/// Photo pixels across the lens.
+fn Lab.loupe_foot(l: Lab) -> f64 { 2.0 * l.loupe.inner() * l.scale.to_f64() / l.loupe.zoom() }
+
+/// The close-up still to be fetched for this spot, if any.
+pub fn Lab.loupe_need(l: Lab) -> Option<Patch> {
+    if !l.loupe_out() || l.loupe.failed { return .None }
+    let .Some(at) = l.loupe_photo() else { return .None }
+    let (cw, ch) = l.loupe_crop(at)
+    let cx = l.loupe.at_x * cw
+    let cy = l.loupe.at_y * ch
+    let foot = l.loupe_foot()
+    if l.loupe.sharp_on && l.loupe.sharp_look == l.loupe_look(at) && l.loupe.sharp.covers(cx, cy, foot, cw, ch) { return .None }
+    .Some(closeup(cx, cy, foot, cw, ch))
+}
+
+pub fn Lab.loupe_busy(l: Lab) -> bool {
+    let p = l.loupe
+    l.loupe_out() && (p.busy || p.spin != 0.0 || p.fade < 1.0 || (p.sharp_on && p.clear < 1.0) || l.loupe_need().is_some())
+}
+
+/// Puts a photo under the glass. Changing photo clears what belonged to the last one.
+pub fn Lab.loupe_look_at(mut l: Lab, s: Spot, w: f64, h: f64) {
+    if l.photos[s.at].path != l.loupe.path {
+        l.loupe_forget()
+        l.loupe.path = l.photos[s.at].path.clone()
+        l.loupe.photo_w = w
+        l.loupe.photo_h = h
+    }
+    l.loupe.at_x = s.x
+    l.loupe.at_y = s.y
+}
+
+/// Takes the close-up that has arrived. It may be for an older spot or look on the same photo; it is still nearer than
+/// the soft picture, and `loupe_need` asks for the right one next.
+pub fn Lab.loupe_got(mut l: Lab, w: u64, h: u64) {
+    l.loupe.busy = false
+    if w == 0 { l.loupe.failed = true; return }
+    // A whole pixel either way in the photo's size would only trim the far edge.
+    l.loupe.sharp = Patch { w: w.to_f64(), h: h.to_f64(), ..l.loupe.asked }
+    l.loupe.sharp_look = l.loupe.asked_look.clone()
+    l.loupe.sharp_on = true
+    l.loupe.serial += 1
+}
+
+/// Finds the best picture already on screen for the photo under the glass.
+fn Lab.loupe_soft(mut l: Lab, at: u64) needs { Dark } {
+    let (cw, ch) = l.loupe_crop(at)
+    let k = l.photos[at].look
+    let was = l.loupe.base
+    let had = l.loupe.base_req
+    // While the viewer redraws, its last picture still beats a thumbnail.
+    if at == l.focus && l.main_busy && l.loupe.base_on { return }
+    if at == l.focus && !l.zoom && !l.main_whole && l.shown == l.photos[at].path && l.main.state == .Ready && Dark.loupe_base(l.main.req) == 1 {
+        l.loupe.base = Patch { w: cw, h: ch }
+        l.loupe.base_req = l.main.req
+        l.loupe.base_on = true
+    } else if !(l.before && at == l.focus) && l.photos[at].tile.state == .Ready && Dark.loupe_base(l.photos[at].tile.req) == 1 {
+        l.loupe.base = thumb_patch(cw, ch, k.ax, k.ay)
+        l.loupe.base_req = l.photos[at].tile.req
+        l.loupe.base_on = true
+    }
+    if was != l.loupe.base || had != l.loupe.base_req { l.loupe.serial += 1 }
+}
+
+fn photo_size(path: str) -> (f64, f64) needs { Dark } {
+    let buf: Vec<u8> = Vec.filled(512, 0u8)
+    let n = Dark.info(path, mut buf)
+    let parts = (std.text.from_utf8_slice(buf.view_of()[0..n]) ?? "").split("|")
+    if parts.len() != 3 { return (6192.0, 4128.0) }
+    (std.f64.max(std.num.parse_f64(parts[0]) ?? 6192.0, 1.0), std.f64.max(std.num.parse_f64(parts[1]) ?? 4128.0, 1.0))
+}
+
+/// Runs between frames, after Lab.pump: follows the ring, fetches the close-up and redraws the glass.
+pub fn Lab.loupe_pump(mut l: Lab, mut sh: ui.Window, mut pixels: Vec<u8>) -> bool needs { Dark, ui.WindowHost } {
+    if !l.loupe_out() {
+        if l.loupe.busy { l.loupe_forget() }
+        if l.loupe.image.is_none() { return false }
+        sh.release_image(l.loupe.image)
+        l.loupe.image = ui.ImageId.none()
+        l.loupe.drawn.clear()
+        Dark.loupe_drop()
+        l.loupe_forget()
+        return true
+    }
+    if l.loupe_spot() is .Some(s) {
+        if l.photos[s.at].path != l.loupe.path {
+            let (w, h) = photo_size(l.photos[s.at].path)
+            l.loupe_look_at(s, w, h)
+            // The proportions are known now, so place the spot again.
+            if l.loupe_spot() is .Some(exact) { l.loupe_look_at(exact, w, h) }
+        } else { let (w, h) = (l.loupe.photo_w, l.loupe.photo_h); l.loupe_look_at(s, w, h) }
+    }
+    let .Some(at) = l.loupe_photo() else { return false }
+    l.loupe_soft(at)
+    if l.loupe.busy {
+        let st = Dark.state(l.loupe.req)
+        if st == 1 { let size = Dark.loupe_sharp(l.loupe.req); l.loupe_got(size >> 32, size & 0xffffffff) }
+        else if st == -1 { l.loupe_got(0, 0) }
+        else if st != 0 { l.loupe.busy = false }
+    }
+    // One at a time, and never ahead of the main picture.
+    if !l.loupe.busy && !l.main_busy && !l.main_dirty && (l.loupe.sharp_on || l.loupe.still >= DWELL) {
+        if l.loupe_need() is .Some(want) {
+            let (cw, ch) = l.loupe_crop(at)
+            let k = l.loupe_look(at)
+            // Aimed at the middle of the first pixel, so rounding can't land on its neighbour.
+            l.loupe.req = Dark.render(2, l.loupe.path, l.recipe(l.photos[at], k.film), geometry(k, 0.0, 0, 0, 0, false, false), 0u32, want.w.to_u32(), want.h.to_u32()
+                ((want.x + 0.5 + want.w / 2.0) / cw).to_f32(), ((want.y + 0.5 + want.h / 2.0) / ch).to_f32())
+            l.loupe.asked = want
+            l.loupe.asked_look = k
+            l.loupe.busy = true
+        }
+    }
+    l.loupe_draw(at, mut sh, mut pixels)
+}
+
+/// Everything the glass is drawn from, in the order of Glass in native/loupe.m. Also settles which side the lens is on.
+pub fn Lab.loupe_params(mut l: Lab, at: u64) -> Vec<f32> {
+    let s = l.scale.to_f64()
+    let p = l.loupe
+    // While the pointer is on the panels, the lens tries not to cover them.
+    let (vw, _) = l.viewer()
+    let lo = if p.parked && p.seat == .View && !l.full { FILMS_W.to_f64() } else { 0.0 }
+    let hi = if lo > 0.0 { lo + vw.to_f64() } else { l.win_w.to_f64() }
+    let (dx, dy, left) = lens_place(p.x, p.y, lo, hi, l.win_h.to_f64(), p.outer(), p.reach(), if p.seat == .Strip { -0.96 } else { 0.7071 }, p.left) // above the filmstrip, so the next photo stays in view
+    let reach = std.f64.hypot(dx, dy)
+    let aim = std.f64.atan2(dy, dx)
+    let spin = p.spin
+    if left != p.left && p.fade > 0.0 {
+        let before = std.f64.atan2(dy, -dx) + spin
+        spin = before - aim
+        if spin > 3.14159265 { spin -= 6.2831853 } else if spin < -3.14159265 { spin += 6.2831853 }
+    }
+    let angle = aim + spin
+    // Whole pixels keep the photo as sharp as it is.
+    let ring_x = std.f64.round(p.x * s)
+    let ring_y = std.f64.round(p.y * s)
+    let lens_x = std.f64.round(ring_x + std.f64.cos(angle) * reach * s)
+    let lens_y = std.f64.round(ring_y + std.f64.sin(angle) * reach * s)
+    let side = std.f64.ceil((p.reach() + p.outer() + RING + 2.0 * HALO) * s) + 2.0
+    let x0 = std.f64.clamp(std.f64.floor(std.f64.min(ring_x - RING * s, lens_x - p.outer() * s) - HALO * s), 0.0, std.f64.max(std.f64.floor(l.win_w.to_f64() * s) - side, 0.0))
+    let y0 = std.f64.clamp(std.f64.floor(std.f64.min(ring_y - RING * s, lens_y - p.outer() * s) - HALO * s), 0.0, std.f64.max(std.f64.floor(l.win_h.to_f64() * s) - side, 0.0))
+    let (cw, ch) = l.loupe_crop(at)
+    let z = p.zoom()
+    let grid = std.f64.max(z, 1.0)
+    let b = p.base
+    let c = p.sharp
+    let all: Vec<f64> = [ring_x - x0, ring_y - y0, lens_x - x0, lens_y - y0, HOLE * s, RING * s, p.inner() * s, p.outer() * s, neck_curve(reach, p.outer()) * s, s, z, p.clear
+        std.f64.round(p.at_x * cw * grid) / grid, std.f64.round(p.at_y * ch * grid) / grid, cw, ch, b.x, b.y, b.w, b.h, c.x, c.y, c.w, c.h
+        if p.base_on { 1.0 } else { 0.0 }, if p.sharp_on { 1.0 } else { 0.0 }, p.fade, 46.0 * s]
+    let out: Vec<f32> = []
+    for x in all { out.push(x.to_f32()) }
+    l.loupe.left = left
+    l.loupe.spin = spin
+    l.loupe.left_px = x0.to_u64()
+    l.loupe.top_px = y0.to_u64()
+    l.loupe.side = side.to_u64()
+    l.loupe.scale = l.scale
+    l.loupe.label_x = ((lens_x) / s).to_f32()
+    l.loupe.label_y = ((lens_y) / s + l.loupe.inner()).to_f32()
+    out
+}
+
+fn Lab.loupe_draw(mut l: Lab, at: u64, mut sh: ui.Window, mut pixels: Vec<u8>) -> bool needs { Dark, ui.WindowHost } {
+    let was = (l.loupe.left_px, l.loupe.top_px)
+    let params = l.loupe_params(at)
+    let moved = was.0 != l.loupe.left_px || was.1 != l.loupe.top_px
+    if !l.loupe.image.is_none() && params == l.loupe.drawn && l.loupe.serial == l.loupe.drawn_serial { return moved }
+    let n = l.loupe.side
+    if Dark.loupe_draw(params, mut pixels, n.to_u32()) != 1 { return moved }
+    l.loupe.image = sh.replace_image(l.loupe.image, pixels.view_of()[0..n * n * 4], n, n)
+    l.loupe.drawn = params
+    l.loupe.drawn_serial = l.loupe.serial
+    true
+}
+
+/// Floats over the whole window and lets every click through.
+pub fn draw_loupe(l: Lab, mut v: ui.View<Msg>) {
+    if l.photos.is_empty() || l.cropping || l.exporting { return }
+    v.key(.Char { ch: '`' }, ui.Mods {}, loupe_msg(.Toggle))
+    let p = l.loupe
+    if !p.open { return }
+    v.key(.Escape, ui.Mods {}, loupe_msg(.Close))
+    v.key(.Char { ch: '+' }, ui.Mods {}, loupe_msg(.Zoom { by: 1 }))
+    v.key(.Char { ch: '+' }, ui.Mods { shift: true }, loupe_msg(.Zoom { by: 1 }))
+    v.key(.Char { ch: '=' }, ui.Mods {}, loupe_msg(.Zoom { by: 1 }))
+    v.key(.Char { ch: '-' }, ui.Mods {}, loupe_msg(.Zoom { by: -1 }))
+    v.key(.Char { ch: ']' }, ui.Mods {}, loupe_msg(.Size { by: 1 }))
+    v.key(.Char { ch: '[' }, ui.Mods {}, loupe_msg(.Size { by: -1 }))
+    if p.image.is_none() || !l.loupe_out() { return }
+    let over = v.style(ui.Style { overlay: true, blocks_input: false, transition: .Snap })
+    let side = p.side.to_f64().to_f32() / p.scale
+    let left = p.left_px.to_f64().to_f32() / p.scale
+    let top = p.top_px.to_f64().to_f32() / p.scale
+    let name = v.style(ui.Style { font: ui.Font.aligned(10.5, ui.FACE_SEMIBOLD, .Center), color: .Some(ui.Color.from_rgb(0xe2e2e2, p.fade.to_f32())) })
+    // An overlay still takes its place in a column, so it hangs from a box with no size.
+    v.stack("loupe", ui.Box { w: .Fixed(0.0), h: .Fixed(0.0) }) { mut v =>
+        v.stack("over", ui.Box { w: .Fixed(v.vp().w), h: .Fixed(v.vp().h), style: over }) { mut v =>
+            v.col("at", ui.Box { w: .Hug, pad: ui.Insets { left, top } }) { mut v => v.image("glass", ui.Size { w: side, h: side }, p.image) }
+            v.col("level", ui.Box { w: .Hug, pad: ui.Insets { left: p.label_x - 25.0, top: p.label_y - 11.0 } }) { mut v => v.text_box("t", percent(p.zoom()), .Fixed(50.0), .Hug, name) }
+        }
+    }
+}

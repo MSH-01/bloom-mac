@@ -526,7 +526,7 @@ void gr_test_resize(uint32_t w, uint32_t h) { // the same path as dragging the w
     [win setFrame:f display:YES];
 }
 int32_t gr_is_sizetest(void) { return getenv("GR_SIZETEST") != NULL; }
-int32_t gr_is_labtest(void) { const char *t = getenv("GR_LABTEST"); return !t ? 0 : strcmp(t, "library") ? 1 : 2; }
+int32_t gr_is_labtest(void) { const char *t = getenv("GR_LABTEST"); return !t ? 0 : !strcmp(t, "library") ? 2 : !strcmp(t, "loupe") ? 3 : 1; }
 void gr_log(const uint8_t *p, size_t n) { NSLog(@"gr: %@", str(p, n)); }
 
 void gr_ble_start(void) {

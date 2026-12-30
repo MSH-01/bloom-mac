@@ -1,0 +1,185 @@
+/// GR_LABTEST=loupe walks the Loupe over a throwaway roll in /tmp/gr-loupe-roll, saves pictures in
+/// /tmp/gr-loupe-shots and logs timings. Pointer events go to the app's own window; the real pointer never moves.
+namespace gr_transfer
+
+extern service Hand {
+    fn mouse(kind: i32, x: f32, y: f32) = "lab_test_mouse"
+    fn press(k: [u8], code: u32) = "lab_test_press"
+    fn us() -> u64 = "lab_test_us"
+    fn cost() -> u64 = "lab_test_cost"
+    fn mb() -> u64 = "lab_test_mb"
+}
+
+@derive(Copy) priv struct Watch { from: u64 = 0, soft: u64 = 0, sharp: u64 = 0 }
+
+fn shoot(mut r: ui.app.Runner<ui.app.Main, Msg>, name: str) needs { ui.WindowHost } {
+    let _ = r.with_window(ui.app.MAIN, |mut sh| { let _ = sh.screenshot("/tmp/gr-loupe-shots/$name.png") })
+}
+
+/// Runs the loop until the lens settles, and says how long the soft and sharp pictures took.
+fn settle_loupe(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut pixels: Vec<u8>, what: str) needs { Cam, Dark, Hand, std.sys.Fs, ui.WindowHost } {
+    let t = Watch { from: Hand.us() }
+    let calm: u64 = 0
+    while calm < 8 && Hand.us() - t.from < 12000000 {
+        let _ = turn(mut r, mut a, false)
+        after_turn(mut r, mut a, mut pixels)
+        if t.soft == 0 && a.lab.loupe.base_on && a.lab.loupe.drawn_serial == a.lab.loupe.serial { t.soft = Hand.us() }
+        if t.sharp == 0 && a.lab.loupe.sharp_on && a.lab.loupe_need().is_none() { t.sharp = Hand.us() }
+        calm = if a.lab.busy() { 0 } else { calm + 1 }
+    }
+    let soft = if t.soft > 0 { (t.soft - t.from) / 1000 } else { 0 }
+    let sharp = if t.sharp > 0 { (t.sharp - t.from) / 1000 } else { 0 }
+    Cam.log("loupe: $what: soft $soft ms, sharp $sharp ms, at ${a.lab.loupe.at_x} ${a.lab.loupe.at_y} of ${a.lab.loupe.photo_w} x ${a.lab.loupe.photo_h}")
+    if t.sharp == 0 && a.lab.loupe.open { Cam.log("failed: $what never became sharp") }
+}
+
+fn glide(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut pixels: Vec<u8>, what: str, x0: f32, y0: f32, x1: f32, y1: f32) needs { Cam, Dark, Hand, std.sys.Fs, ui.WindowHost } {
+    let _ = Hand.cost()
+    let worst: u64 = 0
+    let from = Hand.us()
+    let last = from
+    let n: u64 = 240
+    let slow: u64 = 0
+    for i in 0..n {
+        let k = i.to_f64().to_f32() / n.to_f64().to_f32()
+        Hand.mouse(0, x0 + (x1 - x0) * k, y0 + (y1 - y0) * k)
+        let _ = turn(mut r, mut a, false)
+        after_turn(mut r, mut a, mut pixels)
+        let now = Hand.us()
+        worst = std.num.max(worst, now - last)
+        if now - last > 25000 { slow += 1 }
+        last = now
+    }
+    let mean = (last - from) / n
+    let c = Hand.cost()
+    Cam.log("loupe: $what: $n moves, $mean us a frame, worst $worst, $slow over 25 ms; drawing the glass ${c >> 32} us, worst ${c & 0xffffffff}; memory ${Hand.mb()} MB")
+}
+
+/// How long the main picture takes to follow a click.
+fn time_main(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut pixels: Vec<u8>, at: u64, what: str) needs { Cam, Dark, Hand, std.sys.Fs, ui.WindowHost } {
+    let from = Hand.us()
+    let close_up = a.lab.loupe.busy
+    a.on(lab_msg(LabMsg.Click { at, cmd: false, shift: false }))
+    while a.lab.shown != a.lab.photos[at].path && Hand.us() - from < 5000000 {
+        let _ = turn(mut r, mut a, false)
+        after_turn(mut r, mut a, mut pixels)
+    }
+    let ms = (Hand.us() - from) / 1000
+    Cam.log("loupe: main picture after a click, $what: $ms ms (close-up under way: $close_up)")
+}
+
+pub fn walk_loupe(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut pixels: Vec<u8>) needs { Cam, Dark, Hand, std.sys.Fs, ui.WindowHost } {
+    std.sys.Fs.make_dir_all("/tmp/gr-loupe-shots") ?? ()
+    a.on(Msg.Tab { ix: 1 })
+    a.on(lab_msg(LabMsg.MarkAll))
+    a.on(lab_msg(LabMsg.Film { ix: 1 }))
+    a.on(lab_msg(LabMsg.Click { at: 0, cmd: false, shift: false }))
+    settle_loupe(mut r, mut a, mut pixels, "lab ready")
+    let (w, h) = (a.lab.win_w, a.lab.win_h)
+    let strip = h - 118.0 + 11.0 + 33.0
+    Cam.log("loupe: memory before opening ${Hand.mb()} MB")
+    Hand.press("`", 50)
+    settle_loupe(mut r, mut a, mut pixels, "opened with the key")
+    if !a.lab.loupe.open { Cam.log("failed: the key did not open the loupe") }
+    shoot(mut r, "01-opened")
+    Hand.mouse(0, 420.0, 200.0)
+    settle_loupe(mut r, mut a, mut pixels, "same photo, new spot")
+    shoot(mut r, "02-viewer")
+    for i in 0..a.lab.photos.len() {
+        if i > 5 { break }
+        let raw = a.lab.photos[i].raw
+        Hand.mouse(0, 12.0 + 112.0 * i.to_f64().to_f32() + 55.0, strip)
+        settle_loupe(mut r, mut a, mut pixels, "strip photo $i first time, raw $raw")
+        if i < 3 { shoot(mut r, "03-strip-$i") }
+    }
+    Hand.mouse(0, 12.0 + 55.0, strip)
+    settle_loupe(mut r, mut a, mut pixels, "strip photo 0 again")
+    for i in 0..4u64 {
+        a.on(lab_msg(LabMsg.Loupe { m: .Zoom { by: if i == 0 { -4 } else { 1 } } }))
+        Hand.mouse(0, 674.0, 385.0)
+        settle_loupe(mut r, mut a, mut pixels, "zoom level $i")
+        shoot(mut r, "04-zoom-$i")
+    }
+    let was = a.lab.loupe.level
+    Hand.press("-", 27)
+    settle_loupe(mut r, mut a, mut pixels, "zoom key")
+    if a.lab.loupe.level + 1 != was { Cam.log("failed: the minus key went from level $was to ${a.lab.loupe.level}") }
+    a.on(lab_msg(LabMsg.Loupe { m: .Zoom { by: -4 } }))
+    a.on(lab_msg(LabMsg.Loupe { m: .Zoom { by: 1 } }))
+    for p in [("left", 262.0f32, 300.0f32), ("right", w - 300.0, 300.0), ("top", 700.0, 130.0), ("bottom", 700.0, h - 225.0), ("corner", w - 300.0, h - 225.0), ("strip-end", w - 340.0, strip)] {
+        Hand.mouse(0, p.1, p.2)
+        settle_loupe(mut r, mut a, mut pixels, p.0)
+        shoot(mut r, "05-edge-${p.0}")
+    }
+    glide(mut r, mut a, mut pixels, "across the viewer", 300.0, 150.0, w - 320.0, h - 220.0)
+    settle_loupe(mut r, mut a, mut pixels, "after the viewer")
+    glide(mut r, mut a, mut pixels, "along the filmstrip", 20.0, strip, 680.0, strip)
+    settle_loupe(mut r, mut a, mut pixels, "after the filmstrip")
+    // The pointer moves to a slider: the lens stays on its spot, clear of the panel, and follows the edit.
+    Hand.mouse(0, w - 420.0, 330.0)
+    settle_loupe(mut r, mut a, mut pixels, "before the panel")
+    Hand.mouse(0, w - 100.0, 300.0)
+    a.on(lab_msg(LabMsg.Set { knob: .Exposure, value: 1.0 }))
+    settle_loupe(mut r, mut a, mut pixels, "parked, exposure +1")
+    shoot(mut r, "06-parked")
+    a.on(lab_msg(LabMsg.Undo))
+    settle_loupe(mut r, mut a, mut pixels, "exposure undone")
+    shoot(mut r, "06-undone")
+    Cam.log("loupe: exposure is now ${a.lab.photos[a.lab.focus].look.exposure}")
+    // Cropped and straightened.
+    a.on(lab_msg(LabMsg.Crop))
+    a.on(lab_msg(LabMsg.CropRatio { ix: 2 }))
+    a.on(lab_msg(LabMsg.CropAngle { value: 8.0 }))
+    a.on(lab_msg(LabMsg.Crop))
+    Hand.mouse(0, 640.0, 300.0)
+    settle_loupe(mut r, mut a, mut pixels, "cropped and straightened")
+    shoot(mut r, "07-cropped")
+    // A click still selects.
+    Hand.mouse(0, 12.0 + 112.0 + 55.0, strip)
+    settle_loupe(mut r, mut a, mut pixels, "over the second photo")
+    Hand.mouse(1, 12.0 + 112.0 + 55.0, strip)
+    settle_loupe(mut r, mut a, mut pixels, "clicked the second photo")
+    if a.lab.focus != 1 || !a.lab.loupe.open { Cam.log("failed: clicking under the loupe") }
+    shoot(mut r, "08-clicked")
+    a.on(lab_msg(LabMsg.Grid))
+    settle_loupe(mut r, mut a, mut pixels, "grid opened")
+    Hand.mouse(0, 330.0, 130.0)
+    settle_loupe(mut r, mut a, mut pixels, "grid tile")
+    shoot(mut r, "09-grid")
+    glide(mut r, mut a, mut pixels, "across the grid", 40.0, 100.0, w - 40.0, 240.0)
+    settle_loupe(mut r, mut a, mut pixels, "after the grid")
+    a.on(lab_msg(LabMsg.Grid))
+    a.on(lab_msg(LabMsg.Loupe { m: .Size { by: 1 } }))
+    for size in [("large", 2000u32, 1200u32), ("small", 1040u32, 680u32)] {
+        Cam.test_resize(size.1, size.2)
+        settle_loupe(mut r, mut a, mut pixels, "resized to ${size.0}")
+        let (sw, sh) = (a.lab.win_w, a.lab.win_h)
+        Hand.mouse(0, sw / 2.0 - 60.0, 250.0)
+        settle_loupe(mut r, mut a, mut pixels, "${size.0} window, viewer")
+        shoot(mut r, "10-${size.0}-viewer")
+        Hand.mouse(0, 12.0 + 112.0 * 4.0 + 50.0, sh - 118.0 + 11.0 + 33.0)
+        settle_loupe(mut r, mut a, mut pixels, "${size.0} window, strip")
+        shoot(mut r, "10-${size.0}-strip")
+        a.on(lab_msg(LabMsg.Loupe { m: .Size { by: -1 } }))
+    }
+    // A close-up being decoded must not hold up the main picture.
+    a.on(lab_msg(LabMsg.Loupe { m: .Close }))
+    time_main(mut r, mut a, mut pixels, 6, "loupe closed")
+    settle_loupe(mut r, mut a, mut pixels, "closed")
+    a.on(lab_msg(LabMsg.Loupe { m: .Toggle }))
+    settle_loupe(mut r, mut a, mut pixels, "open again")
+    Hand.mouse(0, 12.0 + 112.0 + 50.0, a.lab.win_h - 118.0 + 44.0)
+    let from = Hand.us()
+    while !a.lab.loupe.busy && Hand.us() - from < 1000000 {
+        let _ = turn(mut r, mut a, false)
+        after_turn(mut r, mut a, mut pixels)
+    }
+    time_main(mut r, mut a, mut pixels, 7, "RAW under the ring")
+    settle_loupe(mut r, mut a, mut pixels, "after the click")
+    Hand.press("\x1b", 53)
+    settle_loupe(mut r, mut a, mut pixels, "closed")
+    if a.lab.loupe.open || !a.lab.loupe.image.is_none() { Cam.log("failed: Esc did not close the loupe") }
+    shoot(mut r, "11-closed")
+    Cam.log("loupe: finished, memory ${Hand.mb()} MB")
+    a.quit = true
+}

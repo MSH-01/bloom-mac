@@ -404,7 +404,7 @@ fn App.on(mut a: App, msg: Msg) needs { Cam, Dark, std.sys.Fs } {
     match msg {
         .Tab { ix } => { a.in_lab = ix == 1; if a.in_lab { a.lab.open() } else { a.lab.save() } }
         .Lab { m } => a.lab.on(m)
-        .LabTick => {}
+        .LabTick => a.lab.loupe.tick()
         .Quit => {
             // Work in progress gets a chance to finish; asking twice means now.
             if a.leaving || (a.lab.batch.is_empty() && a.active_jobs() == 0) { a.quit = true; return }
@@ -747,8 +747,36 @@ fn labtest(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut step: u64) ne
     r.invalidate(ui.app.MAIN)
 }
 
+/// One turn of the loop: input, messages and drawing.
+fn turn(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, small: bool) -> bool needs { Cam, Dark, std.sys.Fs, ui.WindowHost } {
+    r.next(
+        mut a,
+        |a, mut sh| {
+            sh.window_with(ui.app.MAIN, "GR Transfer", ui.app.WindowSpec { kind: .Standard {
+                initial_size: if small { ui.app.Size.new(1040.0, 680.0) } else { ui.app.Size.new(1360.0, 880.0) }, min: .Some(ui.app.Size.new(1040.0, 680.0))
+            } })
+            sh.on_close(Msg.Quit)
+            sh.on_change(|i| Msg.Resize { w: i.w, h: i.h, scale: i.scale })
+            if a.in_lab && a.lab.busy() { sh.every("lab", std.time.millis(16), Msg.LabTick) }
+            sh.every("tick", std.time.millis(100), Msg.Tick)
+        },
+        |_w, a, mut v| draw(a, mut v),
+        |mut a, move m, mut _c| a.on(m),
+    )
+}
+
+/// The work between turns: finished pictures go up to the window.
+fn after_turn(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut pixels: Vec<u8>) needs { Cam, Dark, std.sys.Fs, ui.WindowHost } {
+    upload_thumbs(mut r, mut a, mut pixels)
+    if a.in_lab {
+        let changed = false
+        r.with_window(ui.app.MAIN, |mut sh| { changed = a.lab.pump(mut sh, mut pixels) })
+        if changed { r.invalidate(ui.app.MAIN) }
+    } else { a.lab.step_batch() }
+}
+
 pub fn main() -> u8 {
-    provide { std.sys.Host, ui.WindowHost, Cam, Dark } {
+    provide { std.sys.Host, ui.WindowHost, Cam, Dark, Hand } {
         let home = std.os.env("HOME") ?? "/tmp"
         Cam.init()
         let a = App { root: "$home/Pictures/Ricoh GR", cache: "$home/Library/Caches/gr-transfer", fake: Cam.is_fake() == 1, lab: Lab.new("$home/Pictures/Ricoh GR",
@@ -759,37 +787,21 @@ pub fn main() -> u8 {
         let test_mode = Cam.is_autotest() == 1
         let step: u64 = if Cam.is_labtest() == 2 { 30 } else { 0 }
         if step == 30 { a.lab.root = "/tmp/gr-roll"; a.on(Msg.Tab { ix: 1 }) }
+        if Cam.is_labtest() == 3 { a.lab.root = "/tmp/gr-loupe-roll"; a.lab.store = "/tmp/gr-loupe-state"; a.lab.out = "/tmp/gr-loupe-state/out" }
         let pixels: Vec<u8> = Vec.filled(PIXELS, 0u8)
         let small = Cam.is_small() == 1
         let menu_done = false
         let r = ui.app.Runner.open<ui.app.Main, Msg>()
         defer r.close()
         loop {
-            let more = r.next(
-                mut a,
-                |a, mut sh| {
-                    sh.window_with(ui.app.MAIN, "GR Transfer", ui.app.WindowSpec { kind: .Standard {
-                        initial_size: if small { ui.app.Size.new(1040.0, 680.0) } else { ui.app.Size.new(1360.0, 880.0) }, min: .Some(ui.app.Size.new(1040.0, 680.0))
-                    } })
-                    sh.on_close(Msg.Quit)
-                    sh.on_change(|i| Msg.Resize { w: i.w, h: i.h, scale: i.scale })
-                    if a.in_lab && a.lab.busy() { sh.every("lab", std.time.millis(16), Msg.LabTick) }
-                    sh.every("tick", std.time.millis(100), Msg.Tick)
-                },
-                |_w, a, mut v| draw(a, mut v),
-                |mut a, move m, mut _c| a.on(m),
-            )
+            let more = turn(mut r, mut a, small)
             if a.leaving && a.lab.batch.is_empty() && a.active_jobs() == 0 { a.quit = true }
             if !more || a.quit { break }
             if !menu_done { Cam.menu(); menu_done = true }
-            upload_thumbs(mut r, mut a, mut pixels)
-            if a.in_lab {
-                let changed = false
-                r.with_window(ui.app.MAIN, |mut sh| { changed = a.lab.pump(mut sh, mut pixels) })
-                if changed { r.invalidate(ui.app.MAIN) }
-            } else { a.lab.step_batch() }
+            after_turn(mut r, mut a, mut pixels)
             if test_mode { autotest(mut r, mut a, mut step) }
             if Cam.is_sizetest() == 1 { sizetest(mut r, mut a, mut step) }
+            if Cam.is_labtest() == 3 { walk_loupe(mut r, mut a, mut pixels); break }
             if Cam.is_labtest() > 0 { labtest(mut r, mut a, mut step) }
         }
         a.lab.save()

@@ -10,6 +10,7 @@ Written in [Blood](https://blood-lang.org), with Objective-C for macOS services 
     packaging/icon/make.sh   # redraws the icon
     GR_LABTEST=1 "build/GR Transfer.app/Contents/MacOS/gr-transfer"   # walks the Film Lab, saves /tmp/gr-lab-*.png
                              # GR_LABTEST=library does the same for the library, on copies in /tmp/gr-roll
+                             # GR_LABTEST=loupe walks the Loupe over /tmp/gr-loupe-roll, saves /tmp/gr-loupe-shots and logs timings
 
 ## Film Lab
 
@@ -30,6 +31,10 @@ Exports: full size in Display P3, and Instagram shapes at 1080 px wide in sRGB, 
 Library: favourite photos, take them off the roll (the files stay until you move them to the Trash from Removed), filter by
 All, Favourites, Edited or Removed, and see everything in the grid. Marks and looks live in
 `~/Library/Application Support/gr-transfer/lab.json`.
+
+Loupe: press the backtick key (or click Loupe) and a lens follows the pointer over the viewer, filmstrip and grid, showing
+real pixels with the photo's film, crop and straightening. Scroll or `+` and `-` for 50 to 400%, `[` and `]` for the lens size,
+Esc to close. Move to a slider and the lens stays on its spot, so you can watch the grain while you adjust it.
 
 Keys: arrows change photo, `.` favourite, Delete remove, G grid, C crop, B original, Z actual size, F full view, Cmd-A select all, Cmd-Z undo, Cmd-E export,
 Cmd-1 and Cmd-2 switch halves. Double-click a control's name to reset it.
