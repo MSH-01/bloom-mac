@@ -1,0 +1,90 @@
+/// The edges that can be pulled: the panel's right side, and the top of the bar over the filmstrip.
+namespace gr_transfer
+
+@derive(Copy, std.Eq) pub enum Grip { None, Side, Strip }
+@derive(Copy, std.Eq) pub enum PullKind { Start, Move, End, Usual }
+
+/// How far from an edge the pointer still takes hold of it. Less than the gap around the bar's buttons.
+const GRIP_REACH: f32 = 4.0
+
+/// Where the edge is now: how far across the window, or down it. None when there is no such edge on screen.
+pub fn Lab.edge_at(l: Lab, edge: Grip) -> Option<f32> {
+    if !l.problem.is_empty() || l.files.is_empty() { return .None }
+    match edge {
+        .Side => if l.viewer_x() > 0.0 { .Some(l.viewer_x() - 1.0) } else { .None }
+        .Strip => {
+            let none = l.photos.is_empty() || (l.filter == PROJECTS && !l.exporting && !l.cropping)
+            if none || (!l.exporting && ((l.grid && !l.at_table()) || l.bare || l.full)) { .None } else { .Some(l.win_h - l.strip_h() - STATUS_H - 1.0) }
+        }
+        .None => .None
+    }
+}
+
+/// The filmstrip photo size that puts the strip's edge this far down the window.
+fn Lab.strip_for(l: Lab, y: f32) -> f32 {
+    let high = l.win_h - y - STATUS_H - 1.0 - 37.0
+    std.f32.round(std.f32.clamp(if l.tall { high } else { high / 0.67 }, STRIP_LEAST, STRIP_MOST))
+}
+
+/// `at` is where the pointer is, along the way this edge moves. Two clicks bring back the usual size.
+pub fn Lab.pull(mut l: Lab, edge: Grip, how: PullKind, at: f32) {
+    if how == .Start {
+        if l.edge_at(edge) is .Some(now) { l.pulling = edge; l.pull_off = at - now }
+        return
+    }
+    if how == .End { if l.pulling != .None { l.unsaved = true }; l.pulling = .None; return }
+    if how == .Move && l.pulling != edge { return }
+    let to = at - l.pull_off
+    if edge == .Side {
+        l.panel_w = if how == .Usual { PANEL_W } else { std.f32.round(std.num.max(std.num.min(std.num.min(to, PANEL_MOST), l.win_w - MAIN_LEAST), PANEL_LEAST)) }
+    } else { l.strip_w = if how == .Usual { 88.0 } else { l.strip_for(to) } }
+    if how == .Usual { l.pulling = .None; l.unsaved = true }
+    l.show_focus()
+    l.resized = SETTLE
+}
+
+fn Lab.grip_hears(l: Lab, e: ui.InputEvent, edge: Grip) -> ui.Reply<Msg> {
+    let at = if edge == .Side { e.x + e.rect.x } else { e.y + e.rect.y }
+    match e.kind {
+        .Down { button, clicks } => if button != .Left { .Take } else { .Send(lib_msg(.Pull { edge, how: if clicks >= 2 { .Usual } else { .Start }, at })) }
+        .Move if l.pulling == edge => .Send(lib_msg(.Pull { edge, how: .Move, at }))
+        .Move if l.grip != edge => .Send(lib_msg(.Grip { on: edge }))
+        .Move => l.loupe_hears(e, .View)
+        .Up { .. } | .Cancel if l.pulling == edge => .Send(lib_msg(.Pull { edge, how: .End, at }))
+        .Leave if l.grip == edge => .Send(lib_msg(.Grip { on: .None }))
+        _ => .Pass
+    }
+}
+
+/// Invisible strips over the edges, a little wider than the lines so they are easy to catch.
+fn draw_grips(l: Lab, mut v: ui.View<Msg>) {
+    let over = v.style(ui.Style { overlay: true, blocks_input: false, transition: .Snap })
+    let (w, h) = (v.vp().w, v.vp().h)
+    v.stack("grips", ui.Box { w: .Fixed(0.0), h: .Fixed(0.0) }) { mut v =>
+        v.stack("over", ui.Box { w: .Fixed(w), h: .Fixed(h), style: over }) { mut v =>
+            if l.edge_at(.Strip) is .Some(y) {
+                let x = l.viewer_x()
+                v.col("strip", ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left: x, top: std.num.max(y - GRIP_REACH, 0.0f32) } }) { mut v =>
+                    v.rect("grip", ui.Box { w: .Fixed(std.num.max(w - x, 1.0f32)), h: .Fixed(GRIP_REACH * 2.0 + 1.0) })
+                    v.on_input(|move e| l.grip_hears(e, .Strip))
+                }
+            }
+            if l.edge_at(.Side) is .Some(x) {
+                v.col("side", ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left: x - GRIP_REACH, top: TOOLBAR_H } }) { mut v =>
+                    v.rect("grip", ui.Box { w: .Fixed(GRIP_REACH * 2.0 + 1.0), h: .Fixed(std.num.max(h - TOOLBAR_H, 1.0f32)) })
+                    v.on_input(|move e| l.grip_hears(e, .Side))
+                }
+            }
+        }
+    }
+}
+
+/// The pointer turns into arrows over an edge, and stays so while it is pulled.
+pub fn Lab.point(mut l: Lab, mut sh: ui.Window) needs { ui.WindowHost } {
+    if l.grip != .None && l.edge_at(l.grip).is_none() { l.grip = .None } // the edge went away under it
+    if l.pulling != .None && l.edge_at(l.pulling).is_none() { l.pulling = .None }
+    let now = if l.pulling != .None { l.pulling } else { l.grip }
+    if now == .None && l.pointed == .None { return }
+    let _ = sh.set_cursor(if now == .Side { ui.PointerCursor.ResizeEW } else if now == .Strip { ui.PointerCursor.ResizeNS } else { ui.PointerCursor.Default })
+    l.pointed = now
+}

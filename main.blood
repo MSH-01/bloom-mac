@@ -824,6 +824,7 @@ fn after_turn(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut pixels: Ve
         let changed = false
         r.with_window(ui.app.MAIN, |mut sh| { changed = a.lab.pump(mut sh, mut pixels) })
         if changed { r.invalidate(ui.app.MAIN) }
+        let _ = r.with_window(ui.app.MAIN, |mut sh| a.lab.point(mut sh))
     } else { a.lab.step_batch() }
 }
 

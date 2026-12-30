@@ -78,7 +78,7 @@ pub const HUD_RULES: u64 = 3
 
 @derive(Copy)
 pub enum LibMsg {
-    Source { filter: u64, group: u64 }, Side { ix: u64 }, Panels, Captions, Size { w: f32, done: bool }, View { ix: u64 }, Layout, StepMore { by: i64 }
+    Source { filter: u64, group: u64 }, Side { ix: u64 }, Panels, Captions, Size { w: f32, done: bool }, Grip { on: Grip }, Pull { edge: Grip, how: PullKind, at: f32 }, View { ix: u64 }, Layout, StepMore { by: i64 }
     Stars { n: i64 }, StarBy { by: i64 }, MinStars { n: i64 }, Sort { ix: u64 }
     RateMenu, SortMenu, NewMenu, Over { at: u64 }, Off { at: u64 }, PhotoMenu { at: u64 }, RowMenu { id: u64 }, FilmMenu, StarsMenu, DaysMenu
     New { kind: u64, fill: bool }, NewIn { kind: u64, id: u64 }, Rename { id: u64 }, Drop { id: u64 }, Fold { id: u64 }, Put { id: u64 }, TakeOut, KeyPhoto, MoveInto { id: u64, to: u64 }, ByDay, Keep

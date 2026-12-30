@@ -436,7 +436,7 @@ pub fn Lab.loupe_params(mut l: Lab, at: u64) -> Vec<f32> {
     let p = l.loupe
     // While the pointer is on the panels, the lens tries not to cover them.
     let (vw, _) = l.viewer()
-    let lo = if p.parked && p.seat == .View && !l.full && l.panels { PANEL_W.to_f64() } else { 0.0 }
+    let lo = if p.parked && p.seat == .View && !l.full && l.panels { l.side_w().to_f64() } else { 0.0 }
     let hi = if lo > 0.0 { lo + vw.to_f64() } else { l.win_w.to_f64() }
     let (dx, dy, left) = lens_place(p.x, p.y, lo, hi, l.win_h.to_f64(), p.outer(), p.reach(), if p.seat == .Strip { -0.96 } else { 0.7071 }, p.left) // above the filmstrip, so the next photo stays in view
     let reach = std.f64.hypot(dx, dy)

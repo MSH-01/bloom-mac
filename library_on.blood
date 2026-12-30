@@ -182,7 +182,7 @@ pub fn Lab.typed(mut l: Lab, text: str) {
 }
 
 /// Typing goes on through these; anything else ends it.
-fn keeps_typing(m: LabMsg) -> bool { m is .Loupe { .. } || m is .Lib { m: .WordEnter } || m is .Lib { m: .Word { .. } } || m is .Lib { m: .HudDrag { .. } } || m is .Lib { m: .Carry { .. } } || m is .Lib { m: .Skim { .. } } || m is .Lib { m: .Over { .. } } || m is .Lib { m: .Off { .. } } }
+fn keeps_typing(m: LabMsg) -> bool { m is .Loupe { .. } || m is .Lib { m: .Grip { .. } } || m is .Lib { m: .Pull { .. } } || m is .Lib { m: .WordEnter } || m is .Lib { m: .Word { .. } } || m is .Lib { m: .HudDrag { .. } } || m is .Lib { m: .Carry { .. } } || m is .Lib { m: .Skim { .. } } || m is .Lib { m: .Over { .. } } || m is .Lib { m: .Off { .. } } }
 
 fn Lab.stop_typing(mut l: Lab) {
     if l.naming && l.typing == TYPE_GROUP && l.group_at(l.renaming) is .Some(ix) {
@@ -234,6 +234,8 @@ pub fn Lab.lib(mut l: Lab, m: LibMsg) needs { Dark, std.sys.Fs } {
             if l.grid { l.grid_w = std.f32.clamp(w, GRID_LEAST, GRID_MOST) } else { l.strip_w = std.f32.round(std.f32.clamp(w, STRIP_LEAST, STRIP_MOST)); l.show_focus(); l.resized = SETTLE }
             if done { l.unsaved = true }
         }
+        .Grip { on } => l.grip = on
+        .Pull { edge, how, at } => l.pull(edge, how, at)
         .View { ix } => {
             if l.cropping { l.end_crop() }
             if l.filter == PROJECTS { l.lib(.Source { filter: ALL, group: 0 }) }

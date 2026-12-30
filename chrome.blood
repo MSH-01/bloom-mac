@@ -17,7 +17,10 @@ const SAFELIGHT: u32 = 0xc9472b
 const AMBER: u32 = 0xd9a05b
 
 const TOOLBAR_H: f32 = 53.0
-const PANEL_W: f32 = 276.0
+const PANEL_W: f32 = 276.0 // the panel, until it is pulled wider or narrower
+const PANEL_LEAST: f32 = 250.0
+const PANEL_MOST: f32 = 480.0
+const MAIN_LEAST: f32 = 680.0 // what the panel leaves for the photos
 const STATUS_H: f32 = 30.0
 const CAPTION_H: f32 = 25.0
 
@@ -119,12 +122,12 @@ fn section(mut v: ui.View<Msg>, title: str, open: bool, fold: Msg, changed: bool
 }
 
 /// One adjustment on one line: name, track, value. The bar grows from the neutral point, so any change shows.
-/// Double-click the name or the value to put it back.
-fn adjust(mut v: ui.View<Msg>, name: str, value: f64, shown: str, lo: f64, hi: f64, home: f64, off: bool, set: |f32| -> Msg, back: Msg) {
+/// Double-click the name or the value to put it back. The track takes what width the name and value leave.
+fn adjust(mut v: ui.View<Msg>, wide: f32, name: str, value: f64, shown: str, lo: f64, hi: f64, home: f64, off: bool, set: |f32| -> Msg, back: Msg) {
     let moved = std.f64.abs(value - home) > 0.004
     let left = text_style(mut v, 11.5, ui.FACE_REGULAR, if off { 0x5e5e5e } else if moved { TEXT } else { SOFT })
     let right = v.style(ui.Style { font: ui.Font.aligned(11.0, ui.FACE_TABULAR_MONO, .Right), color: .Some(rgb(if off { 0x5e5e5e } else if moved { TEXT } else { FAINT })) })
-    let width: f32 = 112.0
+    let width = wide - 136.0
     let knob: f32 = 13.0
     let travel = width - knob
     let at = std.f64.clamp((value - lo) / (hi - lo), 0.0, 1.0).to_f32() * travel + knob / 2.0

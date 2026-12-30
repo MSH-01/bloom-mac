@@ -1,0 +1,92 @@
+namespace gr_transfer
+
+priv fn grips() -> ui.Id { ui.key("root").child("grips").child("over") }
+
+/// Pulls an edge the way the window does: every message goes to the Lab before the next move.
+priv fn tug(mut w: ui.Scene<Msg>, mut d: Desk, mut sh: ui.FakeShell, name: str, dx: f32, dy: f32) needs { Dark, std.sys.Fs } {
+    w.invalidate()
+    w.step_with(d, mut sh, ui.OutlineText {}, show)
+    let r = spot(w, grips().child(name).child("grip"))
+    let x = r.x + (if name == "side" { r.w / 2.0 } else { 200.0 })
+    let y = r.y + (if name == "side" { 300.0 } else { r.h / 2.0 })
+    let steps: [ui.Input; 5] = [.Move { x, y }, .Down { x, y }, .Move { x: x + dx / 2.0, y: y + dy / 2.0 }, .Move { x: x + dx, y: y + dy }, .Up { x: x + dx, y: y + dy }]
+    for e in steps {
+        d.asked.clear()
+        w.input_with(mut d, e, show, hear)
+        let got = d.asked.clone()
+        for m in got { if m is .Lab { m: .Lib { m: x } } { d.lab.lib(x) } }
+        w.invalidate()
+        w.step_with(d, mut sh, ui.OutlineText {}, show)
+    }
+}
+
+test "pulling an edge moves it as far as the pointer went, within limits, and everything still meets" {
+    provide { std.sys.Host, Dark } {
+        for tab in 0..4u64 {
+            let d = desk()?
+            d.lab.left = tab
+            d.lab.open = [true, true, true, true, true, true]
+            d.lab.win_w = 1360.0
+            d.lab.win_h = 880.0
+            let sh = ui.FakeShell {}
+            let w = ui.Scene.open<Msg>(8192, 1360.0, 880.0)
+            tug(mut w, mut d, mut sh, "side", 90.0, 0.0)
+            assert d.lab.side_w() == PANEL_W + 90.0 && d.lab.unsaved && d.lab.pulling == .None
+            let root = ui.key("root").child("lab")
+            assert near_enough(spot(w, root.child("films")).w, PANEL_W + 90.0) && near_enough(spot(w, root.child("main").child("strip")).x, PANEL_W + 91.0)
+            let was = spot(w, root.child("main").child("status")).y
+            tug(mut w, mut d, mut sh, "strip", 0.0, -60.0)
+            assert std.f32.abs(spot(w, root.child("main").child("status")).y - (was - 60.0)) <= 1.5
+            assert near_enough(bottom(spot(w, root.child("main").child("strip"))), 880.0)
+            tug(mut w, mut d, mut sh, "side", -900.0, 0.0)
+            assert d.lab.side_w() == PANEL_LEAST
+            tug(mut w, mut d, mut sh, "side", 900.0, 0.0)
+            assert d.lab.side_w() == PANEL_MOST
+            tug(mut w, mut d, mut sh, "strip", 0.0, 500.0)
+            assert d.lab.strip_w == STRIP_LEAST
+            tug(mut w, mut d, mut sh, "strip", 0.0, -800.0)
+            assert d.lab.strip_w == STRIP_MOST
+            // Nothing in the panel sticks out of it, at its narrowest or widest.
+            for size in [PANEL_LEAST, PANEL_MOST] {
+                d.lab.panel_w = size
+                w.invalidate()
+                w.step_with(d, mut sh, ui.OutlineText {}, show)
+                let films = root.child("films")
+                for id in [films.child("tabs").child("left"), films.child("fam").child("family"), films.child("scope").child("hist"), films.child("parts").child("list").child("p0").child("Exposure").child("value")] {
+                    if w.rect_of(id) is .Some(r) { assert right_edge(r) <= size && right_edge(r) > size - 30.0 }
+                }
+            }
+        }
+    }
+}
+
+test "a small window keeps room for the photos, and a wide panel comes back with the window" {
+    let l = Lab.new("/none", "/none", "/none")
+    l.panel_w = 460.0
+    l.win_w = 1040.0
+    assert l.side_w() == 1040.0 - MAIN_LEAST
+    l.win_w = 1600.0
+    assert l.side_w() == 460.0
+    l.files = ["/A.JPG"]
+    l.relist()
+    l.pull(.Side, .Usual, 0.0)
+    assert l.side_w() == PANEL_W
+}
+
+test "edges are only there when what they size is" {
+    provide { std.sys.Host } {
+        let d = desk()?
+        let l = d.lab
+        assert l.edge_at(.Side).is_some() && l.edge_at(.Strip).is_some()
+        l.panels = false
+        assert l.edge_at(.Side).is_none() && l.edge_at(.Strip).is_some()
+        l.grid = true
+        assert l.edge_at(.Strip).is_none()
+        l.grid = false
+        l.full = true
+        assert l.edge_at(.Strip).is_none()
+        l.full = false
+        l.bare = true
+        assert l.edge_at(.Strip).is_none()
+    }
+}

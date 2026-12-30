@@ -62,7 +62,7 @@ fn Lab.side_to(mut l: Lab, id: u64) {
 
 /// The line of the panel under a point in the window.
 pub fn Lab.row_under(l: Lab, x: f32, y: f32) -> Option<SideRow> {
-    if l.left != 0 || !l.panels || l.full || x < 0.0 || x > PANEL_W || y < TOOLBAR_H + TABS_H { return .None }
+    if l.left != 0 || !l.panels || l.full || x < 0.0 || x > l.side_w() || y < TOOLBAR_H + TABS_H { return .None }
     let n = ((y - TOOLBAR_H - TABS_H) / ROW_H).to_f64().to_u64()
     if n >= l.side_fit(l.win_h) { return .None }
     l.side_rows().get_cloned(l.side_first + n)
@@ -140,7 +140,7 @@ pub fn draw_side(l: Lab, mut v: ui.View<Msg>) {
                         }
                         if l.icon(r.symbol) is .Some(id) { v.image("s", ui.Size { w: 16.0, h: 16.0 }, id) } else { v.spacer("s", .Fixed(16.0), .Fixed(16.0)) }
                         if renaming { typing_box(l, mut v, "name", TYPE_GROUP, l.spare_name, r.label, "", .Fill, 20.0) } else {
-                            v.text_box("n", ui.tokens.fit(if r.label.is_empty() { "Untitled" } else { r.label }, 30 - std.num.min(r.depth * 2, 12), .Right), .Fill, .Hug, name)
+                            v.text_box("n", ui.tokens.fit(if r.label.is_empty() { "Untitled" } else { r.label }, l.side_fits(30) - std.num.min(r.depth * 2, 12), .Right), .Fill, .Hug, name)
                             if r.count > 0 { v.text_box("c", "${r.count}", .Hug, .Hug, num) }
                         }
                     }
@@ -320,7 +320,7 @@ fn draw_status(l: Lab, mut v: ui.View<Msg>) {
                 menu_button(mut v, if more { "Filtered" } else if q.stars == 0 && l.shows_rejects() { "Any rating" } else { stars_name(q.stars) }, more || q.stars != 0, lib_msg(.RateMenu))
                 if l.table_group().is_some() && !l.at_table() && all > 0 { small_button(mut v, "Light table", false, table_msg(.Back)) }
                 // The stars are under the photo, unless there is no one photo with a caption.
-                if all > 0 && (l.grid || l.at_table() || l.comparing() || l.several() || l.caption_h() == 0.0) && l.batch.is_empty() { draw_stars(mut v, l.photos[l.focus].stars, false) }
+                if all > 0 && (l.grid || l.at_table() || l.comparing() || l.several() || l.caption_h() == 0.0) && l.batch.is_empty() && v.vp().w - l.viewer_x() > 740.0 { draw_stars(mut v, l.photos[l.focus].stars, false) }
             }
         }
         if !l.batch.is_empty() { v.row("run", ui.Box { w: .Hug, align: .Center }) { mut v => draw_progress(l, mut v) } } else {
@@ -329,7 +329,7 @@ fn draw_status(l: Lab, mut v: ui.View<Msg>) {
             v.text_box("count", if told { l.note } else { count }, .Hug, .Hug, text_style(mut v, 11.0, if told { ui.FACE_MEDIUM } else { ui.FACE_REGULAR }, if told { AMBER } else { SOFT }))
         }
         // Progress takes the slider's place in a narrow window.
-        let tight = !l.batch.is_empty() && v.vp().w < 1240.0
+        let tight = !l.batch.is_empty() && v.vp().w - l.viewer_x() < 960.0
         v.row("right", ui.Box { w: if tight { .Hug } else { .Fill }, h: .Fill, align: .Center, justify: .End, gap: 7.0 }) { mut v =>
             if l.exporting { small_button(mut v, if n == all && all > 1 { "Only this one" } else { "Select all" }, all < 2, lab_msg(LabMsg.MarkAll)) }
             if decks || l.exporting { return }
@@ -434,10 +434,10 @@ fn form_name(mut v: ui.View<Msg>, name: str, line: f32) {
     v.row("n", ui.Box { w: .Fixed(56.0), h: .Fixed(line), align: .Center }) { mut v => v.text_box("t", name, .Fill, .Hug, left) }
 }
 
-fn fact(mut v: ui.View<Msg>, name: str, value: str) {
+fn fact(l: Lab, mut v: ui.View<Msg>, name: str, value: str) {
     if value.is_empty() { return }
     let right = text_style(mut v, 11.0, ui.FACE_REGULAR, TEXT)
-    v.row(name, ui.Box { h: .Fixed(19.0), align: .Center, gap: 9.0 }) { mut v => form_name(mut v, name, 19.0); v.text_box("v", ui.tokens.fit(value, 28, .Middle), .Fill, .Hug, right) }
+    v.row(name, ui.Box { h: .Fixed(19.0), align: .Center, gap: 9.0 }) { mut v => form_name(mut v, name, 19.0); v.text_box("v", ui.tokens.fit(value, l.side_fits(28), .Middle), .Fill, .Hug, right) }
 }
 
 /// The number out of a setting such as "ISO 1600", "f/2.8", "1/30 s" or "18 mm": the display names the unit underneath.
@@ -464,11 +464,11 @@ fn draw_display(l: Lab, mut v: ui.View<Msg>, p: Photo, f: Facts) {
         v.col("in", ui.Box { gap: 7.0, pad: ui.Insets { left: 10.0, top: 9.0, right: 10.0, bottom: 5.0 } }) { mut v =>
             v.col("who", ui.Box { gap: 2.0 }) { mut v =>
                 v.row("a", ui.Box { align: .Center }) { mut v =>
-                    v.text_box("cam", ui.tokens.fit(if f.camera.is_empty() { "Unknown camera" } else { f.camera }, 26, .Right), .Fill, .Hug, camera)
+                    v.text_box("cam", ui.tokens.fit(if f.camera.is_empty() { "Unknown camera" } else { f.camera }, l.side_fits(26), .Right), .Fill, .Hug, camera)
                     v.row("kind", ui.Box { w: .Hug, style: chip }) { mut v => v.text_box("t", if p.raw { "RAW" } else { "JPEG" }, .Hug, .Hug, kind) }
                 }
                 v.row("b", ui.Box { align: .Center }) { mut v =>
-                    v.text_box("lens", if f.lens.is_empty() { if f.w > 0 { "${f.w} x ${f.h}" } else { "No camera details" } } else { ui.tokens.fit(f.lens, 30, .Right) }, .Fill, .Hug, soft)
+                    v.text_box("lens", if f.lens.is_empty() { if f.w > 0 { "${f.w} x ${f.h}" } else { "No camera details" } } else { ui.tokens.fit(f.lens, l.side_fits(30), .Right) }, .Fill, .Hug, soft)
                     v.text_box("mp", megapixels(f), .Hug, .Hug, soft)
                 }
             }
@@ -502,12 +502,12 @@ pub fn draw_info(l: Lab, mut v: ui.View<Msg>) {
                 form_name(mut v, "Keywords", 21.0)
                 v.col("v", ui.Box { w: .Fill, gap: 5.0 }) { mut v =>
                     if !t.words.is_empty() {
-                        // Laid out in lines by a rough width, because the panel never changes size.
+                        // Laid out in lines by a rough width.
                         let lines: Vec<Vec<u64>> = [[]]
                         let used: f32 = 0.0
                         for i in 0..t.words.len() {
                             let w = v.measure_text(ui.tokens.fit(t.words[i], 22, .Right), ui.Font.sized(11.0, ui.FACE_REGULAR)) + 32.0
-                            if used + w > 183.0 && used > 0.0 { lines.push([]); used = 0.0 }
+                            if used + w > l.side_w() - 93.0 && used > 0.0 { lines.push([]); used = 0.0 }
                             lines[lines.len() - 1].push(i)
                             used += w
                         }
@@ -533,16 +533,16 @@ pub fn draw_info(l: Lab, mut v: ui.View<Msg>) {
             }
             hairline_h(mut v, "line")
             v.col("facts", ui.Box {}) { mut v =>
-                fact(mut v, "Name", p.name)
-                fact(mut v, "Taken", if f.when > 0 { time_name(f.when) } else { "" })
-                fact(mut v, "Size", if f.w > 0 { "${f.w} x ${f.h}" } else { "" })
-                fact(mut v, "File", if f.bytes > 0 { size_name(f.bytes) } else { "" })
-                fact(mut v, "Film", if l.pack.film(p.look.film) is .Some(ix) { l.pack.films[ix].name.clone() } else { "None" })
-                fact(mut v, "Crop", if p.look.cropped() { "Cropped" } else { "" })
-                for g in l.shelf.groups { if g.kind == PROJECT && g.photos.contains(p.path) { fact(mut v, "Project", g.name) } }
+                fact(l, mut v, "Name", p.name)
+                fact(l, mut v, "Taken", if f.when > 0 { time_name(f.when) } else { "" })
+                fact(l, mut v, "Size", if f.w > 0 { "${f.w} x ${f.h}" } else { "" })
+                fact(l, mut v, "File", if f.bytes > 0 { size_name(f.bytes) } else { "" })
+                fact(l, mut v, "Film", if l.pack.film(p.look.film) is .Some(ix) { l.pack.films[ix].name.clone() } else { "None" })
+                fact(l, mut v, "Crop", if p.look.cropped() { "Cropped" } else { "" })
+                for g in l.shelf.groups { if g.kind == PROJECT && g.photos.contains(p.path) { fact(l, mut v, "Project", g.name) } }
                 let albums: Vec<str> = []
                 for g in l.shelf.groups { if g.kind == ALBUM && g.photos.contains(p.path) { albums.push(g.name.clone()) } }
-                if !albums.is_empty() { fact(mut v, if albums.len() == 1 { "Album" } else { "Albums" }, join(albums, ", ")) }
+                if !albums.is_empty() { fact(l, mut v, if albums.len() == 1 { "Album" } else { "Albums" }, join(albums, ", ")) }
             }
         }
     }
@@ -590,7 +590,7 @@ fn draw_auto(l: Lab, mut v: ui.View<Msg>) {
     let soft = text_style(mut v, 11.0, ui.FACE_REGULAR, SOFT)
     let made = l.shelf.stacks.len() - std.num.min(l.auto_from.stacks.len(), l.shelf.stacks.len())
     let g = l.gap
-    adjust(mut v, "Seconds apart", g.to_f64(), if g == 0 { "Off" } else if g == 60 { "1:00" } else { "0:${two(g)}" }, 0.0, 60.0, 0.0, false, |x| lib_msg(.Gap { value: x }), lib_msg(.Gap { value: 0.0 }))
+    adjust(mut v, 248.0, "Seconds apart", g.to_f64(), if g == 0 { "Off" } else if g == 60 { "1:00" } else { "0:${two(g)}" }, 0.0, 60.0, 0.0, false, |x| lib_msg(.Gap { value: x }), lib_msg(.Gap { value: 0.0 }))
     v.text_box("made", if g == 0 { "Photos taken close together become a stack." } else if made == 0 { "Nothing was taken that close together." } else if made == 1 { "1 new stack" } else { "$made new stacks" }, .Fill, .Hug, soft)
     v.row("all", ui.Box { gap: 6.0 }) { mut v =>
         small_button(mut v, "Open all", l.shelf.stacks.is_empty(), lib_msg(.Piles { open: true }))
