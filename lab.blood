@@ -36,6 +36,15 @@ extern service Dark {
     fn facts_ask(path: [u8]) = "lab_facts_ask"
     fn facts_take(mut out: [u8]) -> u64 = "lab_facts_take"
     fn right_click() -> u64 = "lab_right_click"
+    fn drag(ok: i32) -> u64 = "lab_drag"
+    fn drop_size() -> u64 = "lab_drop_size"
+    fn drop_at() -> u64 = "lab_drop_at"
+    fn drop_take(mut out: [u8]) -> u64 = "lab_drop_take"
+    fn bring(files: [u8], known: [u8], dir: [u8]) = "lab_bring"
+    fn bring_done() -> u64 = "lab_bring_done"
+    fn bring_size() -> u64 = "lab_bring_size"
+    fn bring_take(mut out: [u8]) -> u64 = "lab_bring_take"
+    fn bring_why(mut out: [u8]) -> u64 = "lab_bring_why"
     fn menu(lines: [u8]) -> i32 = "lab_menu"
     fn say(path: [u8], caption: [u8], words: [u8], stars: i32) = "lab_say"
 }
@@ -214,6 +223,9 @@ pub struct Lab {
     strip_w: f32 = 88.0 // small pictures in the filmstrip, and in the grid
     grid_w: f32 = 170.0
     panel_w: f32 = PANEL_W
+    drag: Held = Held {} // files from outside, held over the window
+    bringing: Bring = Bring {}
+    veiled: bool = false // a dialog covers the library
     glow: f32 = 0.0 // how bright the window is, from 0 to 1
     screen: bool = false // the window fills the screen, so macOS has put its buttons away
     grip: Grip = .None // the edge under the pointer
@@ -391,7 +403,7 @@ pub fn Lab.save(mut l: Lab) needs { std.sys.Fs } {
 
 fn photo_kind(name: str) -> u64 {
     if name.ends_with(".DNG") || name.ends_with(".dng") { return 2 }
-    if name.ends_with(".JPG") || name.ends_with(".jpg") || name.ends_with(".jpeg") || name.ends_with(".HEIC") || name.ends_with(".heic") { return 1 }
+    for e in [".JPG", ".jpg", ".jpeg", ".JPEG", ".HEIC", ".heic", ".PNG", ".png", ".tif", ".TIF", ".tiff", ".TIFF"] { if name.ends_with(e) { return 1 } }
     0
 }
 
@@ -408,7 +420,7 @@ fn collect(dir: str, depth: u64, mut out: Vec<str>) needs { std.sys.Fs } {
 fn stem(path: str) -> str {
     let file = path.split("/")
     let name = file[file.len() - 1].clone()
-    name[0..name.len() - (if name.ends_with(".jpeg") || name.ends_with(".HEIC") || name.ends_with(".heic") { 5 } else { 4 })].clone()
+    name[0..name.len() - (if name.len() > 5 && name.byte(name.len() - 5) == '.' { 5 } else { 4 })].clone()
 }
 
 /// Finds every photo. When a RAW and a JPEG share a name, only the RAW is listed: it holds the real light.
@@ -507,6 +519,7 @@ pub fn Lab.marked(l: Lab) -> u64 {
 }
 
 pub fn Lab.busy(l: Lab) -> bool {
+    if l.drag.on || l.bringing.on { return true }
     if l.photos.is_empty() { return l.main_busy || !l.batch.is_empty() || !l.stale.is_empty() || l.unknown > 0 || l.covers_due() }
     l.main_dirty || l.main_busy || l.settle > 0 || l.resized > 0 || !l.batch.is_empty()
         || l.tiles_due() || l.loupe_busy() || l.unknown > 0 || l.covers_due() || l.held_due() || l.prints_busy() || l.map_busy() || l.base_busy()
@@ -2028,7 +2041,7 @@ fn draw_nothing(l: Lab, mut v: ui.View<Msg>, hidden: bool) {
     let body = bed_style(mut v, 12.5, ui.FACE_REGULAR, SOFT)
     let kind = if l.filter == GROUP && l.group_at(l.group) is .Some(ix) { l.shelf.groups[ix].kind } else { 99 }
     let (head, more) = if !l.problem.is_empty() { ("The Film Lab couldn't start", l.problem.clone()) }
-        else if !hidden { ("No photos to develop yet", "Import some from your camera, or add a folder from this Mac.") }
+        else if !hidden { ("No photos to develop yet", "Import some from your camera, drag some in, or add a folder from this Mac.") }
         else if l.filtering() { ("No photos match", "Try fewer words, or clear the filter.") }
         else if kind == SMART { ("Nothing matches yet", "Photos appear here by themselves once they fit the rules.") }
         else if kind == FOLDER { ("This folder is empty", "Drag projects and albums onto it in the list on the left.") }

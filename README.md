@@ -16,6 +16,7 @@ Written in [Blood](https://blood-lang.org), with Objective-C for macOS services 
                              # tools/shelf_roll.py PHOTOS..., then GR_LABTEST=shelf, works the library with clicks, drags and typing
                              # GR_LABTEST=window, on the same roll, turns photos, pulls the edges, opens Import and fills the screen
                              # GR_LABTEST=tone opens Settings and looks at every screen from dark to light
+                             # GR_LABTEST=files drops files in, with /tmp/gr-files made by tools/drop_files.sh
 
 ## Film Lab
 
@@ -49,6 +50,9 @@ photo over its filmstrip) or Viewer (the photo alone), and show or hide labels a
 and Info. The bar above the small pictures sorts, filters, searches and sizes them. While a photo is dragged, the Library tab comes
 forward by itself. Pull the panel's right edge, or the top of the bar over the filmstrip, to resize them; a double-click on either edge
 brings back the usual size. The Rotate buttons, or [ and ], turn the selected photos a quarter, crop and all; the files stay as they are.
+
+Drag photos or folders in from the Finder, or pictures from Photos, onto the window or onto a project, album or light table. They are
+copied to Ricoh GR/Added and the originals stay put; one that is already in the library isn't copied twice.
 
 Settings (Command-comma): one slider makes the whole window anything from dark to Aperture's light metal. Colours are written for the
 dark end and turned by tone.blood, which keeps every label readable on the way.

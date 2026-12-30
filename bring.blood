@@ -1,0 +1,181 @@
+/// Photos dragged in from the desktop or another app. They are copied into the library, and the originals stay where they were.
+namespace gr_transfer
+
+const SEP: str = "\x1f"
+/// Where they go, inside the library's own folder.
+const ADDED: str = "Added"
+
+/// A drop being copied. `to` is the project, album or light table it goes into, or 0.
+pub struct Bring { on: bool = false, total: u64 = 0, done: u64 = 0, odd: u64 = 0, to: u64 = 0 }
+
+/// Files held over the window.
+@derive(Copy) pub struct Held { on: bool = false, x: f32 = 0.0, y: f32 = 0.0, tab: u64 = 0 }
+
+fn joined(parts: [str], by: str) -> str {
+    let out = ""
+    for i in 0..parts.len() { if i > 0 { out.push(by) }; out.push(parts[i]) }
+    out
+}
+
+fn holds_photos(kind: u64) -> bool { kind == PROJECT || kind == ALBUM || kind == TABLE }
+
+/// The line of the library that dropped files would go into.
+fn Lab.file_row(l: Lab) -> Option<SideRow> {
+    if !l.drag.on || l.veiled { return .None }
+    let r = l.row_under(l.drag.x, l.drag.y) ?? return .None
+    if r.head || r.filter != GROUP || !holds_photos(r.kind) { return .None }
+    .Some(r)
+}
+
+/// Where they would go: the line they are over, or else what is open.
+fn Lab.file_group(l: Lab) -> u64 {
+    if l.file_row() is .Some(r) { return r.group }
+    if l.filter == GROUP && l.group_at(l.group) is .Some(ix) && holds_photos(l.shelf.groups[ix].kind) { return l.group }
+    0
+}
+
+pub fn Lab.hold(mut l: Lab, on: bool, x: f32, y: f32) {
+    // As when a photo is carried, the library comes forward so there is somewhere to aim.
+    if on && !l.drag.on { l.drag.tab = l.left; l.left = 0 }
+    if !on && l.drag.on { l.left = l.drag.tab }
+    l.drag.on = on
+    l.drag.x = x
+    l.drag.y = y
+}
+
+/// The photos among what was dropped, looking inside folders, and how many files were something else.
+fn photos_in(paths: [str]) -> (Vec<str>, u64) needs { std.sys.Fs } {
+    let found: Vec<str> = []
+    let odd = 0u64
+    for p in paths {
+        if photo_kind(p) > 0 { found.push(p.clone()); continue }
+        let was = found.len()
+        // A photo library or an app looks like a folder, but what is inside isn't for taking.
+        if !p.ends_with(".photoslibrary") && !p.ends_with(".app") { collect(p, 4, mut found) }
+        if found.len() == was { odd += 1 }
+    }
+    let once: Set<str> = Set.new()
+    found.retain { f => once.insert(f.clone()) }
+    (found, odd)
+}
+
+pub fn Lab.bring(mut l: Lab, paths: [str], x: f32, y: f32) needs { Dark, std.sys.Fs } {
+    l.drag.on = true
+    l.drag.x = x
+    l.drag.y = y
+    let to = l.file_group()
+    l.drag.on = false
+    l.left = if l.drag.tab < 4 { l.drag.tab } else { l.left }
+    let (found, odd) = photos_in(paths)
+    if found.is_empty() { l.note = if odd == 1 { "That isn't a photo GR Transfer can open." } else { "There are no photos in there." }; return }
+    l.bringing = Bring { on: true, total: found.len(), odd, to }
+    l.note = "Adding ${things(found.len())}"
+    let root = l.root
+    Dark.bring(joined(found, SEP), joined(l.files, SEP), "$root/$ADDED")
+}
+
+/// What to say once everything is in.
+fn brought(added: u64, here: u64, failed: u64, odd: u64, why: str) -> str {
+    let out: Vec<str> = []
+    if added > 0 { out.push("Added ${things(added)}") }
+    if here > 0 { out.push(if added > 0 { "$here already here" } else if here == 1 { "That photo is already here" } else { "Those photos are already here" }) }
+    if failed > 0 { out.push(if failed == 1 { "1 file wasn't copied: $why" } else { "$failed files weren't copied: $why" }) }
+    if odd > 0 { out.push(if odd == 1 { "1 other file was left out" } else { "$odd other files were left out" }) }
+    joined(out, ". ")
+}
+
+/// `lines` is what became of each file: + copied, = already in the library, ! failed.
+pub fn Lab.arrive(mut l: Lab, lines: [str], why: str) needs { Dark, std.sys.Fs } {
+    let to = l.bringing.to
+    let odd = l.bringing.odd
+    l.bringing = Bring {}
+    l.scan()
+    let fresh: Vec<str> = []
+    let added = 0u64
+    let here = 0u64
+    let failed = 0u64
+    for line in lines {
+        if line.is_empty() { continue }
+        let path = line[1..line.len()].clone()
+        if line.starts_with("!") { failed += 1; continue }
+        // The JPEG beside a RAW is the same photo.
+        if !l.files.contains(path) { continue }
+        if line.starts_with("+") { added += 1 } else { here += 1 }
+        l.gone.remove(path) // dropping a removed photo in again puts it back
+        fresh.push(path)
+    }
+    l.note = brought(added, here, failed, odd, why)
+    if fresh.is_empty() { return }
+    l.unsaved = true
+    if to > 0 && l.group_at(to).is_some() {
+        l.adopt(to, fresh)
+        l.lib(.Source { filter: GROUP, group: to })
+        if l.filtering() { l.query = Query {} }
+        l.relist()
+    } else { l.show_all(); l.relist() }
+    l.pick(fresh)
+}
+
+/// Every turn: what is held over the window, what was dropped, and how far copying has come. `veiled` is when a dialog covers the library.
+/// Answers whether to draw again.
+pub fn Lab.watch_files(mut l: Lab, allowed: bool, veiled: bool) -> bool needs { Dark, std.sys.Fs } {
+    let ok = allowed && l.ready && l.problem.is_empty() && !l.exporting && !l.cropping && !l.bringing.on && !l.trashing
+    let at = Dark.drag(if ok { 1 } else { 0 })
+    let changed = false
+    l.veiled = veiled
+    let on = at >> 63 == 1
+    let (x, y) = (((at >> 32) & 0x7fffffff).to_f64().to_f32(), (at & 0xffffffff).to_f64().to_f32())
+    let size = Dark.drop_size()
+    if size > 0 && !l.bringing.on {
+        let buf: Vec<u8> = Vec.filled(size, 0u8)
+        let where = Dark.drop_at()
+        let n = Dark.drop_take(mut buf)
+        let text = std.text.from_utf8_slice(buf.view_of()[0..n]) ?? ""
+        l.bring(text.split(SEP), (where >> 32).to_f64().to_f32(), (where & 0xffffffff).to_f64().to_f32())
+        return true
+    }
+    if on != l.drag.on || (on && (x != l.drag.x || y != l.drag.y)) { l.hold(on, x, y); changed = true }
+    if l.bringing.on {
+        let size = Dark.bring_size()
+        if size > 0 {
+            let buf: Vec<u8> = Vec.filled(size, 0u8)
+            let n = Dark.bring_take(mut buf)
+            let text = (std.text.from_utf8_slice(buf.view_of()[0..n]) ?? "").clone()
+            let why: Vec<u8> = Vec.filled(200, 0u8)
+            let m = Dark.bring_why(mut why)
+            l.arrive(text.split(SEP), std.text.from_utf8_slice(why.view_of()[0..m]) ?? "")
+            return true
+        }
+        let done = Dark.bring_done()
+        if done != l.bringing.done { l.bringing.done = done; l.note = "Adding ${std.num.min(done + 1, l.bringing.total)} of ${l.bringing.total}"; changed = true }
+    }
+    changed
+}
+
+/// While files are held over the window: a line around where they would land, and a label that says so.
+fn draw_catch(l: Lab, mut v: ui.View<Msg>) {
+    if !l.drag.on { return }
+    let (w, h) = (v.vp().w, v.vp().h)
+    let row = l.file_row()
+    let group = l.file_group()
+    let name = if l.group_at(group) is .Some(ix) { l.shelf.groups[ix].name.clone() } else { "" }
+    let over = v.style(ui.Style { overlay: true, blocks_input: false, transition: .Snap })
+    let ring = v.style(ui.Style { border_w: 3.0, border: .Some(rgb(0x4a90e2)), bg: .Some(ui.Color.from_rgb(0x4a90e2, 0.10)) })
+    let pill = v.style(ui.Style { radius: 15.0, bg: .Some(rgb(0x2f6fbe)), shadow_blur: 14.0, shadow_dy: 4.0, shadow_alpha: 0.45 })
+    let ink = raw_style(mut v, 13.0, ui.FACE_SEMIBOLD, 0xffffff)
+    let x = if l.veiled { 0.0f32 } else { l.viewer_x() }
+    v.stack("catch", ui.Box { w: .Fixed(0.0), h: .Fixed(0.0) }) { mut v =>
+        v.stack("over", ui.Box { w: .Fixed(w), h: .Fixed(h), style: over }) { mut v =>
+            v.col("at", ui.Box { w: .Fixed(w), h: .Fixed(h), pad: ui.Insets { left: x, top: TOOLBAR_H } }) { mut v =>
+                v.stack("area", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                    if row.is_none() { v.rect("ring", ui.Box { w: .Fill, h: .Fill, style: ring }) }
+                    v.col("c", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                        v.row("pill", ui.Box { w: .Hug, h: .Fixed(30.0), align: .Center, pad: ui.Insets.xy(16.0, 0.0), style: pill }) { mut v =>
+                            v.text_box("t", if name.is_empty() { "Drop to add to your library" } else { "Drop to add to ${ui.tokens.fit(name, 30, .Right)}" }, .Hug, .Hug, ink)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

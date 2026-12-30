@@ -1,0 +1,72 @@
+/// GR_LABTEST=files holds and drops files from /tmp/gr-files, through the methods macOS calls, on the shelf's roll.
+/// Pictures go to /tmp/gr-files-shots. It then waits for one more file, so a real drag from the desktop can be tried from outside.
+namespace gr_transfer
+
+fn files_shot(mut r: ui.app.Runner<ui.app.Main, Msg>, name: str) needs { ui.WindowHost } { let _ = r.with_window(ui.app.MAIN, |mut sh| { let _ = sh.screenshot("/tmp/gr-files-shots/$name.png") }) }
+
+pub fn walk_files(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut pixels: Vec<u8>) needs { Cam, Dark, Hand, std.sys.Fs, ui.WindowHost } {
+    std.sys.Fs.make_dir_all("/tmp/gr-files-shots") ?? ()
+    let all = "/tmp/gr-files/Desk photo.JPG\x1f/tmp/gr-files/shot.png\x1f/tmp/gr-files/notes.txt"
+    a.on(Msg.Dialog { open: false })
+    settle(mut r, mut a, mut pixels)
+    let had = a.lab.files.len()
+    a.lab.left = 2
+    Hand.drag(0, all, 900.0, 400.0)
+    run_for(mut r, mut a, mut pixels, 300)
+    wrong(a.lab.drag.on && a.lab.left == 0, "files over the window went unnoticed")
+    files_shot(mut r, "01-over")
+    Hand.drag(2, all, 0.0, 0.0)
+    run_for(mut r, mut a, mut pixels, 300)
+    wrong(!a.lab.drag.on && a.lab.left == 2, "taking the files away left something behind")
+    Hand.drag(1, all, 900.0, 400.0)
+    run_for(mut r, mut a, mut pixels, 300)
+    settle(mut r, mut a, mut pixels)
+    run_for(mut r, mut a, mut pixels, 400)
+    wrong(a.lab.files.len() == had + 2 && a.lab.marked() == 2, "dropping three files made ${a.lab.files.len() - had} photos, ${a.lab.marked()} selected: ${a.lab.note}")
+    files_shot(mut r, "02-dropped")
+    a.lab.left = 0
+    a.on(lib_msg(.New { kind: ALBUM, fill: false }))
+    a.on(lab_msg(LabMsg.Named))
+    a.on(lib_msg(.Source { filter: ALL, group: 0 }))
+    settle(mut r, mut a, mut pixels)
+    let album = a.lab.shelf.groups[a.lab.shelf.groups.len() - 1].id
+    let y = a.lab.line_y((a.lab.side_rows().find_index { x => x.group == album }) ?? 0)
+    Hand.drag(0, "/tmp/gr-files/third.JPG", 100.0, y)
+    run_for(mut r, mut a, mut pixels, 300)
+    files_shot(mut r, "03-over-album")
+    Hand.drag(1, "/tmp/gr-files/third.JPG", 100.0, y)
+    run_for(mut r, mut a, mut pixels, 300)
+    settle(mut r, mut a, mut pixels)
+    wrong(a.lab.group == album && a.lab.photos.len() == 1, "the album has ${a.lab.photos.len()} photos")
+    files_shot(mut r, "04-in-album")
+    a.on(lib_msg(.Source { filter: ALL, group: 0 }))
+    a.on(Msg.Dialog { open: true })
+    Hand.drag(0, "/tmp/gr-files/fourth.JPG", 700.0, 400.0)
+    run_for(mut r, mut a, mut pixels, 500)
+    files_shot(mut r, "05-over-import")
+    Hand.drag(1, "/tmp/gr-files/fourth.JPG", 700.0, 400.0)
+    run_for(mut r, mut a, mut pixels, 300)
+    settle(mut r, mut a, mut pixels)
+    wrong(!a.importing && a.lab.marked() == 1, "Import stayed open after a drop")
+    a.on(lab_msg(LabMsg.Crop))
+    run_for(mut r, mut a, mut pixels, 200)
+    Hand.drag(1, "/tmp/gr-files/shot.png", 700.0, 400.0)
+    run_for(mut r, mut a, mut pixels, 200)
+    wrong(!a.lab.bringing.on && !a.lab.drag.on, "a drop was taken while cropping")
+    a.on(lab_msg(LabMsg.Crop))
+    settle(mut r, mut a, mut pixels)
+    let n = a.lab.files.len()
+    Cam.log("files: waiting")
+    let i: u64 = 0
+    let held: u64 = 0
+    while a.lab.files.len() == n && i < 350 { 
+        run_for(mut r, mut a, mut pixels, 100)
+        i += 1
+        if a.lab.drag.on { files_shot(mut r, if a.lab.file_row().is_some() { "06-held-album" } else { "06-held" }); held += 1 }
+    }
+    settle(mut r, mut a, mut pixels)
+    files_shot(mut r, "07-real")
+    if a.lab.files.len() == n { Cam.log("skipped: no real drag came") } else { Cam.log("files: a real drag brought ${a.lab.photos[a.lab.focus].path}, seen $held times on the way") }
+    Cam.log("files: finished")
+    a.quit = true
+}

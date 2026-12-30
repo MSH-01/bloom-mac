@@ -4,6 +4,7 @@ namespace gr_transfer
 
 extern service Hand {
     fn mouse(kind: i32, x: f32, y: f32) = "lab_test_mouse"
+    fn drag(kind: i32, files: [u8], x: f32, y: f32) = "lab_test_drag"
     fn awake() -> u32 = "lab_test_awake"
     fn press(k: [u8], code: u32) = "lab_test_press"
     fn pick(item: [u8]) = "lab_test_pick"

@@ -1,0 +1,80 @@
+namespace gr_transfer
+
+priv fn wait_in(mut l: Lab) needs { Dark, std.sys.Fs } { let n: u64 = 0; while l.bringing.on && n < 2000000 { let _ = l.watch_files(true, false); n += 1 } }
+
+test "dropped photos are copied in once, keep their pairs, and never replace another" {
+    provide { std.sys.Host, Dark } {
+        let t = std.r#test.TempDir.with_prefix("gr-bring")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = t.path().clone()
+        std.sys.Fs.make_dir_all("$dir/desk/trip/deep")?
+        std.sys.Fs.make_dir_all("$dir/lib/100RICOH")?
+        for (p, t) in [("desk/A.JPG", "a"), ("desk/Pair.DNG", "raw"), ("desk/Pair.JPG", "jpeg"), ("desk/notes.txt", "n"), ("desk/trip/One two.png", "1"), ("desk/trip/deep/Ünï.heic", "2"), ("lib/100RICOH/B.JPG", "b"), ("desk/B.JPG", "b")] { std.sys.write_text("$dir/$p", t)? }
+        let l = Lab.new("$dir/lib", "$dir/state", "$dir/out")
+        l.ready = true
+        l.scan()
+        assert l.files.len() == 1
+        l.gone.insert("$dir/lib/100RICOH/B.JPG")
+        l.bring(["$dir/desk/A.JPG", "$dir/desk/Pair.DNG", "$dir/desk/Pair.JPG", "$dir/desk/notes.txt", "$dir/desk/trip", "$dir/desk/B.JPG"], 700.0, 300.0)
+        assert l.bringing.on && l.bringing.total == 6
+        wait_in(mut l)
+        assert !l.bringing.on
+        assert l.note == "Added 4 photos. 1 already here. 1 other file was left out"
+        for p in ["A.JPG", "Pair.DNG", "Pair.JPG", "One two.png", "Ünï.heic"] { assert std.sys.Fs.exists("$dir/lib/Added/$p")? }
+        assert std.sys.Fs.exists("$dir/desk/A.JPG")? // the original stays
+        assert !l.gone.contains("$dir/lib/100RICOH/B.JPG") && l.photos.len() == 5 && l.marked() == 5
+        // Again: nothing doubles.
+        l.bring(["$dir/desk/A.JPG", "$dir/desk/Pair.JPG"], 700.0, 300.0)
+        wait_in(mut l)
+        assert l.files.len() == 5
+        // Another photo with a taken name.
+        std.sys.write_text("$dir/desk/A.JPG", "different")?
+        l.bring(["$dir/desk/A.JPG"], 700.0, 300.0)
+        wait_in(mut l)
+        assert l.note == "Added 1 photo" && std.sys.Fs.read_text("$dir/lib/Added/A.JPG")? == "a" && std.sys.Fs.read_text("$dir/lib/Added/A 2.JPG")? == "different"
+        assert l.photos[l.focus].path == "$dir/lib/Added/A 2.JPG"
+        l.bring(["$dir/desk/notes.txt"], 700.0, 300.0)
+        assert !l.bringing.on && l.note == "That isn't a photo GR Transfer can open."
+        let left: u64 = 0
+        for e in std.sys.Fs.list("$dir/lib/Added")? { if e.name.starts_with(".") { left += 1 } }
+        assert left == 0
+    }
+}
+
+test "files dropped on an album go into it, and holding them there brings the library forward" {
+    provide { std.sys.Host, Dark } {
+        let t = std.r#test.TempDir.with_prefix("gr-bring")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = t.path().clone()
+        std.sys.Fs.make_dir_all("$dir/lib")?
+        std.sys.write_text("$dir/New.JPG", "x")?
+        std.sys.write_text("$dir/lib/Old.JPG", "y")?
+        let l = Lab.new("$dir/lib", "$dir/state", "$dir/out")
+        l.ready = true
+        l.win_w = 1360.0
+        l.win_h = 880.0
+        l.scan()
+        l.shelf.groups.push(Group { id: 7, kind: ALBUM, name: "Lisbon" })
+        l.shelf.groups.push(Group { id: 8, kind: SMART, name: "Clever" })
+        l.left = 2
+        l.hold(true, 900.0, 400.0)
+        assert l.left == 0 && l.file_group() == 0
+        let album = l.side_rows().find_index { r => r.group == 7 && r.filter == GROUP } ?? 0
+        let smart = l.side_rows().find_index { r => r.group == 8 && r.filter == GROUP } ?? 0
+        l.hold(true, 100.0, l.line_y(smart))
+        assert l.file_group() == 0
+        l.hold(true, 100.0, l.line_y(album))
+        assert l.file_group() == 7
+        l.veiled = true
+        assert l.file_group() == 0 // a dialog is over it
+        l.veiled = false
+        l.bring(["$dir/New.JPG"], 100.0, l.line_y(album))
+        assert l.left == 2 && l.bringing.to == 7
+        wait_in(mut l)
+        assert l.filter == GROUP && l.group == 7 && l.photos.len() == 1 && l.photos[0].name == "New"
+        l.hold(true, 900.0, 400.0)
+        assert l.file_group() == 7 // the open album takes what is dropped beside it
+        l.hold(false, 0.0, 0.0)
+        assert l.left == 2
+    }
+}
