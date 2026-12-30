@@ -73,7 +73,7 @@ fn time_main(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut pixels: Vec
 
 pub fn walk_loupe(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut pixels: Vec<u8>) needs { Cam, Dark, Hand, std.sys.Fs, ui.WindowHost } {
     std.sys.Fs.make_dir_all("/tmp/gr-loupe-shots") ?? ()
-    a.on(Msg.Tab { ix: 1 })
+    a.on(Msg.Dialog { open: false })
     a.on(lab_msg(LabMsg.MarkAll))
     a.on(lab_msg(LabMsg.Film { ix: 1 }))
     a.on(lab_msg(LabMsg.Click { at: 0, cmd: false, shift: false }))

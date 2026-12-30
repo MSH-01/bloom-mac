@@ -1,0 +1,102 @@
+namespace gr_transfer
+
+test "turning keeps the crop, the spots and the anchor on the same part of the photo" {
+    let k = Look { ratio: 3, ax: 0.2, ay: 0.7, spots: [Spot { x: 0.3, y: 0.9, ev: 1.0 }] }
+    k.set_frame(Frame { x: 0.1, y: 0.2, w: 0.5, h: 0.3 })
+    let was = k.clone()
+    k.turn(true)
+    assert k.turns == 1 && k.flip
+    // Clockwise: what was at the left is at the top, and what was at the bottom is at the left.
+    assert close_to(k.crop_x, 0.5, 0.000001) && close_to(k.crop_y, 0.1, 0.000001) && close_to(k.crop_w, 0.3, 0.000001) && close_to(k.crop_h, 0.5, 0.000001)
+    assert close_to(k.spots[0].x, 0.1, 0.000001) && close_to(k.spots[0].y, 0.3, 0.000001)
+    assert close_to(k.ax, 0.3, 0.000001) && close_to(k.ay, 0.2, 0.000001)
+    k.turn(false)
+    assert k.turns == 0 && !k.flip && close_to(k.crop_x, was.crop_x, 0.000001) && close_to(k.crop_y, was.crop_y, 0.000001) && close_to(k.spots[0].y, 0.9, 0.000001)
+    let plain = Look {}
+    for _ in 0..4 { plain.turn(true) }
+    assert plain == (Look {})
+    for _ in 0..4 { plain.turn(false) }
+    assert plain == (Look {})
+}
+
+test "a crop that fits before a turn fits after it, straightened or not" {
+    for angle in [0.0f64, 4.0, -9.0] {
+        let k = Look { angle }
+        k.set_frame((Frame { x: 0.1, y: 0.0, w: 0.9, h: 0.8 }).settled(angle, 6000.0, 4000.0))
+        for n in 1..5u64 {
+            k.turn(true)
+            let (w, h) = k.stood(6000.0, 4000.0)
+            assert (w < h) == (n % 2 == 1)
+            let f = k.frame()
+            let tight = Frame { x: f.x + 0.00001, y: f.y + 0.00001, w: f.w - 0.00002, h: f.h - 0.00002 }
+            assert tight.inside(angle, w, h)
+        }
+    }
+}
+
+test "rotating turns every selected photo, and undo turns them back" {
+    provide { std.sys.Host, Dark } {
+        let l = Lab.new("/none", "/none", "/none")
+        l.ready = true
+        for n in ["A", "B", "C"] { l.files.push("/$n.JPG"); l.facts.insert("/$n.JPG", Facts { w: 6000, h: 4000 }) }
+        l.relist()
+        l.photo_w = 6000.0
+        l.photo_h = 4000.0
+        for i in 0..3u64 { l.photos[i].marked = i < 2 }
+        l.focus = 0
+        l.zoom = true
+        l.on(LabMsg.Turn { right: true })
+        assert !l.zoom && l.photo_w == 4000.0 && l.photo_h == 6000.0 && l.tall
+        assert l.shape_of(0) < 0.7 && l.shape_of(1) < 0.7 && l.shape_of(2) > 1.4
+        assert l.aspect(l.photos[1].path) < 0.7
+        l.on(LabMsg.Turn { right: true })
+        assert l.photo_w == 6000.0 && l.photos[0].look.turns == 2 && l.shape_of(0) > 1.4
+        l.on(LabMsg.Undo)
+        assert l.photo_w == 4000.0 && l.photos[0].look.turns == 1
+        l.on(LabMsg.Undo)
+        assert l.photo_w == 6000.0 && l.photos[0].look == (Look {}) && !l.tall
+        l.on(LabMsg.Redo)
+        assert l.photo_w == 4000.0 && l.photos[1].look.turns == 1
+        // A crop in progress has its own shape to look after.
+        l.cropping = true
+        l.on(LabMsg.Turn { right: true })
+        assert l.photos[0].look.turns == 1
+    }
+}
+
+test "Import opens over the Lab, fits, and closes without anything beneath hearing it" {
+    provide { std.sys.Host } {
+        for size in [(1040.0f32, 680.0f32), (1360.0, 880.0), (2560.0, 1410.0)] {
+            for phase in [Phase.Idle, Phase.Failed, Phase.Pairing, Phase.Ready] {
+                let d = whole()?
+                d.app.importing = true
+                d.app.phase = phase
+                d.app.model = "RICOH GR IV HDF"
+                d.app.error = "The camera didn't turn on its Wi-Fi. Close any menu on it and try again."
+                if phase == .Ready {
+                    for i in 0..9u64 { d.app.shots.push(Shot { base: "R000000$i", storage: "in", dir: "100RICOH", jpg: "R000000$i.JPG", raw: "R000000$i.DNG", selected: i < 2 }); d.app.thumbs.push(Thumb { path: "", image: ui.ImageId.none(), shape: if i % 2 == 0 { 1.5 } else { 0.67 } }) }
+                }
+                let sh = ui.FakeShell {}
+                let w = ui.Scene.open<Msg>(8192, size.0, size.1)
+                w.step_with(d, mut sh, ui.OutlineText {}, look)
+                let panel = ui.key("window").child("import").child("mid").child("panel")
+                let p = spot(w, panel)
+                assert p.x >= 20.0 && p.y >= 20.0 && right_edge(p) <= size.0 - 20.0 && bottom(p) <= size.1 - 20.0
+                let act = panel.child("act")
+                assert right_edge(spot(w, act.child("Close"))) <= right_edge(p) && spot(w, act.child("Close")).y > p.y
+                if phase == .Ready {
+                    assert right_edge(spot(w, act.child("go"))) <= right_edge(p) - 10.0 && right_edge(spot(w, act.child("format"))) < spot(w, act.child("Close")).x
+                    w.input_with(mut d, .Key { key: .Enter }, look, note)
+                    assert d.asked.len() == 1 && d.asked[0] is .Import
+                    d.asked.clear()
+                }
+                w.input_with(mut d, .Key { key: .Char { ch: 'g' } }, look, note)
+                w.input_with(mut d, .Down { x: 30.0, y: size.1 - 8.0 }, look, note)
+                w.input_with(mut d, .Up { x: 30.0, y: size.1 - 8.0 }, look, note)
+                assert d.asked.is_empty()
+                w.input_with(mut d, .Key { key: .Escape }, look, note)
+                assert d.asked.len() == 1 && d.asked[0] is .Dialog { open: false }
+            }
+        }
+    }
+}

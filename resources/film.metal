@@ -19,24 +19,32 @@ static float curve(constant float *p, int table, int layer, float x, float x0, f
     return mix(c[i], c[i + 1], t - float(i));
 }
 
-struct Place { float2 centre, first; float2 turn; float outside; }; // turn = (cos, sin); first = canvas position of pixel (0,0)
+struct Place { float2 centre, first; float2 turn; float outside; int quarters; }; // turn = (cos, sin); first = canvas position of pixel (0,0)
 
 static float4 cubic(float t) { // Catmull-Rom weights
     float t2 = t * t, t3 = t2 * t;
     return float4(-0.5f * t3 + t2 - 0.5f * t, 1.5f * t3 - 2.5f * t2 + 1.0f, -1.5f * t3 + 2.0f * t2 + 0.5f * t, 0.5f * t3 - 0.5f * t2);
 }
 
+// Where a pixel of the photo stood upright is in the file, after so many quarter turns clockwise. `top` is the upright photo's last pixel.
+static uint2 filed(int2 p, int quarters, int2 top) {
+    p = clamp(p, int2(0), top);
+    return uint2(quarters == 1 ? int2(p.y, top.x - p.x) : quarters == 2 ? top - p : quarters == 3 ? int2(top.y - p.y, p.x) : p);
+}
+
 // 0. Lay the photo in the frame: straightened about its centre, then cropped. Beyond the photo, edge pixels repeat.
 kernel void place(texture2d<float, access::read> src [[texture(0)]], texture2d<float, access::write> dst [[texture(1)]],
                   constant Place &m [[buffer(0)]], uint2 g [[thread_position_in_grid]]) {
-    float2 size = float2(src.get_width(), src.get_height()), d = m.first + float2(g) + 0.5f - m.centre;
+    float2 size = float2(src.get_width(), src.get_height());
+    if (m.quarters % 2) size = size.yx;
+    float2 d = m.first + float2(g) + 0.5f - m.centre;
     float2 q = m.centre + float2(m.turn.x * d.x - m.turn.y * d.y, m.turn.y * d.x + m.turn.x * d.y);
     if (m.outside > 0.5f && (any(q < 0.0f) || any(q >= size))) { dst.write(float4(0, 0, 0, 1), g); return; }
     int2 top = int2(size) - 1;
-    if (m.turn.y == 0.0f) { dst.write(float4(src.read(uint2(clamp(int2(floor(q)), int2(0), top))).rgb, 1.0f), g); return; }
+    if (m.turn.y == 0.0f) { dst.write(float4(src.read(filed(int2(floor(q)), m.quarters, top)).rgb, 1.0f), g); return; }
     float2 at = q - 0.5f; int2 i = int2(floor(at)); float4 wx = cubic(at.x - i.x), wy = cubic(at.y - i.y);
     float3 sum = 0.0f;
-    for (int y = 0; y < 4; y++) for (int x = 0; x < 4; x++) sum += wx[x] * wy[y] * src.read(uint2(clamp(i + int2(x - 1, y - 1), int2(0), top))).rgb;
+    for (int y = 0; y < 4; y++) for (int x = 0; x < 4; x++) sum += wx[x] * wy[y] * src.read(filed(i + int2(x - 1, y - 1), m.quarters, top)).rgb;
     dst.write(float4(max(sum, 0.0f), 1.0f), g);
 }
 

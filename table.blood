@@ -50,8 +50,9 @@ pub fn Lab.at_table(l: Lab) -> bool { l.table_open && !l.grid && !l.full && !l.c
 /// Width over height of a photo as it is cropped now.
 fn Lab.aspect(l: Lab, path: str) -> f64 {
     let f = if l.looks.get_view(path) is .Some(k) { k.frame() } else { Frame {} }
+    let flat = if l.looks.get_view(path) is .Some(k) { k.turns % 2 == 0 } else { true }
     let own = 1.5
-    if l.facts.get_view(path) is .Some(d) { if d.w > 0 && d.h > 0 { own = d.w.to_f64() / d.h.to_f64() } }
+    if l.facts.get_view(path) is .Some(d) { if d.w > 0 && d.h > 0 { own = if flat { d.w.to_f64() / d.h.to_f64() } else { d.h.to_f64() / d.w.to_f64() } } }
     std.f64.clamp(own * f.w / std.f64.max(f.h, 0.01), 0.05, 20.0)
 }
 fn Lab.area(l: Lab, p: Lay) -> Area { Area { x: p.x, y: p.y, w: p.w, h: p.w / l.aspect(p.path) } }
@@ -514,9 +515,10 @@ fn Lab.export_table(mut l: Lab) {
         let a = l.area(p)
         all.push(a)
         lays.push(p.clone())
-        let own = if l.facts.get_view(p.path) is .Some(f) { if f.w > 0 { f.w.to_f64() } else { 6000.0 } } else { 6000.0 }
-        let part = if l.looks.get_view(p.path) is .Some(k) { k.frame().w } else { 1.0 }
-        finest = std.f64.max(finest, own * part / a.w)
+        let k = l.looks.lookup(p.path) ?? Look {}
+        let own = 6000.0
+        if l.facts.get_view(p.path) is .Some(f) { if f.w > 0 && f.h > 0 { own = k.stood(f.w.to_f64(), f.h.to_f64()).0 } }
+        finest = std.f64.max(finest, own * k.crop_w / a.w)
     }
     let a = around(all) ?? return
     let edge = std.f64.max(a.w, a.h) * 0.03

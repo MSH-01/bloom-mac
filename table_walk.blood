@@ -25,7 +25,7 @@ fn Lab.lay_count(l: Lab) -> u64 { if l.table_group() is .Some(g) { l.shelf.group
 
 pub fn walk_table(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut pixels: Vec<u8>) needs { Cam, Dark, Hand, std.sys.Fs, ui.WindowHost } {
     std.sys.Fs.make_dir_all("/tmp/gr-table-shots") ?? ()
-    a.on(Msg.Tab { ix: 1 })
+    a.on(Msg.Dialog { open: false })
     run_for(mut r, mut a, mut pixels, 1200)
     settle(mut r, mut a, mut pixels)
     // Different looks and crops, so the photos aren't all one shape.

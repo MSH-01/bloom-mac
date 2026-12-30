@@ -29,7 +29,7 @@ fn Lab.map_foot(l: Lab, off: f32) -> (f32, f32) {
 
 pub fn walk_nav(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut pixels: Vec<u8>) needs { Cam, Dark, Hand, std.sys.Fs, ui.WindowHost } {
     std.sys.Fs.make_dir_all("/tmp/gr-nav-shots") ?? ()
-    a.on(Msg.Tab { ix: 1 })
+    a.on(Msg.Dialog { open: false })
     run_for(mut r, mut a, mut pixels, 1200)
     settle(mut r, mut a, mut pixels)
     for id in a.lab.icons { wrong(!id.is_none(), "an icon is missing") }

@@ -1,0 +1,82 @@
+/// GR_LABTEST=window turns photos, pulls the edges, opens Import and fills the screen, with real clicks, on the shelf's roll.
+/// Pictures go to /tmp/gr-window-shots. It stays in full screen for a while, for a picture of the screen from outside.
+namespace gr_transfer
+
+fn window_shot(mut r: ui.app.Runner<ui.app.Main, Msg>, name: str) needs { ui.WindowHost } { let _ = r.with_window(ui.app.MAIN, |mut sh| { let _ = sh.screenshot("/tmp/gr-window-shots/$name.png") }) }
+
+fn haul(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut pixels: Vec<u8>, x: f32, y: f32, dx: f32, dy: f32) needs { Cam, Dark, Hand, std.sys.Fs, ui.WindowHost } {
+    Hand.mouse(0, x, y)
+    run_for(mut r, mut a, mut pixels, 60)
+    wrong(a.lab.pointed != .None, "the pointer over an edge is no arrow")
+    Hand.mouse(2, x, y)
+    run_for(mut r, mut a, mut pixels, 40)
+    for i in 1..11u64 { let k = i.to_f64().to_f32() / 10.0; Hand.mouse(3, x + dx * k, y + dy * k); run_for(mut r, mut a, mut pixels, 25) }
+    Hand.mouse(4, x + dx, y + dy)
+    settle(mut r, mut a, mut pixels)
+    Hand.mouse(0, 700.0, 300.0)
+    run_for(mut r, mut a, mut pixels, 60)
+    wrong(a.lab.pointed == .None, "the pointer kept its arrows")
+}
+
+pub fn walk_window(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut pixels: Vec<u8>) needs { Cam, Dark, Hand, std.sys.Fs, ui.WindowHost } {
+    std.sys.Fs.make_dir_all("/tmp/gr-window-shots") ?? ()
+    a.on(Msg.Dialog { open: false })
+    settle(mut r, mut a, mut pixels)
+    window_shot(mut r, "01-start")
+    Hand.press("]", 30)
+    settle(mut r, mut a, mut pixels)
+    wrong(a.lab.photos[0].look.turns == 1, "] turned nothing")
+    window_shot(mut r, "02-right")
+    a.on(lab_msg(LabMsg.Zoom))
+    settle(mut r, mut a, mut pixels)
+    window_shot(mut r, "03-right-zoomed")
+    a.on(lab_msg(LabMsg.Zoom))
+    a.on(lab_msg(LabMsg.Film { ix: 1 }))
+    Hand.press("]", 30)
+    settle(mut r, mut a, mut pixels)
+    window_shot(mut r, "04-half")
+    Hand.press("]", 30)
+    settle(mut r, mut a, mut pixels)
+    window_shot(mut r, "05-left")
+    a.on(lab_msg(LabMsg.Crop))
+    a.on(lab_msg(LabMsg.CropRatio { ix: 3 }))
+    a.on(lab_msg(LabMsg.CropAngle { value: 5.0 }))
+    settle(mut r, mut a, mut pixels)
+    window_shot(mut r, "06-crop")
+    a.on(lab_msg(LabMsg.Crop))
+    settle(mut r, mut a, mut pixels)
+    a.on(lab_msg(LabMsg.ExportGo))
+    settle(mut r, mut a, mut pixels)
+    a.on(lab_msg(LabMsg.Undo))
+    a.on(lab_msg(LabMsg.Undo))
+    for tab in 0..4u64 {
+        a.on(lib_msg(.Side { ix: tab }))
+        let x = a.lab.edge_at(.Side) ?? 0.0
+        haul(mut r, mut a, mut pixels, x, 400.0, if tab % 2 == 0 { 150.0 } else { -300.0 }, 0.0)
+        wrong(a.lab.side_w() == (if tab % 2 == 0 { std.num.min(x + 150.0, PANEL_MOST) } else { PANEL_LEAST }), "the panel is ${a.lab.side_w()} wide after a pull")
+        window_shot(mut r, "07-tab$tab-a")
+        a.lab.panel_w = if tab % 2 == 0 { PANEL_LEAST } else { PANEL_MOST }
+        settle(mut r, mut a, mut pixels)
+        window_shot(mut r, "07-tab$tab-b")
+    }
+    a.lab.pull(.Side, .Usual, 0.0)
+    let y = a.lab.edge_at(.Strip) ?? 0.0
+    haul(mut r, mut a, mut pixels, 700.0, y, 0.0, -90.0)
+    wrong(std.f32.abs((a.lab.edge_at(.Strip) ?? 0.0) - (y - 90.0)) < 2.0, "the strip's edge did not follow")
+    window_shot(mut r, "08-strip")
+    a.on(Msg.Dialog { open: true })
+    run_for(mut r, mut a, mut pixels, 600)
+    window_shot(mut r, "09-import")
+    a.on(Msg.Dialog { open: false })
+    Cam.test_full()
+    run_for(mut r, mut a, mut pixels, 2500)
+    wrong(a.lab.screen, "the window doesn't know it fills the screen")
+    window_shot(mut r, "10-full")
+    Cam.log("window: full screen")
+    run_for(mut r, mut a, mut pixels, 9000)
+    Cam.test_full()
+    run_for(mut r, mut a, mut pixels, 2500)
+    wrong(!a.lab.screen, "the window thinks it still fills the screen")
+    Cam.log("window: finished")
+    a.quit = true
+}

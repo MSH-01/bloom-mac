@@ -10,7 +10,7 @@ test "every button on the toolbar names itself under the pointer, inside the win
             let left = ui.key("root").child("toolbar").child("left")
             let right = ui.key("root").child("toolbar").child("right")
             let all: Vec<ui.Id> = []
-            for n in ["New project", "New album", "New light table", "Favourite", "Keywords", "Auto-stack", "Remove"] { all.push(left.child(n)) }
+            for n in ["Import", "Rotate left", "Rotate right", "New project", "New album", "New light table", "Favourite", "Keywords", "Auto-stack", "Remove"] { all.push(left.child(n)) }
             for n in ["Compare", "Crop", "Original", "Loupe", "Zoom"] { all.push(right.child("tools").child("r").child(n)) }
             for n in ["Browser", "Split View", "Viewer", "Labels", "Inspector"] { all.push(right.child(n)) }
             for id in all {

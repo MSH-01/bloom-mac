@@ -400,7 +400,8 @@ pub fn Lab.loupe_pump(mut l: Lab, mut sh: ui.Window, mut pixels: Vec<u8>) -> boo
     }
     if l.loupe_spot() is .Some(s) {
         if l.photos[s.at].path != l.loupe.path {
-            let (w, h) = photo_size(l.photos[s.at].path)
+            let (fw, fh) = photo_size(l.photos[s.at].path)
+            let (w, h) = l.photos[s.at].look.stood(fw, fh)
             l.loupe_look_at(s, w, h)
             // The proportions are known now, so place the spot again.
             if l.loupe_spot() is .Some(exact) { l.loupe_look_at(exact, w, h) }

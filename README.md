@@ -14,6 +14,7 @@ Written in [Blood](https://blood-lang.org), with Objective-C for macOS services 
                              # GR_LABTEST=loupe walks the Loupe over /tmp/gr-loupe-roll, saves /tmp/gr-loupe-shots and logs timings
                              # GR_LABTEST=shortcuts does the same for the ? panel, with /tmp/gr-keys-roll and /tmp/gr-keys-shots
                              # tools/shelf_roll.py PHOTOS..., then GR_LABTEST=shelf, works the library with clicks, drags and typing
+                             # GR_LABTEST=window, on the same roll, turns photos, pulls the edges, opens Import and fills the screen
 
 ## Film Lab
 
@@ -37,12 +38,16 @@ Contact sheets put the selected photos, earliest first, on strips of six, up to 
 Each format gets its own strips. They are saved in "Contact sheets" inside the export folder. A photo that can't be opened
 leaves its frame black and is counted in the status bar.
 
+Import is a dialog over the photos (Command-I, or by itself when the camera is plugged in). It closes once everything is copied and
+shows what came in; put away earlier, it goes on copying.
+
 The window (after Apple's Aperture): one toolbar of pictures, whose names appear under the pointer. Coloured icons on the left make
 projects, albums and light tables (from the selected photos, if there are several) and file or rate what is selected. The joined strip
 holds the tools for the photo, or for arranging a light table. The icons on the right choose Browser (small pictures), Split View (the
 photo over its filmstrip) or Viewer (the photo alone), and show or hide labels and the inspector, whose tabs are Library, Films, Adjust
 and Info. The bar above the small pictures sorts, filters, searches and sizes them. While a photo is dragged, the Library tab comes
-forward by itself.
+forward by itself. Pull the panel's right edge, or the top of the bar over the filmstrip, to resize them; a double-click on either edge
+brings back the usual size. The Rotate buttons, or [ and ], turn the selected photos a quarter, crop and all; the files stay as they are.
 
 Library:
 

@@ -27,7 +27,7 @@ fn wrong(ok: bool, what: str) needs { Cam } { if !ok { Cam.log("failed: $what") 
 
 pub fn walk_shelf(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut pixels: Vec<u8>) needs { Cam, Dark, Hand, std.sys.Fs, ui.WindowHost } {
     std.sys.Fs.make_dir_all("/tmp/gr-shelf-shots") ?? ()
-    a.on(Msg.Tab { ix: 1 })
+    a.on(Msg.Dialog { open: false })
     run_for(mut r, mut a, mut pixels, 1200)
     settle(mut r, mut a, mut pixels)
     let n = a.lab.photos.len()
@@ -45,7 +45,7 @@ pub fn walk_shelf(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut pixels
     for y in [12.0f32, 38.0] {
         if !front { break }
         let was = a.lab.photos[a.lab.focus].fav
-        Hand.mouse(1, 381.0, y)
+        Hand.mouse(1, a.lab.lights() + TOOL_W * 4.0 + 30.0 + 5.0, y) // past Import, the three that make something, and two dotted lines
         run_for(mut r, mut a, mut pixels, 250)
         wrong(a.lab.photos[a.lab.focus].fav != was, "the Favourite button is dead at $y")
     }

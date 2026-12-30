@@ -31,7 +31,7 @@ pub fn shortcut_columns() -> Vec<Vec<ShortcutGroup>> {
         plain("Browser", "G", .Char { ch: 'g' }), plain("Next view", "V", .Char { ch: 'v' }), plain("Inspector", "I", .Char { ch: 'i' }), plain("Labels", "D", .Char { ch: 'd' }), plain("Compare", "O", .Char { ch: 'o' }), plain("Selected together", "S", .Char { ch: 's' })
         plain("Original", "B", .Char { ch: 'b' }), plain("Actual size", "Z", .Char { ch: 'z' }), plain("Full view", "F", .Char { ch: 'f' })
     ]
-    let edit: Vec<Shortcut> = [plain("Crop", "C", .Char { ch: 'c' }), cmd("Undo", "⌘ Z", .Char { ch: 'z' }), shifted("Redo", "⇧ ⌘ Z", .Char { ch: 'z' }, true), cmd("Export", "⌘ E", .Char { ch: 'e' })]
+    let edit: Vec<Shortcut> = [plain("Crop", "C", .Char { ch: 'c' }), plain("Rotate left", "[", .Char { ch: '[' }), plain("Rotate right", "]", .Char { ch: ']' }), cmd("Undo", "⌘ Z", .Char { ch: 'z' }), shifted("Redo", "⇧ ⌘ Z", .Char { ch: 'z' }, true), cmd("Export", "⌘ E", .Char { ch: 'e' })]
     let loupe: Vec<Shortcut> = [
         plain("Loupe", "`", .Char { ch: '`' }), plain("Zoom in", "+", .Char { ch: '+' }), plain("Zoom out", "−", .Char { ch: '-' })
         plain("Larger lens", "]", .Char { ch: ']' }), plain("Smaller lens", "[", .Char { ch: '[' })
@@ -40,7 +40,7 @@ pub fn shortcut_columns() -> Vec<Vec<ShortcutGroup>> {
         plain("Move a little", "← → ↑ ↓", .Left), shifted("Move more", "⇧ →", .Right, false), plain("Put back", "⌫", .Backspace), plain("Show all", "F", .Char { ch: 'f' })
     ]
     let app: Vec<Shortcut> = [
-        cmd("Import", "⌘ 1", .Char { ch: '1' }), cmd("Film Lab", "⌘ 2", .Char { ch: '2' }), plain("Close or cancel", "esc", .Escape)
+        cmd("Import", "⌘ I", .Char { ch: 'i' }), plain("Close or cancel", "esc", .Escape)
         plain("Keyboard shortcuts", "?", .Char { ch: '?' }), Shortcut { name: "Quit", sign: "⌘ Q", key: .None }
     ]
     [
@@ -105,14 +105,14 @@ fn help_key(mut v: ui.View<Msg>) {
 /// GR_LABTEST=shortcuts opens the panel over the Lab, the grid and Import at two sizes, and saves pictures in /tmp/gr-keys-shots.
 pub fn walk_shortcuts(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut pixels: Vec<u8>) needs { Cam, Dark, Hand, std.sys.Fs, ui.WindowHost } {
     std.sys.Fs.make_dir_all("/tmp/gr-keys-shots") ?? ()
-    a.on(Msg.Tab { ix: 1 })
+    a.on(Msg.Dialog { open: false })
     run_for(mut r, mut a, mut pixels, 2500)
     for size in [("normal", 1360u32, 880u32), ("small", 1040u32, 680u32)] {
         Cam.test_resize(size.1, size.2)
         run_for(mut r, mut a, mut pixels, 800)
         for place in ["lab", "grid", "import"] {
             if place == "grid" { a.on(lab_msg(LabMsg.Grid)) }
-            if place == "import" { a.on(lab_msg(LabMsg.Grid)); a.on(Msg.Tab { ix: 0 }) }
+            if place == "import" { a.on(lab_msg(LabMsg.Grid)); a.on(Msg.Dialog { open: true }) }
             run_for(mut r, mut a, mut pixels, 500)
             Hand.press("?", 44)
             run_for(mut r, mut a, mut pixels, 700)
@@ -128,7 +128,7 @@ pub fn walk_shortcuts(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut pi
             if a.help { Cam.log("failed: the shortcuts did not close over $place") }
             if place == "lab" { keys_shot(mut r, "${size.0}-closed") }
         }
-        a.on(Msg.Tab { ix: 1 })
+        a.on(Msg.Dialog { open: false })
         a.on(loupe_msg(.Toggle))
         run_for(mut r, mut a, mut pixels, 900)
         Hand.press("?", 44)

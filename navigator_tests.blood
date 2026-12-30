@@ -172,9 +172,11 @@ test "the Favourite button answers near its edges, off and on" {
                 let sh = ui.FakeShell {}
                 let w = ui.Scene.open<Msg>(8192, 1360.0, 880.0)
                 w.step_with(d, mut sh, ui.OutlineText {}, show)
-                w.input_with(mut d, .Move { x: 381.0, y }, show, hear)
-                w.input_with(mut d, .Down { x: 381.0, y }, show, hear)
-                w.input_with(mut d, .Up { x: 381.0, y }, show, hear)
+                let r = spot(w, ui.key("root").child("toolbar").child("left").child("Favourite"))
+                let x = r.x + 5.0
+                w.input_with(mut d, .Move { x, y }, show, hear)
+                w.input_with(mut d, .Down { x, y }, show, hear)
+                w.input_with(mut d, .Up { x, y }, show, hear)
                 let hits = 0u64
                 for m in d.asked { if m is .Lab { m: .Favourite } { hits += 1 } }
                 assert hits == 1

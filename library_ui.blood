@@ -192,6 +192,7 @@ fn draw_marks(l: Lab, mut v: ui.View<Msg>, i: u64, w: f32, h: f32) {
         bare.crop_w = 1.0
         bare.crop_h = 1.0
         bare.angle = 0.0
+        bare.turns = 0
         bare.ratio = 0
         bare.flip = false
         let marks: Vec<str> = []
@@ -672,6 +673,10 @@ fn library_keys(l: Lab, mut v: ui.View<Msg>) {
         v.key(.Char { ch: '-' }, ui.Mods {}, lib_msg(.StarBy { by: -1 }))
     }
     v.key(.Char { ch: '/' }, ui.Mods {}, lab_msg(LabMsg.Favourite))
+    if !l.loupe.open { // there they size the lens
+        v.key(.Char { ch: '[' }, ui.Mods {}, lab_msg(LabMsg.Turn { right: false }))
+        v.key(.Char { ch: ']' }, ui.Mods {}, lab_msg(LabMsg.Turn { right: true }))
+    }
     v.key(.Char { ch: 'k' }, ui.Mods {}, lib_msg(.Hud { ix: HUD_WORDS }))
     v.key(.Char { ch: 'k' }, ui.Mods { cmd: true }, lib_msg(.Stack))
     v.key(.Char { ch: 'k' }, ui.Mods { cmd: true, shift: true }, lib_msg(.Unstack))

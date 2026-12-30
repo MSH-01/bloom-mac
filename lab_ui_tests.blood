@@ -158,8 +158,8 @@ priv fn assert_fits(w: ui.Scene<Msg>, vw: f32, vh: f32, exporting: bool) {
     assert near_enough(bar.w, vw) && near_enough(right_edge(strip), vw) && near_enough(right_edge(status), vw) && near_enough(strip.x, PANEL_W + 1.0) && near_enough(status.x, strip.x)
     assert near_enough(bottom(strip), vh) && bottom(status) <= strip.y + 1.0
     let go = spot(w, root.child("toolbar").child("right").child("go"))
-    let tabs = spot(w, root.child("toolbar").child("left").child("tab"))
-    assert right_edge(go) <= vw && right_edge(tabs) <= go.x
+    let tabs = spot(w, root.child("toolbar").child("left"))
+    assert right_edge(go) <= vw && tabs.x >= 0.0 && right_edge(tabs) <= go.x
     if exporting {
         let title = spot(w, root.child("toolbar").child("middle"))
         assert right_edge(tabs) <= title.x && right_edge(title) <= go.x

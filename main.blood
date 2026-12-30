@@ -3,6 +3,8 @@ namespace gr_transfer
 
 extern service Cam {
     fn init() = "gr_init"
+    fn full_screen() -> i32 = "gr_full_screen"
+    fn test_full() = "gr_test_full"
     fn is_fake() -> i32 = "gr_is_fake"
     fn is_autotest() -> i32 = "gr_is_autotest"
     fn menu() = "gr_menu"
@@ -46,7 +48,7 @@ pub enum Phase { Idle, Pairing, StartingWifi, JoiningWifi, Reading, Ready, Leavi
 pub enum Msg {
     Tick, Connect, Disconnect, Toggle { at: u64 }, SelectNew, SelectNone
     PickFormat { ix: u64 }, Import, Cancel, Reveal, PrevPage, NextPage
-    Quit, Tab { ix: u64 }, Lab { m: LabMsg }, LabTick, RevealLab, DevelopFresh, Settle, IntoMenu, Help, NameLook { text: str }, Resize { w: f32, h: f32, scale: f32 }
+    Quit, Dialog { open: bool }, Lab { m: LabMsg }, LabTick, RevealLab, DevelopFresh, Settle, IntoMenu, Help, NameLook { text: str }, Resize { w: f32, h: f32, scale: f32 }
 }
 
 @derive(Copy, Eq)
@@ -87,7 +89,7 @@ pub struct App {
     problem: str = "" // shown until the next import or connection
     leaving: bool = false
     quit: bool = false
-    in_lab: bool = false
+    importing: bool = false // the Import dialog is up
     help: bool = false // the keyboard shortcuts are up
     fresh: Vec<str> = [] // copied in the last import, to open in the Film Lab
     into: u64 = 0 // the project imports go into
@@ -312,6 +314,11 @@ fn App.finish_jobs(mut a: App) needs { Cam, Dark, std.sys.Fs } {
     }
     a.jobs.clear()
     Cam.log("${a.note}${a.problem}")
+    // The dialog has done its work: what came in is shown. If it was put away meanwhile, nothing jumps.
+    if failed > 0 { a.on(Msg.Dialog { open: true }) }
+    else if a.importing && !a.fresh.is_empty() { a.on(Msg.DevelopFresh) }
+    else { a.lab.open() }
+    if failed == 0 { a.lab.note = a.note.clone() }
 }
 
 fn App.start_import(mut a: App) needs { Cam, std.sys.Fs } {
@@ -331,12 +338,15 @@ fn App.start_import(mut a: App) needs { Cam, std.sys.Fs } {
 }
 
 /// Plugging the camera in opens it straight away; unplugging returns to the start.
-fn App.step_usb(mut a: App) needs { Cam } {
+fn App.step_usb(mut a: App) needs { Cam, Dark, std.sys.Fs } {
     let st = Cam.usb_state()
     if a.usb && st != 2 {
         let copying = a.active_jobs() > 0
         a.reset()
         a.phase = .Idle
+        // Nothing more to pick from, unless there is something to say.
+        a.importing = copying
+        a.lab.loupe.covered = a.help || copying
         if copying { a.fail("The camera was unplugged before the copy finished. Plug it back in and import again.") }
         a.usb = false // only now: fail() leaves Wi-Fi alone for a cable
         Cam.use_usb(0)
@@ -351,6 +361,7 @@ fn App.step_usb(mut a: App) needs { Cam } {
         Cam.use_usb(1)
         a.model = cam_text(0)
         a.phase = .Reading
+        if !a.lab.cropping && !a.lab.exporting { a.on(Msg.Dialog { open: true }) }
     }
 }
 
@@ -403,8 +414,13 @@ fn App.clear_wifi_previews(a: App) needs { std.sys.Fs } {
 
 fn App.on(mut a: App, msg: Msg) needs { Cam, Dark, std.sys.Fs } {
     match msg {
-        .Help => { a.help = !a.help; a.lab.loupe.covered = a.help }
-        .Tab { ix } => { a.in_lab = ix == 1; if a.in_lab { a.lab.open() } else { a.lab.save() } }
+        .Help => { a.help = !a.help; a.lab.loupe.covered = a.help || a.importing }
+        .Dialog { open } => {
+            if open && a.lab.naming { a.lab.on(LabMsg.Named) }
+            a.importing = open
+            a.lab.loupe.covered = a.help || open
+            if open { a.lab.save() } else { a.lab.open() }
+        }
         .Lab { m } => a.lab.on(m)
         .NameLook { text } => a.lab.typed(text)
         .LabTick => a.lab.loupe.tick()
@@ -420,11 +436,13 @@ fn App.on(mut a: App, msg: Msg) needs { Cam, Dark, std.sys.Fs } {
             a.problem = "Quitting once $left more are $what. Quit again to stop now."
             a.lab.note = a.problem.clone()
         }
-        .Resize { w, h, scale } => a.lab.resize(w, h, scale)
-        .DevelopFresh => { a.in_lab = true; a.lab.open(); a.lab.show_all(); a.lab.pick(a.fresh) }
+        .Resize { w, h, scale } => { a.lab.screen = Cam.full_screen() == 1; a.lab.resize(w, h, scale) }
+        .DevelopFresh => { a.on(Msg.Dialog { open: false }); a.lab.show_all(); a.lab.pick(a.fresh) }
         .RevealLab => { let dir = a.lab.out.clone(); std.sys.Fs.make_dir_all(dir) ?? (); Cam.reveal(dir) }
         .Tick => { a.ticks += 1; a.lab.autosave(); if !a.fake { a.step_usb() }; a.step_connection() }
         .Connect => {
+            a.importing = true
+            a.lab.loupe.covered = true
             a.reset()
             a.clear_wifi_previews()
             if a.fake { a.model = "RICOH GR (simulated)"; a.phase = .Reading } else { Cam.ble_start(); a.phase = .Pairing }
@@ -457,7 +475,6 @@ fn type_style(size: f32, face: u8, color: u32) -> ui.Style {
 }
 
 fn draw_welcome(a: App, mut v: ui.View<Msg>) {
-    let bg = fill(mut v, VIEWER)
     let title = text_style(mut v, 19.0, ui.FACE_SEMIBOLD, TEXT)
     let body = text_style(mut v, 12.5, ui.FACE_REGULAR, SOFT)
     let quiet = text_style(mut v, 11.5, ui.FACE_REGULAR, FAINT)
@@ -477,7 +494,7 @@ fn draw_welcome(a: App, mut v: ui.View<Msg>) {
         .Idle => "Use a USB-C cable and turn the camera on. Your photos appear here."
         _ => "This takes a few seconds."
     }
-    v.col("welcome", ui.Box { h: .Fill, gap: 8.0, align: .Center, justify: .Center, style: bg }) { mut v =>
+    v.col("welcome", ui.Box { h: .Fill, gap: 8.0, align: .Center, justify: .Center }) { mut v =>
         if busy { ui.kit.spinner(mut v, "spin", 30.0, rgb(0xb0b0b0)) }
         else { v.system_symbol("cam", if a.phase == .Failed { "exclamationmark.triangle" } else { "camera" }, 72.0, 52.0, 0u8, .Color { color: rgb(0x6a6a6a) }) }
         v.spacer("s0", .Fill, .Fixed(6.0))
@@ -512,7 +529,7 @@ fn draw_tile(a: App, mut v: ui.View<Msg>, i: u64, long: f32, high: f32) {
     }
 }
 
-fn draw_library(a: App, mut v: ui.View<Msg>) {
+fn draw_library(a: App, mut v: ui.View<Msg>, wide: f32) {
     let bg = fill(mut v, VIEWER)
     let foot = sloped(mut v, 0x434343, 0x303030)
     let dim = text_style(mut v, 11.0, ui.FACE_REGULAR, SOFT)
@@ -521,8 +538,8 @@ fn draw_library(a: App, mut v: ui.View<Msg>) {
     let active = a.active_jobs()
     v.scroll("grid", ui.Box { h: .Fill, pad: ui.Insets.xy(20.0, 18.0), style: bg }) { mut v =>
         let gap: f32 = 14.0
-        let room = v.vp().w - 40.0
-        let cols = std.num.max(((room + gap) / (200.0f32 + gap)).to_f64().to_u64(), 2)
+        let room = wide - 40.0
+        let cols = std.num.max(((room + gap) / (176.0f32 + gap)).to_f64().to_u64(), 2)
         let w = (room - gap * (cols - 1).to_f64().to_f32()) / cols.to_f64().to_f32()
         v.col("rows", ui.Box { gap: 14.0 }) { mut v =>
             if total == 0 { v.text("none", "No photos on this camera.", dim) }
@@ -537,7 +554,7 @@ fn draw_library(a: App, mut v: ui.View<Msg>) {
         }
     }
     hairline_h(mut v, "foot line")
-    v.row("foot", ui.Box { h: .Fixed(40.0), gap: 8.0, align: .Center, pad: ui.Insets.xy(14.0, 0.0), style: foot }) { mut v =>
+    v.row("foot", ui.Box { h: .Fixed(38.0), gap: 8.0, align: .Center, pad: ui.Insets.xy(14.0, 0.0), style: foot }) { mut v =>
         if active > 0 {
             let all = a.jobs.len()
             let done = all - active
@@ -560,39 +577,72 @@ fn draw_library(a: App, mut v: ui.View<Msg>) {
                 v.text_box("page", "$here of $pages", .Hug, .Hug, dim)
                 small_button(mut v, "Older", here == pages, Msg.NextPage)
             }
-            if !a.fresh.is_empty() && a.problem.is_empty() { small_button(mut v, "Open in Film Lab", false, Msg.DevelopFresh) }
-            v.text_box("into", "Into", .Hug, .Hug, dim)
-            small_button(mut v, ui.tokens.fit(a.lab.project_name(a.into), 23, .Right), false, Msg.IntoMenu)
-            v.text_box("copy", "Copy", .Hug, .Hug, dim)
-            choices(mut v, "format", ["RAW + JPEG", "JPEG", "RAW"], match a.format { .Both => 0u64, .Jpeg => 1u64, .Raw => 2u64 }, 252.0, |ix| Msg.PickFormat { ix })
+        }
+    }
+}
+
+/// Import, over whatever was on screen: the camera's photos, what to copy and where to. Esc puts it away; copying goes on.
+fn draw_import(a: App, mut v: ui.View<Msg>) {
+    let ready = a.phase == .Ready
+    let picked = a.selected()
+    let active = a.active_jobs() > 0
+    let guard = v.style(ui.Style { overlay: true })
+    let shade = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x000000, 0.42)), fade_enter: true })
+    let panel = v.style(ui.Style {
+        overlay: true, radius: 10.0, bg: .Some(rgb(PANEL)), border_w: 1.0, border: .Some(rgb(0x5a5a5a)), clip_children: true
+        shadow_blur: 44.0, shadow_dy: 14.0, shadow_alpha: 0.6, fade_enter: true
+    })
+    let bar = sloped(mut v, 0x4a4a4a, 0x363636)
+    let title = text_style(mut v, 13.0, ui.FACE_SEMIBOLD, WHITE)
+    let dim = text_style(mut v, 11.0, ui.FACE_REGULAR, SOFT)
+    let w = if ready { std.num.min(v.vp().w - 80.0, 1080.0f32) } else { 540.0f32 }
+    let h = if ready { std.num.min(v.vp().h - 80.0, 780.0f32) } else { 400.0f32 }
+    v.stack("import", ui.Box { w: .Fill, h: .Fill, style: guard }) { mut v =>
+        v.rect("shade", ui.Box { w: .Fill, h: .Fill, style: shade })
+        v.on_input(|move e| match e.kind { .Down { .. } | .Wheel { .. } => .Take, _ => .Pass })
+        if !a.help { help_key(mut v) } // keys stop at this layer, so it has its own
+        v.key(.Escape, ui.Mods {}, Msg.Dialog { open: false })
+        if ready && picked > 0 && !active { v.key(.Enter, ui.Mods {}, Msg.Import) }
+        v.col("mid", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            v.col("panel", ui.Box { w: .Fixed(w), h: .Fixed(h), style: panel }) { mut v =>
+                v.row("head", ui.Box { h: .Fixed(44.0), gap: 8.0, align: .Center, pad: ui.Insets.xy(14.0, 0.0), style: bar }) { mut v =>
+                    v.text_box("t", if ready { "Import from ${a.model}" } else { "Import" }, .Hug, .Hug, title)
+                    let n = a.shots.len()
+                    let b = a.battery
+                    v.text_box("n", if !ready { "" } else if a.usb { "$n shots, USB" } else if b >= 0 { "$n shots, battery $b%" } else { "$n shots" }, .Fill, .Hug, dim)
+                    if ready && !a.usb { small_button(mut v, "Disconnect", active, Msg.Disconnect) }
+                    small_button(mut v, "Show in Finder", false, Msg.Reveal)
+                }
+                hairline_h(mut v, "head line")
+                if ready { draw_library(a, mut v, w) } else { draw_welcome(a, mut v) }
+                hairline_h(mut v, "act line")
+                v.row("act", ui.Box { h: .Fixed(50.0), gap: 8.0, align: .Center, pad: ui.Insets.xy(14.0, 0.0) }) { mut v =>
+                    if ready && !active {
+                        v.text_box("into", "Into", .Hug, .Hug, dim)
+                        small_button(mut v, ui.tokens.fit(a.lab.project_name(a.into), 23, .Right), false, Msg.IntoMenu)
+                        v.spacer("g", .Fixed(8.0), .Fixed(1.0))
+                        v.text_box("copy", "Copy", .Hug, .Hug, dim)
+                        choices(mut v, "format", ["RAW + JPEG", "JPEG", "RAW"], match a.format { .Both => 0u64, .Jpeg => 1u64, .Raw => 2u64 }, 252.0, |ix| Msg.PickFormat { ix })
+                    }
+                    v.spacer("s", .Fill, .Fixed(1.0))
+                    small_button(mut v, if active { "Hide" } else { "Close" }, false, Msg.Dialog { open: false })
+                    if ready { main_button(mut v, if picked == 0 { "Import" } else { "Import $picked" }, picked == 0 || active, Msg.Import) }
+                }
+            }
         }
     }
 }
 
 fn draw(a: App, mut v: ui.View<Msg>) {
-    v.key(.Char { ch: '1' }, ui.Mods { cmd: true }, Msg.Tab { ix: 0 })
-    v.key(.Char { ch: '2' }, ui.Mods { cmd: true }, Msg.Tab { ix: 1 })
     let bg = fill(mut v, VIEWER)
     v.stack("window", ui.Box { w: .Fill, h: .Fill }) { mut v =>
         v.col("root", ui.Box { h: .Fill, style: bg }) { mut v =>
-            if a.in_lab { draw_lab(a.lab, mut v); return }
-            let ready = a.phase == .Ready
-            let n = a.shots.len()
-            let b = a.battery
-            let picked = a.selected()
-            let note = if !ready { "" } else if a.usb { "$n shots, USB" } else if b >= 0 { "$n shots, battery $b%" } else { "$n shots" }
-            toolbar(mut v, false, if ready { a.model } else { "" }, note, |mut _v| ()) { mut v =>
-                if ready {
-                    tool(mut v, "folder", "In Finder", false, false, Msg.Reveal)
-                    if !a.usb { tool(mut v, "wifi.slash", "Disconnect", false, false, Msg.Disconnect) }
-                    v.spacer("gap", .Fixed(8.0), .Fixed(1.0))
-                    main_button(mut v, if picked == 0 { "Import" } else { "Import $picked" }, picked == 0 || a.active_jobs() > 0, Msg.Import)
-                }
-            }
-            if ready { draw_library(a, mut v) } else { draw_welcome(a, mut v) }
+            v.key(.Char { ch: 'i' }, ui.Mods { cmd: true }, Msg.Dialog { open: true })
+            draw_lab(a.lab, mut v)
         }
+        if a.importing { draw_import(a, mut v) }
         // While a look's name is being typed, ? is just a character.
-        if !(a.in_lab && a.lab.naming) { draw_shortcuts(a.help, mut v) }
+        if !a.lab.naming { draw_shortcuts(a.help, mut v) }
     }
 }
 
@@ -642,7 +692,7 @@ fn autotest(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut step: u64) n
 
 /// GR_SIZETEST resizes the real window through each screen and saves a picture of every size.
 fn sizetest(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut step: u64) needs { Cam, Dark, std.sys.Fs, ui.WindowHost } {
-    if step == 0 { a.on(Msg.Tab { ix: 1 }); a.on(lab_msg(LabMsg.MarkAll)); a.on(lab_msg(LabMsg.Film { ix: 1 })); step = 1; return }
+    if step == 0 { a.on(Msg.Dialog { open: false }); a.on(lab_msg(LabMsg.MarkAll)); a.on(lab_msg(LabMsg.Film { ix: 1 })); step = 1; return }
     if a.lab.busy() { a.ticks = 0; return }
     if a.ticks < 6 { return }
     let shot = "/tmp/gr-size-$step.png"
@@ -722,7 +772,7 @@ fn librarytest(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut step: u64
 
 /// GR_LABTEST walks the Film Lab with five photos or more in /tmp/gr-roll and saves a picture of each step.
 fn labtest(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut step: u64) needs { Cam, Dark, std.sys.Fs, ui.WindowHost } {
-    if step == 0 { a.on(Msg.Tab { ix: 1 }); step = 1; return }
+    if step == 0 { a.on(Msg.Dialog { open: false }); step = 1; return }
     if step >= 60 { filmtest(mut r, mut a, mut step); return }
     if step >= 30 { librarytest(mut r, mut a, mut step); return }
     if a.lab.busy() || a.leaving { a.ticks = 0; return }
@@ -779,7 +829,7 @@ fn labtest(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut step: u64) ne
     if step == 12 { a.lab.note = "undo ${a.lab.undo.len()}"; Cam.test_key("z") }
     if step == 13 {
         if a.lab.note == "undo ${a.lab.undo.len()}" { Cam.log("failed: Command-Z did not reach the Lab") }
-        a.on(Msg.Tab { ix: 0 })
+        a.on(Msg.Dialog { open: true })
     }
     if step == 14 {
         // Quitting mid-export: the app should finish these and then close by itself.
@@ -803,7 +853,7 @@ fn turn(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, small: bool) -> bool
             } })
             sh.on_close(Msg.Quit)
             sh.on_change(|i| Msg.Resize { w: i.w, h: i.h, scale: i.scale })
-            if a.in_lab && a.lab.busy() { sh.every("lab", std.time.millis(16), Msg.LabTick) }
+            if a.lab.busy() { sh.every("lab", std.time.millis(16), Msg.LabTick) }
             sh.every("tick", std.time.millis(100), Msg.Tick)
         },
         |_w, a, mut v| draw(a, mut v),
@@ -819,13 +869,11 @@ fn turn(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, small: bool) -> bool
 fn after_turn(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut pixels: Vec<u8>) needs { Cam, Dark, std.sys.Fs, ui.WindowHost } {
     upload_thumbs(mut r, mut a, mut pixels)
     let click = Dark.right_click()
-    if click > 0 && a.in_lab && !a.help { a.lab.right_clicked((click >> 32).to_f64().to_f32(), (click & 0xffffffff).to_f64().to_f32()); r.invalidate(ui.app.MAIN) }
-    if a.in_lab {
-        let changed = false
-        r.with_window(ui.app.MAIN, |mut sh| { changed = a.lab.pump(mut sh, mut pixels) })
-        if changed { r.invalidate(ui.app.MAIN) }
-        let _ = r.with_window(ui.app.MAIN, |mut sh| a.lab.point(mut sh))
-    } else { a.lab.step_batch() }
+    if click > 0 && !a.help && !a.importing { a.lab.right_clicked((click >> 32).to_f64().to_f32(), (click & 0xffffffff).to_f64().to_f32()); r.invalidate(ui.app.MAIN) }
+    let changed = false
+    r.with_window(ui.app.MAIN, |mut sh| { changed = a.lab.pump(mut sh, mut pixels) })
+    if changed { r.invalidate(ui.app.MAIN) }
+    let _ = r.with_window(ui.app.MAIN, |mut sh| a.lab.point(mut sh))
 }
 
 pub fn main() -> u8 {
@@ -841,7 +889,7 @@ pub fn main() -> u8 {
         let test_mode = Cam.is_autotest() == 1
         let step: u64 = if Cam.is_labtest() == 3 { 60 } else if Cam.is_labtest() == 2 { 30 } else { 0 }
         if Cam.is_labtest() > 0 && Cam.is_labtest() < 4 { a.lab.root = "/tmp/gr-roll" }
-        if step >= 30 { a.on(Msg.Tab { ix: 1 }) }
+        if step >= 30 || (Cam.is_labtest() == 0 && Cam.is_sizetest() == 0) { a.lab.open() }
         if Cam.is_labtest() == 5 { a.lab.root = "/tmp/gr-loupe-roll"; a.lab.store = "/tmp/gr-loupe-state"; a.lab.out = "/tmp/gr-loupe-state/out" }
         if Cam.is_labtest() == 7 || Cam.is_labtest() >= 8 { a.root = "/tmp/gr-shelf-roll"; a.lab.root = "/tmp/gr-shelf-roll"; a.lab.store = "/tmp/gr-shelf-state"; a.lab.out = "/tmp/gr-shelf-state/out" }
         if Cam.is_labtest() == 6 { a.root = "/tmp/gr-keys-roll"; a.lab.root = "/tmp/gr-keys-roll"; a.lab.store = "/tmp/gr-keys-state"; a.lab.out = "/tmp/gr-keys-state/out" }
@@ -859,6 +907,7 @@ pub fn main() -> u8 {
             if test_mode { autotest(mut r, mut a, mut step) }
             if Cam.is_sizetest() == 1 { sizetest(mut r, mut a, mut step) }
             if Cam.is_labtest() == 5 { walk_loupe(mut r, mut a, mut pixels); break }
+            if Cam.is_labtest() == 10 { walk_window(mut r, mut a, mut pixels); break }
             if Cam.is_labtest() == 9 { walk_nav(mut r, mut a, mut pixels); break }
             if Cam.is_labtest() == 8 { walk_table(mut r, mut a, mut pixels); break }
             if Cam.is_labtest() == 7 { walk_shelf(mut r, mut a, mut pixels); break }

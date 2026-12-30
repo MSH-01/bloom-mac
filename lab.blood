@@ -59,7 +59,7 @@ pub enum LabMsg {
     Brush { ix: u64 }, SpotDrag { kind: ui.DragKind, x: f32, y: f32 }, SpotSize { value: f32 }, SpotEv { value: f32 }, SpotRemove
     Before, Zoom, Full, Undo, Redo, Scroll { by: f32 }, Loupe { m: LoupeMsg }, Nav { m: NavMsg }, Lib { m: LibMsg }
     Drag { kind: ui.DragKind, x: f32, y: f32, dx: f32, dy: f32 }, Stop, AddFolder
-    Crop, CropCancel, CropReset, CropFlip, CropRatio { ix: u64 }, CropAngle { value: f32 }, CropDrag { kind: ui.DragKind, x: f32, y: f32, dx: f32, dy: f32, near_x: f32, near_y: f32 }
+    Turn { right: bool }, Crop, CropCancel, CropReset, CropFlip, CropRatio { ix: u64 }, CropAngle { value: f32 }, CropDrag { kind: ui.DragKind, x: f32, y: f32, dx: f32, dy: f32, near_x: f32, near_y: f32 }
     Export, ExportClose, ExportGo, ExportPick { ix: u64 }, ExportBorder { ix: u64 }, ExportFolder, Sheets, Anchor { ix: u64, kind: ui.DragKind, dx: f32, dy: f32, w: f32, h: f32 }
 }
 
@@ -214,6 +214,7 @@ pub struct Lab {
     strip_w: f32 = 88.0 // small pictures in the filmstrip, and in the grid
     grid_w: f32 = 170.0
     panel_w: f32 = PANEL_W
+    screen: bool = false // the window fills the screen, so macOS has put its buttons away
     grip: Grip = .None // the edge under the pointer
     pulling: Grip = .None // the edge being pulled, and how far from it the pointer took hold
     pull_off: f32 = 0.0
@@ -552,6 +553,14 @@ fn Lab.edit_some(mut l: Lab, part: u64, solo: bool, change: |mut Look| -> ()) {
     l.edited()
 }
 
+/// After the photo on screen was turned, or the turn undone: what is measured on it follows.
+fn Lab.stand(mut l: Lab, was: u64) {
+    if l.focus < l.photos.len() && l.photos[l.focus].look.turns % 2 != was % 2 { let w = l.photo_w; l.photo_w = l.photo_h; l.photo_h = w }
+    l.loupe.path = "" // looked up again
+    l.tall = l.any_tall()
+    l.show_focus()
+}
+
 fn Lab.edited(mut l: Lab) {
     l.unsaved = true
     l.before = false
@@ -572,6 +581,7 @@ fn wear(mut k: Look, from: Look) {
     let own = k.clone()
     k = from.clone()
     k.set_frame(own.frame())
+    k.turns = own.turns
     k.angle = own.angle
     k.ratio = own.ratio
     k.flip = own.flip
@@ -672,6 +682,7 @@ fn Lab.trim_undo(mut l: Lab) {
 
 /// Puts a set of looks back and returns what they replaced, ready for the opposite stack.
 fn Lab.restore(mut l: Lab, step: Undo) -> Undo {
+    let turned_was: u64 = if l.focus < l.photos.len() { l.photos[l.focus].look.turns } else { 0 }
     let was: Vec<SavedLook> = []
     let where: Map<str, u64> = Map.new()
     for i in 0..l.photos.len() { where.insert(l.photos[i].path.clone(), i) }
@@ -683,6 +694,7 @@ fn Lab.restore(mut l: Lab, step: Undo) -> Undo {
         }
         l.looks.insert(s.path.clone(), s.look.clone())
     }
+    l.stand(turned_was)
     let flags: Vec<Flag> = []
     for f in step.flags {
         flags.push(l.flag_of(f.path))
@@ -713,6 +725,9 @@ fn Lab.viewer_in(l: Lab, w: f32, h: f32) -> (f32, f32) {
     (std.num.max(w - l.viewer_x(), 200.0f32), std.num.max(h - TOOLBAR_H - below, 160.0f32))
 }
 
+/// Room at the left of the bar for the window's buttons.
+fn Lab.lights(l: Lab) -> f32 { if l.screen { 12.0 } else { 80.0 } }
+
 /// The panel's width. In a small window it gives way before the photos do.
 fn Lab.side_w(l: Lab) -> f32 { std.f32.round(std.num.max(std.num.min(std.num.min(l.panel_w, PANEL_MOST), l.win_w - MAIN_LEAST), PANEL_LEAST)) }
 /// How many letters fit where this many do at the usual width.
@@ -728,9 +743,10 @@ fn Lab.strip_h(l: Lab) -> f32 { l.thumb_h() + 37.0 }
 /// Width over height of a photo in the browser. While one is being cropped its small picture stays as it was.
 pub fn Lab.shape_of(l: Lab, i: u64) -> f32 {
     let p = l.photos[i]
-    if l.cropping && i == l.focus && p.tile.state == .Ready { return p.tile.w.to_f64().to_f32() / p.tile.h.to_f64().to_f32() }
+    // One waiting for its new picture keeps the shape of the old one, so it is never squashed.
+    if !p.tile.image.is_none() && ((l.cropping && i == l.focus) || p.tile.state != .Ready) { return p.tile.w.to_f64().to_f32() / p.tile.h.to_f64().to_f32() }
     let own = 1.5
-    if l.facts.get_view(p.path) is .Some(d) { if d.w > 0 && d.h > 0 { own = d.w.to_f64() / d.h.to_f64() } }
+    if l.facts.get_view(p.path) is .Some(d) { if d.w > 0 && d.h > 0 { let (w, h) = p.look.stood(d.w.to_f64(), d.h.to_f64()); own = w / h } }
     let f = p.look.frame()
     std.f64.clamp(own * f.w / std.f64.max(f.h, 0.01), 0.1, 10.0).to_f32()
 }
@@ -1042,6 +1058,13 @@ pub fn Lab.on(mut l: Lab, m: LabMsg) needs { Dark, std.sys.Fs } {
             l.before = false
             l.main_dirty = true
         }
+        .Turn { right } => {
+            if l.photos.is_empty() || l.cropping || l.exporting { return }
+            let was = l.photos[l.focus].look.turns
+            l.zoom = false
+            l.edit_some(0, false) { mut k => k.turn(right) }
+            l.stand(was)
+        }
         .CropCancel => {
             if !l.cropping { return }
             let was = l.crop_was.clone()
@@ -1193,8 +1216,9 @@ fn Lab.read_info(mut l: Lab) needs { Dark } {
     let parts = (std.text.from_utf8_slice(buf.view_of()[0..n]) ?? "").split("|")
     l.info_for = l.photos[l.focus].path.clone()
     if parts.len() != 3 { l.info = ""; return }
-    l.photo_w = std.f64.max(std.num.parse_f64(parts[0]) ?? 6192.0, 1.0)
-    l.photo_h = std.f64.max(std.num.parse_f64(parts[1]) ?? 4128.0, 1.0)
+    let (w, h) = l.photos[l.focus].look.stood(std.f64.max(std.num.parse_f64(parts[0]) ?? 6192.0, 1.0), std.f64.max(std.num.parse_f64(parts[1]) ?? 4128.0, 1.0))
+    l.photo_w = w
+    l.photo_h = h
     l.info = parts[2].clone()
 }
 
@@ -2024,7 +2048,7 @@ fn draw_nothing(l: Lab, mut v: ui.View<Msg>, hidden: bool) {
         v.text_box("t", head, .Hug, .Hug, title)
         v.text_box("d", more, .Hug, .Hug, body)
         v.spacer("s1", .Fill, .Fixed(4.0))
-        if !hidden { small_button(mut v, "Add folder", false, lab_msg(LabMsg.AddFolder)) }
+        if !hidden { v.row("b", ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v => small_button(mut v, "Import from camera", false, Msg.Dialog { open: true }); if l.problem.is_empty() { small_button(mut v, "Add folder", false, lab_msg(LabMsg.AddFolder)) } } }
         else if l.filtering() { small_button(mut v, "Clear filter", false, lib_msg(.ClearSearch)) }
         else if l.filter != ALL { small_button(mut v, "Show all photos", false, lib_msg(.Source { filter: ALL, group: 0 })) }
         else { small_button(mut v, "Show removed", false, lib_msg(.Source { filter: REMOVED, group: 0 })) }
@@ -2046,7 +2070,7 @@ pub fn draw_lab(l: Lab, mut v: ui.View<Msg>) {
         let hidden = l.problem.is_empty() && !l.files.is_empty()
         let decks = l.filter == PROJECTS && hidden
         if hidden { lab_bar(l, mut v, .None) } else {
-            toolbar(mut v, true, "", "", |mut v| tool(mut v, "arrow.uturn.backward", "Undo", false, l.undo.is_empty(), lab_msg(LabMsg.Undo))) { mut _v => () }
+            toolbar(mut v, l, "", "", |mut v| icon_tool(l, mut v, "import", false, "Import", "⌘I", false, false, Msg.Dialog { open: true })) { mut _v => () }
         }
         if !l.naming {
             v.key(.Char { ch: 'z' }, ui.Mods { cmd: true }, lab_msg(LabMsg.Undo))
@@ -2070,7 +2094,7 @@ pub fn draw_lab(l: Lab, mut v: ui.View<Msg>) {
     let files = l.exports()
     let name = l.photos[l.focus].name
     if l.cropping || l.exporting {
-        toolbar(mut v, true, name, if l.cropping { "Cropping" } else { "Export" }, |mut _v| ()) { mut v =>
+        toolbar(mut v, l, name, if l.cropping { "Cropping" } else { "Export" }, |mut _v| ()) { mut v =>
             if l.cropping {
                 small_button(mut v, "Cancel", false, lab_msg(LabMsg.CropCancel))
                 v.spacer("gap", .Fixed(8.0), .Fixed(1.0))

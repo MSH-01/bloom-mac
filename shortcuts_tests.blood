@@ -4,7 +4,7 @@ priv struct Whole { app: App, asked: Vec<Msg> = [] }
 
 priv fn whole() -> Whole needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
     let d = desk()?
-    Whole { app: App { root: "/none", cache: "/none", in_lab: true, lab: d.lab } }
+    Whole { app: App { root: "/none", cache: "/none", lab: d.lab } }
 }
 priv fn look(w: Whole, mut v: ui.View<Msg>) { draw(w.app, mut v) }
 priv fn note(mut w: Whole, move m: Msg, move c: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
@@ -35,9 +35,9 @@ test "every shortcut on the panel does something" {
 test "the shortcuts fit, keep other keys and clicks out, and close three ways" {
     provide { std.sys.Host } {
         for size in [(1040.0f32, 680.0f32), (1360.0, 880.0), (2560.0, 1410.0)] {
-            for in_lab in [true, false] {
+            for importing in [true, false] {
                 let d = whole()?
-                d.app.in_lab = in_lab
+                d.app.importing = importing
                 let sh = ui.FakeShell {}
                 let w = ui.Scene.open<Msg>(4096, size.0, size.1)
                 w.step_with(d, mut sh, ui.OutlineText {}, look)
@@ -53,7 +53,7 @@ test "the shortcuts fit, keep other keys and clicks out, and close three ways" {
                     assert near_enough(spot(w, ui.key("window").child("root").child("toolbar")).y, before.y)
                     w.input_with(mut d, .Key { key: .Backspace }, look, note)
                     w.input_with(mut d, .Key { key: .Char { ch: 'g' } }, look, note)
-                    w.input_with(mut d, .Key { key: .Char { ch: '1' }, mods: ui.Mods { cmd: true } }, look, note)
+                    w.input_with(mut d, .Key { key: .Char { ch: 'i' }, mods: ui.Mods { cmd: true } }, look, note)
                     assert d.asked.len() == 1 // only the ? so far
                     if way == 0 { w.input_with(mut d, .Key { key: .Char { ch: '?' }, mods: ui.Mods { shift: true } }, look, note) }
                     else if way == 1 { w.input_with(mut d, .Key { key: .Escape }, look, note) }

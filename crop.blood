@@ -28,6 +28,30 @@ pub fn Look.frame(k: Look) -> Frame { Frame { x: k.crop_x, y: k.crop_y, w: k.cro
 pub fn Look.set_frame(mut k: Look, f: Frame) { k.crop_x = f.x; k.crop_y = f.y; k.crop_w = f.w; k.crop_h = f.h }
 pub fn Look.cropped(k: Look) -> bool { k.frame() != (Frame {}) || k.angle != 0.0 }
 
+/// The photo's sides as it stands, from its sides in the file.
+pub fn Look.stood(k: Look, w: f64, h: f64) -> (f64, f64) { if k.turns % 2 == 1 { (h, w) } else { (w, h) } }
+
+/// Turns the photo a quarter, with its crop, its spots and everything else that has a place on it.
+pub fn Look.turn(mut k: Look, right: bool) {
+    let f = k.frame()
+    let (ax, ay) = (k.ax, k.ay)
+    if right {
+        k.set_frame(Frame { x: 1.0 - f.y - f.h, y: f.x, w: f.h, h: f.w })
+        k.ax = 1.0 - ay
+        k.ay = ax
+        for i in 0..k.spots.len() { let (x, y) = (k.spots[i].x, k.spots[i].y); k.spots[i].x = 1.0 - y; k.spots[i].y = x }
+    } else {
+        k.set_frame(Frame { x: f.y, y: 1.0 - f.x - f.w, w: f.h, h: f.w })
+        k.ax = ay
+        k.ay = 1.0 - ax
+        for i in 0..k.spots.len() { let (x, y) = (k.spots[i].x, k.spots[i].y); k.spots[i].x = y; k.spots[i].y = 1.0 - x }
+    }
+    // A whole photo stays exactly whole, so four turns leave no trace.
+    if f == (Frame {}) { k.set_frame(f) }
+    k.turns = (k.turns + (if right { 1 } else { 3 })) % 4
+    if k.ratio >= 3 && k.ratio != 7 { k.flip = !k.flip } // the shapes that don't follow the photo by themselves
+}
+
 fn radians(degrees: f64) -> f64 { -degrees * 0.017453292519943295 }
 
 /// True when every corner of the frame still lands on the straightened photo.
@@ -146,7 +170,7 @@ pub fn export_size(ix: u64) -> Size {
 /// What the renderer needs to place a photo. The order matches the G_ names in lab.m.
 pub fn geometry(k: Look, aspect: f64, border: u64, w: u64, h: u64, web: bool, whole: bool) -> Vec<f32> {
     let f = if whole { Frame {} } else { k.frame() }
-    let g: Vec<f64> = [f.x, f.y, f.w, f.h, radians(k.angle), aspect, border.to_f64(), k.ax, k.ay, w.to_f64(), h.to_f64(), if web { 1.0 } else { 0.0 }, if whole { 1.0 } else { 0.0 }]
+    let g: Vec<f64> = [f.x, f.y, f.w, f.h, radians(k.angle), aspect, border.to_f64(), k.ax, k.ay, w.to_f64(), h.to_f64(), if web { 1.0 } else { 0.0 }, if whole { 1.0 } else { 0.0 }, (k.turns % 4).to_f64()]
     let out: Vec<f32> = []
     for x in g { out.push(x.to_f32()) }
     out

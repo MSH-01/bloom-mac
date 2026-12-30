@@ -94,6 +94,7 @@ pub struct Look {
     crop_y: f64 = 0.0
     crop_w: f64 = 1.0
     crop_h: f64 = 1.0
+    turns: u64 = 0 // quarter turns clockwise, before anything else: crops and spots are measured on the photo as it stands after them
     angle: f64 = 0.0 // degrees clockwise
     ratio: u64 = 0
     flip: bool = false

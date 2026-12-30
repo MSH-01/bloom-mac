@@ -167,13 +167,11 @@ fn adjust(mut v: ui.View<Msg>, wide: f32, name: str, value: f64, shown: str, lo:
     }
 }
 
-/// Top bar shared by both halves of the app. The gap on the left is for the window's own buttons.
-fn toolbar(mut v: ui.View<Msg>, in_lab: bool, title: str, note: str, lead: |mut ui.View<Msg>| -> (), tools: |mut ui.View<Msg>| -> ()) {
+/// The bar while cropping, exporting or with nothing to show. The gap on the left is for the window's own buttons.
+fn toolbar(mut v: ui.View<Msg>, l: Lab, title: str, note: str, lead: |mut ui.View<Msg>| -> (), tools: |mut ui.View<Msg>| -> ()) {
     let bar = v.style(ui.Style { gradient: .Some(ui.Gradient { from: rgb(BAR_HI), to: rgb(BAR_LO), vertical: true }) })
     v.row("toolbar", ui.Box { h: .Fixed(TOOLBAR_H - 1.0), align: .Center, style: bar }) { mut v =>
-        v.row("left", ui.Box { w: .Fill, align: .Center, pad: ui.Insets { left: 90.0 } }) { mut v =>
-            choices(mut v, "tab", ["Import", "Film Lab"], if in_lab { 1 } else { 0 }, 142.0, |ix| Msg.Tab { ix })
-            v.spacer("gap", .Fixed(10.0), .Fixed(1.0))
+        v.row("left", ui.Box { w: .Fill, align: .Center, pad: ui.Insets { left: l.lights() } }) { mut v =>
             lead(mut v)
         }
         v.col("middle", ui.Box { w: .Hug, align: .Center, gap: 1.0 }) { mut v =>

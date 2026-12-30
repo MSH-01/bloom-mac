@@ -49,7 +49,7 @@ static NSCache<NSString *, id<MTLTexture>> *cache;
 
 typedef struct { simd_float2 origin; float pitch, seed; simd_float2 photo, corner, frame, turn; } Region;
 typedef struct { simd_float4 r0, r1, r2, paper; simd_int2 at, size; } Finish;
-typedef struct { simd_float2 centre, first, turn; float outside; } Place;
+typedef struct { simd_float2 centre, first, turn; float outside; int quarters; } Place;
 static const Finish TO_SRGB = { { 1, 0, 0, 0 }, { 0, 1, 0, 0 }, { 0, 0, 1, 0 } };
 static const Finish TO_P3 = { { .8224621f, .1775380f, 0, 0 }, { .0331941f, .9668058f, 0, 0 }, { .0170827f, .0723974f, .9105199f, 0 } };
 
@@ -235,13 +235,16 @@ static id<MTLTexture> blur(id<MTLCommandBuffer> cb, id<MTLTexture> t, float sigm
 }
 
 // How a photo sits in its output. Matches GEOMETRY in lab.blood.
-enum { G_X, G_Y, G_W, G_H, G_ANGLE, G_ASPECT, G_BORDER, G_AX, G_AY, G_OUTW, G_OUTH, G_SRGB, G_WHOLE, GEOMETRY };
+enum { G_X, G_Y, G_W, G_H, G_ANGLE, G_ASPECT, G_BORDER, G_AX, G_AY, G_OUTW, G_OUTH, G_SRGB, G_WHOLE, G_QUARTERS, GEOMETRY };
+// The photo's size once turned the way it is wanted.
+static CGSize upright(double w, double h, const float *g) { return (int)g[G_QUARTERS] % 2 ? CGSizeMake(h, w) : CGSizeMake(w, h); }
 
 // Runs the whole process. `view`, in pixels of the finished crop, limits the work to one window of it.
 static NSData *render(id<MTLTexture> src, const float *p, const float *g, CGRect view, const Finish *space, uint32_t *rw, uint32_t *rh) {
     @autoreleasepool {
         id<MTLCommandBuffer> cb = [queue commandBuffer];
-        double W = src.width, H = src.height, full = MAX(W, H);
+        CGSize stood = upright(src.width, src.height, g);
+        double W = stood.width, H = stood.height, full = MAX(W, H);
         CGRect crop = CGRectMake(g[G_X] * W, g[G_Y] * H, g[G_W] * W, g[G_H] * H);
         double aspect = g[G_ASPECT];
         if (aspect > 0 && g[G_BORDER] < 0.5) { // trim to the output shape around the chosen point
@@ -257,7 +260,7 @@ static NSData *render(id<MTLTexture> src, const float *p, const float *g, CGRect
         NSUInteger w = area.size.width, h = area.size.height;
         id<MTLTexture> (^tmp)(void) = ^{ return texture(w, h, MTLPixelFormatRGBA16Float, MTLStorageModePrivate); };
         id<MTLTexture> in = tmp(), out = in;
-        Place at = { { W / 2, H / 2 }, { x0 + area.origin.x, y0 + area.origin.y }, { cosf(g[G_ANGLE]), sinf(g[G_ANGLE]) }, g[G_WHOLE] };
+        Place at = { { W / 2, H / 2 }, { x0 + area.origin.x, y0 + area.origin.y }, { cosf(g[G_ANGLE]), sinf(g[G_ANGLE]) }, g[G_WHOLE], (int)g[G_QUARTERS] };
         if (fabsf(g[G_ANGLE]) < 1e-5f) at.turn = (simd_float2){ 1, 0 };
         run(cb, @"place", @[ src, in ], &at, sizeof at, NULL, 0);
         if (p) {
@@ -378,7 +381,8 @@ uint32_t lab_render(int32_t kind, const uint8_t *path, size_t pn, const float *p
             float shot[GEOMETRY];
             if (t && zoom) { // the window is reckoned at full size, in steps of `part`: Lab.window_at in navigator.blood does the same
                 id<MTLTexture> all = part > 1 ? load(file, 0) : t;
-                double fw = all ? all.width : t.width * part, fh = all ? all.height : t.height * part, kx = t.width / fw, ky = t.height / fh;
+                CGSize big = upright(all ? all.width : t.width * part, all ? all.height : t.height * part, g), small = upright(t.width, t.height, g);
+                double fw = big.width, fh = big.height, kx = small.width / fw, ky = small.height / fh;
                 double W = round(g[G_W] * fw), H = round(g[G_H] * fh), vw = MIN(w, W), vh = MIN(h, H);
                 double x = floor(MIN(MAX(cx * W - vw / 2, 0), W - vw)), y = floor(MIN(MAX(cy * H - vh / 2, 0), H - vh));
                 x = floor(x / part) * part; y = floor(y / part) * part;
@@ -575,7 +579,7 @@ NSData *lab_develop(NSString *file, uint32_t edge, NSData *params, NSData *shape
     for (float part = MAX(g[G_W], g[G_H]); need && part < 0.55f && need < 16000; part *= 2) need *= 2;
     id<MTLTexture> t = load(file, need);
     if (!t) return nil;
-    CGSize own = CGSizeMake(MAX(1, round(g[G_W] * t.width)), MAX(1, round(g[G_H] * t.height))), size = fit(own);
+    CGSize stood = upright(t.width, t.height, g), own = CGSizeMake(MAX(1, round(g[G_W] * stood.width)), MAX(1, round(g[G_H] * stood.height))), size = fit(own);
     g[G_OUTW] = size.width; g[G_OUTH] = size.height;
     NSData *d = safely(t, params.bytes, g, CGRectZero, web ? &TO_SRGB : &TO_P3, w, h);
     if (!keep) [cache removeObjectForKey:cache_key(file, need, [NSFileManager.defaultManager attributesOfItemAtPath:file error:nil][NSFileModificationDate])];
