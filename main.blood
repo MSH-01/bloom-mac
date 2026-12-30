@@ -737,11 +737,11 @@ fn labtest(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut step: u64) ne
         a.on(lab_msg(LabMsg.Click { at: 4, cmd: false, shift: false }))
         a.on(lab_msg(LabMsg.Click { at: 2, cmd: true, shift: false }))
         a.on(lab_msg(LabMsg.Family { ix: 2 }))
-        a.on(lab_msg(LabMsg.Film { ix: 16 }))
+        a.on(lab_msg(LabMsg.Film { ix: a.lab.pack.film("kodak_vision3_500t_noremjet") ?? 0 }))
         if a.lab.marked() != 2 || a.lab.photos[1].look.film == "kodak_vision3_500t_noremjet" { Cam.log("failed: selection") }
         a.on(lab_msg(LabMsg.Zoom))
     }
-    if step == 5 { a.on(lab_msg(LabMsg.Zoom)); a.on(lab_msg(LabMsg.Family { ix: 3 })); a.on(lab_msg(LabMsg.Film { ix: 17 })); a.on(lab_msg(LabMsg.Fold { ix: 0 })); a.on(lab_msg(LabMsg.ExportGo)) }
+    if step == 5 { a.on(lab_msg(LabMsg.Zoom)); a.on(lab_msg(LabMsg.Family { ix: 3 })); a.on(lab_msg(LabMsg.Film { ix: a.lab.pack.film("trix_400") ?? 0 })); a.on(lab_msg(LabMsg.Fold { ix: 0 })); a.on(lab_msg(LabMsg.ExportGo)) }
     if step == 6 {
         // Crop the photo on screen: 4:5, straightened, moved. The other selected photo must not change.
         a.on(lab_msg(LabMsg.Crop))

@@ -45,7 +45,7 @@ static dispatch_queue_t preview_q, thumb_q, export_q;
 static _Atomic uint32_t preview_gen;
 static NSCache<NSString *, id<MTLTexture>> *cache;
 
-typedef struct { simd_float2 origin; float pitch, seed; simd_float2 photo, corner, frame; } Region;
+typedef struct { simd_float2 origin; float pitch, seed; simd_float2 photo, corner, frame, turn; } Region;
 typedef struct { simd_float4 r0, r1, r2, paper; simd_int2 at, size; } Finish;
 typedef struct { simd_float2 centre, first, turn; float outside; } Place;
 static const Finish TO_SRGB = { { 1, 0, 0, 0 }, { 0, 1, 0, 0 }, { 0, 0, 1, 0 } };
@@ -156,11 +156,15 @@ static void run(id<MTLCommandBuffer> cb, NSString *pipe, NSArray<id<MTLTexture>>
 }
 static id<MTLTexture> blur(id<MTLCommandBuffer> cb, id<MTLTexture> t, float sigma) {
     if (sigma < 0.25f) return t;
-    id<MTLTexture> o = texture(t.width, t.height, t.pixelFormat, MTLStorageModePrivate);
-    MPSImageGaussianBlur *g = [[MPSImageGaussianBlur alloc] initWithDevice:dev sigma:MIN(sigma, 160.0f)];
+    int passes = MAX(1, (int)ceilf(sigma * sigma / (160.0f * 160.0f))); // repeated blurs add up in squares
+    MPSImageGaussianBlur *g = [[MPSImageGaussianBlur alloc] initWithDevice:dev sigma:sigma / sqrtf(passes)];
     g.edgeMode = MPSImageEdgeModeClamp;
-    [g encodeToCommandBuffer:cb sourceTexture:t destinationTexture:o];
-    return o;
+    for (int i = 0; i < passes; i++) {
+        id<MTLTexture> o = texture(t.width, t.height, t.pixelFormat, MTLStorageModePrivate);
+        [g encodeToCommandBuffer:cb sourceTexture:t destinationTexture:o];
+        t = o;
+    }
+    return t;
 }
 
 // How a photo sits in its output. Matches GEOMETRY in lab.blood.
@@ -181,7 +185,7 @@ static NSData *render(id<MTLTexture> src, const float *p, const float *g, CGRect
         CGRect all = CGRectMake(0, 0, cw, ch), want = CGRectIsEmpty(view) ? all : CGRectIntegral(CGRectIntersection(view, all));
         // Light from outside the crop still scattered on the film, so expose three sigmas of the widest blurs around it.
         double margin = p ? ceil(3 * (2.2 * p[41] + p[49]) * full / p[46]) + 4 : 0;
-        if (p && p[51] > 0) margin = MAX(margin, ceil(3 * MIN(VEIL_FAR * full, 160)) + 4);
+        if (p && p[51] > 0) margin += ceil(3 * VEIL_FAR * full); // the later blurs reach beyond it
         CGRect area = CGRectInset(want, -margin, -margin);
         NSUInteger w = area.size.width, h = area.size.height;
         id<MTLTexture> (^tmp)(void) = ^{ return texture(w, h, MTLPixelFormatRGBA16Float, MTLStorageModePrivate); };
@@ -191,7 +195,7 @@ static NSData *render(id<MTLTexture> src, const float *p, const float *g, CGRect
         run(cb, @"place", @[ src, in ], &at, sizeof at, NULL, 0);
         if (p) {
             size_t pn = PARAMS * sizeof(float);
-            Region r = { { (float)(x0 + area.origin.x), (float)(y0 + area.origin.y) }, p[46] / full, p[50], { W, H }, { x0, y0 }, { cw, ch } };
+            Region r = { { (float)(x0 + area.origin.x), (float)(y0 + area.origin.y) }, p[46] / full, p[50], { W, H }, { x0, y0 }, { cw, ch }, at.turn };
             id<MTLTexture> e = tmp();
             run(cb, @"expose", @[ in, e ], p, pn, NULL, 0);
             if (p[51] > 0) {

@@ -262,3 +262,63 @@ test "typing a look's name never touches the photos" {
         for m in d.asked { assert m is .NameLook { .. } }
     }
 }
+
+test "spots survive selection, filters, grid, zoom and cropping without touching the wrong thing" {
+    provide { std.sys.Host, Dark } {
+        let d = desk()?
+        let l = d.lab
+        for i in 0..3 { l.files.push(l.photos[2 - i].path.clone()); l.photos[i].marked = true; l.photos[i].look.spots = [Spot { x: 0.5, y: 0.5 }]; l.looks.insert(l.photos[i].path.clone(), l.photos[i].look.clone()) }
+        l.on(LabMsg.ResetPart { ix: 5 })
+        assert l.photos[0].look.spots.is_empty() && l.photos[1].look.spots.len() == 1
+        l.on(LabMsg.Brush { ix: 1 })
+        l.spot_drag(.Start, 0.2, 0.2)
+        l.on(LabMsg.Grid)
+        assert !l.brushing()
+        l.on(LabMsg.Grid)
+        l.on(LabMsg.Brush { ix: 1 })
+        l.on(LabMsg.Zoom)
+        assert !l.brushing()
+        l.on(LabMsg.Zoom)
+        l.on(LabMsg.Brush { ix: 1 })
+        l.spot = 0
+        l.on(LabMsg.Delete)
+        assert l.photos.len() == 3 && l.photos[0].look.spots.is_empty() // the key took the spot, not the photo
+        l.on(LabMsg.NoFilm)
+        assert !l.brushing()
+    }
+}
+
+test "cancelling a crop keeps edits made meanwhile" {
+    provide { std.sys.Host, Dark } {
+        let d = desk()?
+        let l = d.lab
+        l.on(LabMsg.Crop)
+        l.recrop { mut k => k.crop_w = 0.4 }
+        l.edit(1) { mut k => k.warmth = 0.5 }
+        l.on(LabMsg.CropCancel)
+        assert l.photos[0].look.crop_w == 1.0 && l.photos[0].look.warmth == 0.5 && !l.cropping
+        l.on(LabMsg.Crop)
+        let n = l.undo.len()
+        l.on(LabMsg.CropCancel)
+        assert l.undo.len() == n - 1
+    }
+}
+
+test "a slider moved after selecting more photos can be undone on all of them" {
+    provide { std.sys.Host, Dark } {
+        let d = desk()?
+        let l = d.lab
+        l.edit(11) { mut k => k.push = 0.5 }
+        l.on(LabMsg.MarkAll)
+        l.edit(11) { mut k => k.push = 1.0 }
+        let step = l.undo.pop()?
+        let _ = l.restore(step)
+        assert l.photos[0].look.push == 0.5 && l.photos[1].look.push == 0.0 && l.photos[2].look.push == 0.0
+    }
+}
+
+test "a spot follows its subject when the photo is straightened" {
+    let (x, y) = turned(0.8, 0.3, 10.0, 6000.0, 4000.0, true)
+    let (u, w) = turned(x, y, 10.0, 6000.0, 4000.0, false)
+    assert near(u, 0.8, 0.0001) && near(w, 0.3, 0.0001) && !near(x, 0.8, 0.005)
+}

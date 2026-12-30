@@ -183,8 +183,8 @@ test "pushing adds contrast and grain, pulling takes contrast away" {
             let flat = slope(k, Look { film: f.id.clone(), push: -1.0 })
             let usual = slope(k, Look { film: f.id.clone() })
             let hard = slope(k, Look { film: f.id.clone(), push: 2.0 })
-            if !f.slide && (hard <= usual || flat > usual + 0.002) { std.sys.Stdio.eprintln("${f.id}: pull $flat box $usual push $hard") }
-            if !f.slide { assert hard > usual && flat <= usual + 0.002 }
+            if (hard <= usual || flat > usual + 0.002) { std.sys.Stdio.eprintln("${f.id}: pull $flat box $usual push $hard") }
+            assert hard > usual && flat <= usual + 0.002
             assert k.params(Look { film: f.id.clone(), push: 1.0 }, false)[42] > k.params(Look { film: f.id.clone() }, false)[42]
         }
     }
@@ -271,5 +271,38 @@ test "split grade runs from soft to hard" {
         let hard = slope(k, Look { film: "trix_400", paper: "mgsplit", split: 1.0 })
         assert soft < even && even < hard
         assert soft > slope(k, Look { film: "trix_400", paper: "mg00" }) * 0.9 && hard < slope(k, Look { film: "trix_400", paper: "mg5" }) * 1.1
+    }
+}
+
+test "a neutral scene stays neutral through a crossed or badly exposed negative" {
+    provide { std.sys.Host } {
+        let k = test_pack()?
+        for f in k.films {
+            for (meter, push) in [(-2.0f64, 0.0f64), (0.0f64, 0.0f64), (3.0f64, 0.0f64), (0.0f64, 2.0f64)] {
+                let look = Look { film: f.id.clone(), cross: true, meter, push }
+                if is_slide(f, look) { continue }
+                let c = patch(k.params(look, false), [GREY, GREY, GREY])
+                assert near(c[0], GREY, 0.004) && near(c[1], GREY, 0.004) && near(c[2], GREY, 0.004)
+            }
+        }
+    }
+}
+
+test "split grade ends at the pure grades" {
+    provide { std.sys.Host } {
+        let k = test_pack()?
+        for (mix, id) in [(-1.0f64, "mg00"), (1.0f64, "mg5")] {
+            let a = k.params(Look { film: "trix_400", paper: "mgsplit", split: mix }, false)
+            let b = k.params(Look { film: "trix_400", paper: id.clone() }, false)
+            for e in [0.05f64, 0.12f64, 0.184f64, 0.25f64, 0.5f64] { let ya = luma(patch(a, [e, e, e])); let yb = luma(patch(b, [e, e, e])); std.sys.Stdio.eprintln("$id at $e: $ya $yb"); assert near(ya, yb, 0.012) }
+        }
+    }
+}
+
+test "film data without development tables still works" {
+    provide { std.sys.Host } {
+        let k = test_pack()?
+        for f in mut k.films { f.dev = []; f.devs = [] }
+        assert k.params(Look { film: "hp5_plus", push: 2.0 }, false).len() == PARAMS
     }
 }

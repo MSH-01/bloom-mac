@@ -31,7 +31,7 @@ const SETTLE: u64 = 12 // ticks of stillness before the small pictures catch up 
 pub enum LabMsg {
     Click { at: u64, cmd: bool, shift: bool }, MarkAll, Step { by: i64 }, Family { ix: u64 }, Film { ix: u64 }, NoFilm
     Set { knob: Knob, value: f32 }, Home { knob: Knob }, Paper { ix: u64 }, Format { ix: u64 }, ResetPart { ix: u64 }, Fold { ix: u64 }
-    Favourite, Remove, Trash, TrashNo, Filter { ix: u64 }, Order, Grid, GridPage { by: i64 }, Open { at: u64 }
+    Favourite, Remove, Delete, Trash, TrashNo, Filter { ix: u64 }, Order, Grid, GridPage { by: i64 }, Open { at: u64 }
     Light { ix: u64 }, Glass { ix: u64 }, Cross, SaveLook, UseLook { ix: u64 }, DropLook, Rename, Named
     Brush { ix: u64 }, SpotDrag { kind: ui.DragKind, x: f32, y: f32 }, SpotSize { value: f32 }, SpotEv { value: f32 }, SpotRemove
     Before, Zoom, Full, Undo, Redo, Scroll { by: f32 }
@@ -104,7 +104,7 @@ pub struct Lab {
     full: bool = false
     open: [bool; 6] = [true, true, true, true, false, false]
     recipes: Vec<Recipe> = []
-    recipe: u64 = 0 // the saved look last used
+    recipe: u64 = 99999 // the saved look in hand
     naming: bool = false // its name is being typed, so letters are not shortcuts
     brush: u64 = 0 // 1 dodges, 2 burns
     spot: u64 = 99 // the spot being adjusted
@@ -134,6 +134,8 @@ pub struct Lab {
     main_whole: bool = false // the picture on screen is the uncropped photo
     asked_whole: bool = false
     crop_from: Frame = Frame {}
+    crop_was: Look = Look {} // to go back to
+    crop_step: u64 = 0 // where the crop sits in the undo list
     crop_base: Frame = Frame {} // the frame before straightening shrank it
     crop_part: u64 = 0
     exporting: bool = false
@@ -345,6 +347,7 @@ fn Lab.relist(mut l: Lab) {
         if p.tile.state == .Loading { l.dropped.push(p.tile.req) }
         if !p.tile.image.is_none() { l.stale.push(p.tile.image) }
     }
+    if !found { l.spot = 99 }
     if !found { l.focus = if l.photos.is_empty() { 0 } else { std.num.min(place, l.photos.len() - 1) } }
     l.show_focus()
     if !l.photos.is_empty() && !l.photos[l.focus].marked { for i in 0..l.photos.len() { l.photos[i].marked = i == l.focus } }
@@ -519,11 +522,23 @@ pub fn Lab.rename(mut l: Lab, name: str) {
 }
 
 /// The picture shows the crop; spots are kept in fractions of the whole photo, so recropping leaves them in place.
+/// Spots can be placed only while the whole developed crop is on screen.
+fn Lab.brushing(l: Lab) -> bool {
+    l.brush > 0 && !l.zoom && !l.cropping && !l.grid && !l.exporting && l.focus < l.photos.len() && !l.photos[l.focus].look.film.is_empty()
+}
+
+/// The point of the original photo shown at a point of the straightened one, both in fractions. `back` goes the other way.
+fn turned(x: f64, y: f64, degrees: f64, w: f64, h: f64, back: bool) -> (f64, f64) {
+    let a = radians(if back { -(degrees) } else { degrees })
+    let dx = (x - 0.5) * w
+    let dy = (y - 0.5) * h
+    (0.5 + (std.f64.cos(a) * dx - std.f64.sin(a) * dy) / w, 0.5 + (std.f64.sin(a) * dx + std.f64.cos(a) * dy) / h)
+}
+
 fn Lab.spot_drag(mut l: Lab, kind: ui.DragKind, u: f64, w: f64) {
-    if l.focus >= l.photos.len() || l.brush == 0 || kind == .End || kind == .Cancel { return }
+    if !l.brushing() || kind == .End || kind == .Cancel { return }
     let k = l.photos[l.focus].look.clone()
-    let x = k.crop_x + std.f64.clamp(u, 0.0, 1.0) * k.crop_w
-    let y = k.crop_y + std.f64.clamp(w, 0.0, 1.0) * k.crop_h
+    let (x, y) = turned(k.crop_x + std.f64.clamp(u, 0.0, 1.0) * k.crop_w, k.crop_y + std.f64.clamp(w, 0.0, 1.0) * k.crop_h, k.angle, l.photo_w, l.photo_h, false)
     if kind == .Move {
         let at = l.spot
         if at < k.spots.len() { l.edit_some(30, true) { mut q => q.spots[at].x = x; q.spots[at].y = y } }
@@ -541,7 +556,7 @@ fn Lab.spot_drag(mut l: Lab, kind: ui.DragKind, u: f64, w: f64) {
     }
     l.editing = 0
     if hit < 99 { l.spot = hit; return }
-    if k.spots.len() >= MAX_SPOTS { l.note = "That's as many spots as one print can take"; return }
+    if k.spots.len() >= MAX_SPOTS { l.spot = 99; l.note = "That's as many spots as one print can take"; return }
     l.spot = k.spots.len()
     let ev = if l.brush == 1 { 0.7 } else { -0.7 }
     l.edit_some(30, true) { mut q => q.spots.push(Spot { x, y, ev }) }
@@ -712,6 +727,7 @@ pub fn Lab.on(mut l: Lab, m: LabMsg) needs { Dark, std.sys.Fs } {
     l.naming = false // anything else ends the typing
     match m {
         .Click { at, cmd, shift } => {
+            l.editing = 0 // the next slider move may reach other photos, so it is a new step
             if at >= l.photos.len() { return }
             if shift {
                 let lo = std.num.min(at, l.focus)
@@ -726,6 +742,7 @@ pub fn Lab.on(mut l: Lab, m: LabMsg) needs { Dark, std.sys.Fs } {
             }
         }
         .MarkAll => {
+            l.editing = 0
             let all = l.marked() == l.photos.len()
             for i in 0..l.photos.len() { l.photos[i].marked = !all || i == l.focus }
         }
@@ -746,9 +763,9 @@ pub fn Lab.on(mut l: Lab, m: LabMsg) needs { Dark, std.sys.Fs } {
             l.edit(0) { mut k => k.paper = id.clone() }
         }
         .Format { ix } => l.edit(0) { mut k => k.format = ix }
-        .ResetPart { ix } => l.edit(0) { mut k => reset_part(mut k, ix) }
+        .ResetPart { ix } => { l.edit_some(0, ix == 5) { mut k => reset_part(mut k, ix) }; if ix == 5 { l.spot = 99 } }
         .Fold { ix } => l.open[ix] = !l.open[ix]
-        .Zoom => { l.grid = false; l.zoom = !l.zoom; l.cx = 0.5; l.cy = 0.5; l.main_dirty = true }
+        .Zoom => { l.grid = false; l.brush = 0; l.zoom = !l.zoom; l.cx = 0.5; l.cy = 0.5; l.main_dirty = true }
         .Full => { l.full = !l.full; l.grid = false; if l.zoom { l.main_dirty = true } }
         .Undo => { let step = try l.undo.pop(); if move step is .Ok(u) { l.redo.push(l.restore(u)) } }
         .Redo => { let step = try l.redo.pop(); if move step is .Ok(u) { l.undo.push(l.restore(u)) } }
@@ -770,13 +787,13 @@ pub fn Lab.on(mut l: Lab, m: LabMsg) needs { Dark, std.sys.Fs } {
         }
         .Remove => {
             if l.photos.is_empty() || l.cropping { return }
-            if l.brush > 0 { l.on(LabMsg.SpotRemove); return } // Delete means the spot while working on spots
             let n = l.marked()
             let back = l.filter == 3
             l.flag { mut f => f.gone = !back }
             let what = if n == 1 { "1 photo" } else { "$n photos" }
             l.note = if back { "Put $what back on the roll" } else { "Took $what off. Files kept." }
         }
+        .Delete => l.on(if l.brushing() && l.spot < l.photos[l.focus].look.spots.len() { LabMsg.SpotRemove } else { LabMsg.Remove }) // the key; the button always means the photo
         .Trash => {
             if l.filter != 3 || l.photos.is_empty() { return }
             if !l.trashing { l.trashing = true; return }
@@ -803,7 +820,7 @@ pub fn Lab.on(mut l: Lab, m: LabMsg) needs { Dark, std.sys.Fs } {
         .TrashNo => l.trashing = false
         .Filter { ix } => { if l.cropping { l.end_crop() }; l.filter = ix; l.zoom = false; l.relist() }
         .Order => { l.oldest_first = !l.oldest_first; l.unsaved = true; l.relist() }
-        .Grid => { if l.cropping { l.end_crop() }; l.grid = !l.grid; l.exporting = false; l.full = false; l.zoom = false; l.show_focus(); l.main_dirty = true }
+        .Grid => { if l.cropping { l.end_crop() }; l.grid = !l.grid; l.brush = 0; l.exporting = false; l.full = false; l.zoom = false; l.show_focus(); l.main_dirty = true }
         .GridPage { by } => {
             let to = l.grid_page.to_i64() + by
             if to >= 0 && to.to_u64() * GRID_PAGE < l.photos.len() { l.grid_page = to.to_u64() }
@@ -827,8 +844,8 @@ pub fn Lab.on(mut l: Lab, m: LabMsg) needs { Dark, std.sys.Fs } {
         }
         .Rename => l.naming = l.recipe < l.recipes.len()
         .Named => {}
-        .DropLook => { if l.recipe < l.recipes.len() { let _ = try l.recipes.remove(l.recipe); l.unsaved = true } }
-        .Brush { ix } => { l.brush = ix; l.spot = 99; l.zoom = false; l.before = false; l.main_dirty = true }
+        .DropLook => { if l.recipe < l.recipes.len() { let _ = try l.recipes.remove(l.recipe); l.recipe = 99999; l.unsaved = true } }
+        .Brush { ix } => { if l.cropping { l.end_crop() }; l.brush = ix; l.spot = 99; l.zoom = false; l.before = false; l.main_dirty = true }
         .SpotDrag { kind, x, y } => l.spot_drag(kind, x.to_f64(), y.to_f64())
         .SpotSize { value } => { let at = l.spot; l.edit_some(31, true) { mut k => if at < k.spots.len() { k.spots[at].r = value.to_f64() } } }
         .SpotEv { value } => { let at = l.spot; l.edit_some(32, true) { mut k => if at < k.spots.len() { k.spots[at].ev = value.to_f64() } } }
@@ -860,6 +877,8 @@ pub fn Lab.on(mut l: Lab, m: LabMsg) needs { Dark, std.sys.Fs } {
             l.undo.push(Undo { looks: [SavedLook { path: l.photos[l.focus].path.clone(), look: p.clone() }] })
             l.redo.clear()
             l.crop_base = p.frame()
+            l.crop_was = p.clone()
+            l.crop_step = l.undo.len()
             l.cropping = true
             l.brush = 0
             l.exporting = false
@@ -870,8 +889,10 @@ pub fn Lab.on(mut l: Lab, m: LabMsg) needs { Dark, std.sys.Fs } {
         }
         .CropCancel => {
             if !l.cropping { return }
-            let step = try l.undo.pop()
-            if move step is .Ok(u) { let _ = l.restore(u) }
+            let was = l.crop_was.clone()
+            l.recrop { mut k => k.set_frame(was.frame()); k.angle = was.angle; k.ratio = was.ratio; k.flip = was.flip }
+            // Edits made meanwhile keep their place in the undo list.
+            if l.undo.len() == l.crop_step { let _ = try l.undo.pop() }
             l.end_crop()
         }
         .CropReset => { l.crop_base = Frame {}; l.recrop { mut k => k.set_frame(Frame {}); k.angle = 0.0; k.ratio = 0; k.flip = false }; l.main_dirty = true }
@@ -1149,7 +1170,7 @@ fn draw_saved(l: Lab, mut v: ui.View<Msg>, k: Look) {
             }
             for i in 0..l.recipes.len() {
                 let q = l.recipes[i]
-                let on = q.look == worn
+                let on = i == l.recipe && q.look == worn
                 let row = v.style(ui.Style { radius: 4.0, bg: .Some(rgb(if on { 0x434343 } else { 0x2f2f2f })) })
                 let name = text_style(mut v, 11.5, ui.FACE_MEDIUM, if on { WHITE } else { 0xcfcfcf })
                 let film = text_style(mut v, 10.5, ui.FACE_REGULAR, AMBER)
@@ -1164,7 +1185,8 @@ fn draw_saved(l: Lab, mut v: ui.View<Msg>, k: Look) {
             v.spacer("g", .Fill, .Fixed(4.0))
             v.row("b", ui.Box { gap: 6.0 }) { mut v =>
                 small_button(mut v, "Save this look", k.film.is_empty(), lab_msg(LabMsg.SaveLook))
-                if l.recipe < l.recipes.len() && !l.naming { small_button(mut v, "Rename", false, lab_msg(LabMsg.Rename)); small_button(mut v, "Delete", false, lab_msg(LabMsg.DropLook)) }
+                let held = l.recipe < l.recipes.len() && l.recipes[l.recipe].look == worn
+                if held && !l.naming { small_button(mut v, "Rename", false, lab_msg(LabMsg.Rename)); small_button(mut v, "Delete", false, lab_msg(LabMsg.DropLook)) }
             }
             if l.naming && l.recipe < l.recipes.len() {
                 let box = v.style(ui.Style { radius: 4.0, bg: .Some(rgb(WELL)), color: .Some(rgb(TEXT)), border_w: 1.0, border: .Some(rgb(0x4a4a4a)), pad: ui.Insets.xy(8.0, 4.0) })
@@ -1421,8 +1443,9 @@ fn draw_rings(l: Lab, mut v: ui.View<Msg>, w: f32, h: f32) {
         for i in 0..k.spots.len() {
             let s = k.spots[i]
             let r = (s.r * long * pt * 0.7).to_f32() // where the effect is half gone
-            let x = ((s.x - k.crop_x) / k.crop_w).to_f32() * w
-            let y = ((s.y - k.crop_y) / k.crop_h).to_f32() * h
+            let (cx, cy) = turned(s.x, s.y, k.angle, l.photo_w, l.photo_h, true)
+            let x = ((cx - k.crop_x) / k.crop_w).to_f32() * w
+            let y = ((cy - k.crop_y) / k.crop_h).to_f32() * h
             // A dark line outside a light one shows on any picture.
             for (d, w, ink) in [(1.5f32, 1.5f32, ui.Color.from_rgb(0x000000, 0.45)), (0.0f32, if i == l.spot { 2.0f32 } else { 1.2f32 }, ui.Color.from_rgb(0xffffff, if i == l.spot { 0.95 } else { 0.55 }))] {
                 c.arc(ui.canvas.Pt { x, y }, r + d, 0.0, 6.2832, ui.canvas.StrokeStyle { width: w, ink })
@@ -1454,7 +1477,7 @@ fn draw_picture(l: Lab, mut v: ui.View<Msg>) {
                 let shade = v.style(ui.Style { shadow_blur: if l.zoom { 0.0 } else { 18.0 }, shadow_dy: 4.0, shadow_alpha: if l.zoom { 0.0 } else { 0.45 }, bg: .Some(rgb(0x101010)) })
                 v.stack("print", ui.Box { w: .Fixed(iw * k), h: .Fixed(ih * k), style: shade }) { mut v =>
                     v.image("main", ui.Size { w: iw * k, h: ih * k }, l.main.image)
-                    if l.brush > 0 {
+                    if l.brushing() {
                         draw_rings(l, mut v, iw * k, ih * k)
                         v.rect("dab", ui.Box { h: .Fill })
                         v.on_drag(|e| { let kind = e.kind; .Some(lab_msg(LabMsg.SpotDrag { kind, x: (e.x - e.rect.x) / e.rect.w, y: (e.y - e.rect.y) / e.rect.h })) })
@@ -1682,8 +1705,8 @@ fn lab_keys(l: Lab, mut v: ui.View<Msg>) {
     v.key(.Char { ch: 'z' }, ui.Mods { cmd: true, shift: true }, lab_msg(LabMsg.Redo))
     v.key(.Char { ch: 'Z' }, ui.Mods { cmd: true, shift: true }, lab_msg(LabMsg.Redo))
     v.key(.Char { ch: '.' }, ui.Mods {}, lab_msg(LabMsg.Favourite))
-    v.key(.Backspace, ui.Mods {}, lab_msg(LabMsg.Remove))
-    v.key(.Delete, ui.Mods {}, lab_msg(LabMsg.Remove))
+    v.key(.Backspace, ui.Mods {}, lab_msg(LabMsg.Delete))
+    v.key(.Delete, ui.Mods {}, lab_msg(LabMsg.Delete))
     v.key(.Char { ch: 'g' }, ui.Mods {}, lab_msg(LabMsg.Grid))
     v.key(.Char { ch: 'c' }, ui.Mods {}, lab_msg(LabMsg.Crop))
     v.key(.Char { ch: 'e' }, ui.Mods { cmd: true }, lab_msg(LabMsg.Export))

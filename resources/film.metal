@@ -10,7 +10,7 @@ constant int O_INHIBIT = 64, O_CURVE = 448, O_PAPER = 832;
 constant int O_BASE = 1216, O_DYE = 1257, O_PRINT = 1380, O_PBASE = 1503, O_PDYE = 1544, O_VIEW = 1667, O_SPOT = 1790;
 
 // Full-resolution pixel of (0,0), microns per pixel; then the photo's size and the crop, for work done at the enlarger.
-struct Region { float2 origin; float pitch; float seed; float2 photo, corner, frame; };
+struct Region { float2 origin; float pitch; float seed; float2 photo, corner, frame, turn; };
 
 static float curve(constant float *p, int table, int layer, float x, float x0, float dx) {
     float t = clamp((x - x0) / dx, 0.0f, float(NC - 1) - 0.001f);
@@ -72,10 +72,11 @@ kernel void veil(texture2d<float, access::read> e [[texture(0)]], texture2d<floa
 // Dodging and burning, as log10 of the change in brightness wanted at this point.
 static float held(constant float *p, constant Region &r, float2 g) {
     float2 at = r.origin + g + 0.5f;
+    float2 c = at - 0.5f * r.photo, q = 0.5f * r.photo + float2(r.turn.x * c.x - r.turn.y * c.y, r.turn.y * c.x + r.turn.x * c.y); // as in place
     float sum = p[52] * smoothstep(0.35f, 1.0f, length((at - r.corner) / r.frame - 0.5f) * 1.41421f);
     for (int i = 0; i < int(p[53]); i++) {
         constant float *s = p + O_SPOT + i * 4;
-        float d = length(at - float2(s[0], s[1]) * r.photo) / (s[2] * max(r.photo.x, r.photo.y));
+        float d = length(q - float2(s[0], s[1]) * r.photo) / (s[2] * max(r.photo.x, r.photo.y));
         sum += s[3] * (1.0f - smoothstep(0.35f, 1.0f, d)); // a hand is never still, so edges are soft
     }
     return sum;

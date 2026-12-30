@@ -16,6 +16,7 @@ const RAW_EV: f64 = 0.53
 // Processing constants; sources are in data/process.json. The three for pushing are estimates: no maker publishes them.
 const PUSH_SPEED: f64 = 0.9 // share of a stop gained per stop of slide push
 const PUSH_DMAX: f64 = 0.05 // of a slide's black lost per stop
+const PUSH_SLOPE: f64 = 0.04 // slide contrast gained per stop; Kodak says only "slightly"
 const PUSH_GRAIN: f64 = 0.10 // extra granularity per stop
 // Slide film in C-41 against the same film in its own process: layer contrasts of 1.52, 2.26 and 2.00 (Kodak patent,
 // Elite II 100) over Ektachrome's 1.65, 1.91 and 1.87. Other slide films are assumed to change alike.
@@ -56,7 +57,7 @@ pub struct Stock {
 pub struct Filter { id: str, name: str, mono: bool, t: Vec<f64> }
 
 /// One place held back (dodged, brighter) or given more light (burned, darker) under the enlarger.
-/// Position and radius are fractions of the whole photo; the radius counts against its longer side.
+/// Position and radius are fractions of the whole photo before straightening, so a spot stays on its subject; the radius counts against its longer side.
 @derive(std.Json, Copy, Eq)
 pub struct Spot { x: f64, y: f64, r: f64 = 0.15, ev: f64 = 0.5 }
 
@@ -255,12 +256,15 @@ fn pushed(k: Pack, mut s: Stock, push: f64) {
     if s.slide {
         for l in 0..3u64 { for i in 0..NC {
             let x = LE0 + i.to_f64() * DLE
-            s.curves[l * NC + i] = at_curve(was, l, x + PUSH_SPEED * push * STOP) * (1.0 - PUSH_DMAX * push)
+            let d = at_curve(was, l, x * (1.0 + PUSH_SLOPE * push) + PUSH_SPEED * push * STOP)
+            let deep = d / was[l * NC] // only the blacks weaken
+            s.curves[l * NC + i] = d * (1.0 - PUSH_DMAX * push * deep * deep * deep)
         } }
     } else {
         let own = s.dev.len() > 1
         let ix = k.film(if own { s.id } else if s.mono { "trix_400" } else { "kodak_portra_800" }) ?? return
         let kin = k.films[ix]
+        if kin.dev.len() < 2 || kin.devs.len() < kin.dev.len() * 3 * NC { return } // no measurements in this data file
         // Where no pull was measured, it mirrors half the first push.
         let pulled = push < kin.dev[0]
         let to = if pulled { -(push) } else { push }
@@ -307,7 +311,10 @@ fn reaching(curve: Vec<f64>, most: f64) -> Vec<f64> {
 
 const STEPS: u64 = 240
 
-fn share(a: Vec<f64>, b: Vec<f64>, n: u64, soft: f64, hard: f64) -> f64 { exp10(soft - a[n]) + exp10(hard - b[n]) }
+/// How far exposures of this log strength go towards density `n`. `mix` at either end leaves one exposure out altogether.
+fn share(a: Vec<f64>, b: Vec<f64>, n: u64, mix: f64, soft: f64, hard: f64) -> f64 {
+    std.f64.min(1.0 - mix, 1.0) * exp10(soft - a[n]) + std.f64.min(1.0 + mix, 1.0) * exp10(hard - b[n])
+}
 
 /// Two exposures on one sheet, through the softest filter and the hardest. A density is reached when the shares each
 /// exposure has earned towards it, on its own grade's curve, add up to one.
@@ -315,19 +322,20 @@ fn split_grade(k: Pack, mut q: Stock, mix: f64) {
     let soft = k.papers.find_index { p => p.id == "mg00" } ?? 0
     let hard = k.papers.find_index { p => p.id == "mg5" } ?? 0
     let most = std.f64.min(k.papers[soft].curves[NC - 1], k.papers[hard].curves[NC - 1]) * 0.999
+    let least = std.f64.min(k.papers[soft].curves[0], k.papers[hard].curves[0]) // the paper's own fog
     let a = reaching(k.papers[soft].curves, most)
     let b = reaching(k.papers[hard].curves, most)
     let n: u64 = 0
     for i in 0..NC {
         let x = LE0 + i.to_f64() * DLE
-        while n + 1 < STEPS && share(a, b, n + 1, x - mix * 0.6, x + mix * 0.6 - q.shift) >= 1.0 { n += 1 }
+        while n + 1 < STEPS && share(a, b, n + 1, mix, x + q.shift, x) >= 1.0 { n += 1 }
         let d = n.to_f64()
         if n + 1 < STEPS {
-            let hi = share(a, b, n, x - mix * 0.6, x + mix * 0.6 - q.shift)
-            let lo = share(a, b, n + 1, x - mix * 0.6, x + mix * 0.6 - q.shift)
-            if hi > 1.0 && hi - lo > 0.000001 { d += (hi - 1.0) / (hi - lo) }
+            let hi = share(a, b, n, mix, x + q.shift, x)
+            let lo = share(a, b, n + 1, mix, x + q.shift, x)
+            if hi > 1.0 && lo > 0.0 && lo < 1.0 { d += std.f64.log10(hi) / std.f64.log10(hi / lo) }
         }
-        for l in 0..3u64 { q.curves[l * NC + i] = most * d / (STEPS - 1).to_f64() }
+        for l in 0..3u64 { q.curves[l * NC + i] = std.f64.max(most * d / (STEPS - 1).to_f64(), least) }
     }
 }
 
@@ -464,7 +472,13 @@ pub fn Pack.params(k: Pack, look: Look, rendered: bool) -> Vec<f32> {
     }
 
     // Enlarger: what each paper layer receives through the negative, relative to a grey negative.
-    let grey = densities(f, [shift * STOP, shift * STOP, shift * STOP])
+    // Read through the same tables as the shader, so the two agree exactly on what a grey negative is.
+    let grey: [f64; 3] = [0.0, 0.0, 0.0]
+    for l in 0..3u64 {
+        let x = shift * STOP
+        for c in 0..3u64 { x = x - coupler(l, c) * amount * at_curve(inhibit, c, shift * STOP) }
+        grey[l] = at_curve(free, l, x)
+    }
     for l in 0..3u64 {
         let sum = 0.0
         for w in 0..NW { sum += transmit(f, grey, w) * q.sens[l * NW + w] * k.enlarger[w] }
