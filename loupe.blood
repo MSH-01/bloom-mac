@@ -150,8 +150,9 @@ pub fn Lab.print_rect(l: Lab) -> ui.Rect {
     let (vw, vh) = l.viewer()
     let iw = l.main.w.to_f64().to_f32()
     let ih = l.main.h.to_f64().to_f32()
-    let k = l.print_scale(vw, vh)
-    ui.Rect { x: l.viewer_x() + (vw - iw * k) / 2.0, y: TOOLBAR_H + (vh - ih * k) / 2.0, w: iw * k, h: ih * k }
+    let room = vh - l.caption_h()
+    let k = l.print_scale(vw, room)
+    ui.Rect { x: l.viewer_x() + (vw - iw * k) / 2.0, y: TOOLBAR_H + (room - ih * k) / 2.0, w: iw * k, h: ih * k }
 }
 
 fn unit(x: f64) -> bool { x >= 0.0 && x <= 1.0 }
@@ -175,10 +176,10 @@ pub fn Lab.loupe_spot(l: Lab) -> Option<LoupeSpot> {
         .Grid { at, fx, fy } => if l.grid { l.thumb_spot(at, fx.to_f64(), fy.to_f64()) } else { .None }
         .Strip => {
             if l.grid || l.full || l.bare { return .None }
-            let along = p.x - 12.0
+            let along = p.x - l.viewer_x().to_f64() - 12.0
             if along < 0.0 { return .None }
-            let cell = std.f64.floor(along / CELL.to_f64())
-            l.thumb_spot(l.first + cell.to_u64(), (along - cell * CELL.to_f64()) / 100.0, (p.y - (l.win_h - STRIP_H + 1.0 + 10.0).to_f64()) / 67.0)
+            let cell = std.f64.floor(along / l.cell().to_f64())
+            l.thumb_spot(l.first + cell.to_u64(), (along - cell * l.cell().to_f64()) / l.strip_w.to_f64(), (p.y - (l.win_h - l.strip_h() + 1.0 + 10.0).to_f64()) / l.thumb_h().to_f64())
         }
         .View => {
             if l.grid || l.comparing() || l.focus >= l.photos.len() || l.main_whole || l.shown != l.photos[l.focus].path || l.main.w == 0 { return .None }
@@ -205,7 +206,7 @@ fn Lab.seat_at(l: Lab, x: f64, y: f64) -> Seat {
     let (vw, vh) = l.viewer()
     let from = l.viewer_x().to_f64()
     if x >= from && x < from + vw.to_f64() && y >= TOOLBAR_H.to_f64() && y < (TOOLBAR_H + vh).to_f64() { return .View }
-    if !l.full && !l.bare && y > (l.win_h - STRIP_H).to_f64() { .Strip } else { .Nowhere }
+    if !l.full && !l.bare && x >= from && y > (l.win_h - l.strip_h()).to_f64() { .Strip } else { .Nowhere }
 }
 
 // ------------------------------------------------------------------ Answering the pointer
@@ -445,7 +446,7 @@ pub fn Lab.loupe_params(mut l: Lab, at: u64) -> Vec<f32> {
     let p = l.loupe
     // While the pointer is on the panels, the lens tries not to cover them.
     let (vw, _) = l.viewer()
-    let lo = if p.parked && p.seat == .View && !l.full && l.panels { FILMS_W.to_f64() } else { 0.0 }
+    let lo = if p.parked && p.seat == .View && !l.full && l.panels { PANEL_W.to_f64() } else { 0.0 }
     let hi = if lo > 0.0 { lo + vw.to_f64() } else { l.win_w.to_f64() }
     let (dx, dy, left) = lens_place(p.x, p.y, lo, hi, l.win_h.to_f64(), p.outer(), p.reach(), if p.seat == .Strip { -0.96 } else { 0.7071 }, p.left) // above the filmstrip, so the next photo stays in view
     let reach = std.f64.hypot(dx, dy)

@@ -89,25 +89,20 @@ fn draw_depth(l: Lab, mut v: ui.View<Msg>) {
     let light = v.style(ui.Style { bg: .Some(lighten(0.13)) })
     let down = v.style(ui.Style { gradient: .Some(ui.Gradient { from: shade(0.42), to: shade(0.0), vertical: true }) })
     let right = v.style(ui.Style { gradient: .Some(ui.Gradient { from: shade(0.26), to: shade(0.0) }) })
-    let left = v.style(ui.Style { gradient: .Some(ui.Gradient { from: shade(0.0), to: shade(0.26) }) })
-    let (w, h) = (v.vp().w, v.vp().h)
+let (w, h) = (v.vp().w, v.vp().h)
     let (vw, vh) = l.viewer_in(w, h)
     let x = l.viewer_x()
-    // Projects has no panel on the right and no filmstrip, and before there are photos there are no panels at all.
+    // Before there are photos there is no panel. The browser's bar comes first when it is on its own.
     let bare = l.files.is_empty() || !l.problem.is_empty()
-    let decks = l.filter == PROJECTS && !l.exporting && !l.cropping
-    if bare { x = 0.0; vw = w } else if decks { vw = w - x; vh = h - TOOLBAR_H - STATUS_H - 1.0 } else if l.photos.is_empty() || l.grid { vh = h - TOOLBAR_H - STATUS_H - 1.0 }
+    let top = TOOLBAR_H
+    if bare { x = 0.0; vw = w }
+    if !bare && !l.exporting && !l.cropping && (l.filter == PROJECTS || l.photos.is_empty() || (l.grid && !l.full)) { top += STATUS_H + 1.0; vh = h - top - (if l.filter == PROJECTS || l.photos.is_empty() { 0.0 } else { TOOLS_H + 1.0 }) }
     v.stack("depth", ui.Box { w: .Fixed(0.0), h: .Fixed(0.0) }) { mut v =>
         v.stack("over", ui.Box { w: .Fixed(w), h: .Fixed(h), style: over }) { mut v =>
             v.rect("bar", ui.Box { h: .Fixed(1.0), style: light })
             if l.full { return }
-            if l.exporting { v.col("top", ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { top: TOOLBAR_H } }) { mut v => v.rect("r", ui.Box { w: .Fixed(w), h: .Fixed(6.0), style: down }) } } else {
-                v.col("top", ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left: x, top: TOOLBAR_H } }) { mut v => v.rect("r", ui.Box { w: .Fixed(vw), h: .Fixed(7.0), style: down }) }
-                if l.panels && !bare {
-                    v.col("lft", ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left: x, top: TOOLBAR_H } }) { mut v => v.rect("r", ui.Box { w: .Fixed(5.0), h: .Fixed(vh), style: right }) }
-                    if !decks { v.col("rgt", ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left: x + vw - 5.0, top: TOOLBAR_H } }) { mut v => v.rect("r", ui.Box { w: .Fixed(5.0), h: .Fixed(vh), style: left }) } }
-                }
-            }
+            v.col("top", ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left: x, top } }) { mut v => v.rect("r", ui.Box { w: .Fixed(vw), h: .Fixed(7.0), style: down }) }
+            if x > 0.0 { v.col("lft", ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left: x, top } }) { mut v => v.rect("r", ui.Box { w: .Fixed(5.0), h: .Fixed(vh), style: right }) } }
         }
     }
 }

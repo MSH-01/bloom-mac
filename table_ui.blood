@@ -74,33 +74,29 @@ fn draw_table_page(l: Lab, mut v: ui.View<Msg>) {
     let g = l.table_group() ?? return
     let all = l.photos.len()
     let laid = l.laid()
-    let some = !l.picked().is_empty()
     if !l.naming { table_keys(l, mut v) }
-    toolbar(mut v, true, l.shelf.groups[g].name, "$laid of $all on the table", |mut v| {
-        tool(mut v, "square.grid.2x2", "Grid", false, false, lab_msg(LabMsg.Grid))
-        tool(mut v, "arrow.uturn.backward", "Undo", false, l.undo.is_empty(), lab_msg(LabMsg.Undo))
-        tool(mut v, "arrow.uturn.forward", "Redo", false, l.redo.is_empty(), lab_msg(LabMsg.Redo))
-    }) { mut v =>
-        tool(mut v, "square.and.arrow.down.on.square", "Place all", false, laid == all, table_msg(.PlaceAll))
-        tool(mut v, "tray.and.arrow.down", "Put back", false, !some, table_msg(.Off))
-        tool(mut v, "rectangle.3.group", "Arrange", false, laid == 0, table_msg(.Menu))
-        tool(mut v, "circle.lefthalf.filled", "Backdrop", l.shelf.groups[g].paper == 1, false, table_msg(.Paper))
-        tool(mut v, "minus.magnifyingglass", "Smaller", false, false, table_msg(.Zoom { by: 0.8 }))
-        tool(mut v, "plus.magnifyingglass", "Larger", false, false, table_msg(.Zoom { by: 1.25 }))
-        tool(mut v, "arrow.up.left.and.down.right.magnifyingglass", "Show all", false, laid == 0, table_msg(.Fit))
-        v.spacer("gap", .Fixed(8.0), .Fixed(1.0))
-        main_button(mut v, "Export", laid == 0 || !l.batch.is_empty(), table_msg(.Export))
-    }
+    lab_bar(l, mut v, l.shelf.groups[g].name, "$laid of $all on the table", .Some(table_msg(.Export)))
     v.row("lab", ui.Box { h: .Fill }) { mut v =>
-        if l.panels { draw_films(l, mut v); hairline_v(mut v, "e1") }
-        draw_table(l, mut v)
-        if l.panels { hairline_v(mut v, "e2"); draw_adjust(l, mut v) }
+        if l.panels { draw_panel(l, mut v) }
+        v.col("main", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            draw_table(l, mut v)
+            hairline_h(mut v, "e3")
+            draw_tools(l, mut v)
+            if !l.bare { draw_browser(l, mut v) }
+        }
     }
-    hairline_h(mut v, "e3")
-    draw_status(l, mut v)
-    if l.bare { return }
-    hairline_h(mut v, "e4")
-    draw_filmstrip(l, mut v)
+}
+
+fn table_tools(l: Lab, mut v: ui.View<Msg>, wide: bool) {
+    let g = l.table_group() ?? return
+    let laid = l.laid()
+    strip_tool(mut v, wide, "square.and.arrow.down.on.square", "Place all", false, laid == l.photos.len(), table_msg(.PlaceAll))
+    strip_tool(mut v, wide, "tray.and.arrow.down", "Put back", false, l.picked().is_empty(), table_msg(.Off))
+    strip_tool(mut v, wide, "rectangle.3.group", "Arrange", false, laid == 0, table_msg(.Menu))
+    strip_tool(mut v, wide, "circle.lefthalf.filled", "Backdrop", l.shelf.groups[g].paper == 1, false, table_msg(.Paper))
+    strip_tool(mut v, wide, "minus.magnifyingglass", "Smaller", false, false, table_msg(.Zoom { by: 0.8 }))
+    strip_tool(mut v, wide, "plus.magnifyingglass", "Larger", false, false, table_msg(.Zoom { by: 1.25 }))
+    strip_tool(mut v, wide, "arrow.up.left.and.down.right.magnifyingglass", "Show all", false, laid == 0, table_msg(.Fit))
 }
 
 fn table_keys(l: Lab, mut v: ui.View<Msg>) {

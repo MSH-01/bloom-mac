@@ -4,6 +4,7 @@ namespace gr_transfer
 
 extern service Hand {
     fn mouse(kind: i32, x: f32, y: f32) = "lab_test_mouse"
+    fn awake() -> u32 = "lab_test_awake"
     fn press(k: [u8], code: u32) = "lab_test_press"
     fn pick(item: [u8]) = "lab_test_pick"
     fn lights() -> f32 = "lab_test_lights"
@@ -78,7 +79,8 @@ pub fn walk_loupe(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut pixels
     a.on(lab_msg(LabMsg.Click { at: 0, cmd: false, shift: false }))
     settle_loupe(mut r, mut a, mut pixels, "lab ready")
     let (w, h) = (a.lab.win_w, a.lab.win_h)
-    let strip = h - 118.0 + 11.0 + 33.0
+    let (first, strip) = a.lab.strip_point(0)
+    let cell = a.lab.cell()
     Cam.log("loupe: memory before opening ${Hand.mb()} MB")
     Hand.press("`", 50)
     settle_loupe(mut r, mut a, mut pixels, "opened with the key")
@@ -90,11 +92,11 @@ pub fn walk_loupe(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut pixels
     for i in 0..a.lab.photos.len() {
         if i > 5 { break }
         let raw = a.lab.photos[i].raw
-        Hand.mouse(0, 12.0 + 112.0 * i.to_f64().to_f32() + 55.0, strip)
+        Hand.mouse(0, first + cell * i.to_f64().to_f32(), strip)
         settle_loupe(mut r, mut a, mut pixels, "strip photo $i first time, raw $raw")
         if i < 3 { shoot(mut r, "03-strip-$i") }
     }
-    Hand.mouse(0, 12.0 + 55.0, strip)
+    Hand.mouse(0, first, strip)
     settle_loupe(mut r, mut a, mut pixels, "strip photo 0 again")
     for i in 0..4u64 {
         a.on(lab_msg(LabMsg.Loupe { m: .Zoom { by: if i == 0 { -4 } else { 1 } } }))
@@ -108,19 +110,19 @@ pub fn walk_loupe(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut pixels
     if a.lab.loupe.level + 1 != was { Cam.log("failed: the minus key went from level $was to ${a.lab.loupe.level}") }
     a.on(lab_msg(LabMsg.Loupe { m: .Zoom { by: -4 } }))
     a.on(lab_msg(LabMsg.Loupe { m: .Zoom { by: 1 } }))
-    for p in [("left", 262.0f32, 300.0f32), ("right", w - 300.0, 300.0), ("top", 700.0, 130.0), ("bottom", 700.0, h - 225.0), ("corner", w - 300.0, h - 225.0), ("strip-end", w - 340.0, strip)] {
+    for p in [("left", 290.0f32, 300.0f32), ("right", w - 24.0, 300.0), ("top", 700.0, 130.0), ("bottom", 700.0, h - 180.0), ("corner", w - 24.0, h - 180.0), ("strip-end", w - 340.0, strip)] {
         Hand.mouse(0, p.1, p.2)
         settle_loupe(mut r, mut a, mut pixels, p.0)
         shoot(mut r, "05-edge-${p.0}")
     }
-    glide(mut r, mut a, mut pixels, "across the viewer", 300.0, 150.0, w - 320.0, h - 220.0)
+    glide(mut r, mut a, mut pixels, "across the viewer", 300.0, 150.0, w - 40.0, h - 200.0)
     settle_loupe(mut r, mut a, mut pixels, "after the viewer")
-    glide(mut r, mut a, mut pixels, "along the filmstrip", 20.0, strip, 680.0, strip)
+    glide(mut r, mut a, mut pixels, "along the filmstrip", 290.0, strip, 900.0, strip)
     settle_loupe(mut r, mut a, mut pixels, "after the filmstrip")
     // The pointer moves to a slider: the lens stays on its spot, clear of the panel, and follows the edit.
-    Hand.mouse(0, w - 420.0, 330.0)
+    Hand.mouse(0, 420.0, 330.0)
     settle_loupe(mut r, mut a, mut pixels, "before the panel")
-    Hand.mouse(0, w - 100.0, 300.0)
+    Hand.mouse(0, 100.0, 300.0)
     a.on(lab_msg(LabMsg.Set { knob: .Exposure, value: 1.0 }))
     settle_loupe(mut r, mut a, mut pixels, "parked, exposure +1")
     shoot(mut r, "06-parked")
@@ -137,9 +139,9 @@ pub fn walk_loupe(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut pixels
     settle_loupe(mut r, mut a, mut pixels, "cropped and straightened")
     shoot(mut r, "07-cropped")
     // A click still selects.
-    Hand.mouse(0, 12.0 + 112.0 + 55.0, strip)
+    Hand.mouse(0, first + cell, strip)
     settle_loupe(mut r, mut a, mut pixels, "over the second photo")
-    Hand.mouse(1, 12.0 + 112.0 + 55.0, strip)
+    Hand.mouse(1, first + cell, strip)
     settle_loupe(mut r, mut a, mut pixels, "clicked the second photo")
     if a.lab.focus != 1 || !a.lab.loupe.open { Cam.log("failed: clicking under the loupe") }
     shoot(mut r, "08-clicked")
@@ -148,18 +150,19 @@ pub fn walk_loupe(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut pixels
     Hand.mouse(0, 330.0, 130.0)
     settle_loupe(mut r, mut a, mut pixels, "grid tile")
     shoot(mut r, "09-grid")
-    glide(mut r, mut a, mut pixels, "across the grid", 40.0, 100.0, w - 40.0, 240.0)
+    glide(mut r, mut a, mut pixels, "across the grid", 300.0, 100.0, w - 40.0, 240.0)
     settle_loupe(mut r, mut a, mut pixels, "after the grid")
     a.on(lab_msg(LabMsg.Grid))
     a.on(lab_msg(LabMsg.Loupe { m: .Size { by: 1 } }))
     for size in [("large", 2000u32, 1200u32), ("small", 1040u32, 680u32)] {
         Cam.test_resize(size.1, size.2)
         settle_loupe(mut r, mut a, mut pixels, "resized to ${size.0}")
-        let (sw, sh) = (a.lab.win_w, a.lab.win_h)
-        Hand.mouse(0, sw / 2.0 - 60.0, 250.0)
+        let sw = a.lab.win_w
+        Hand.mouse(0, sw / 2.0 + 60.0, 250.0)
         settle_loupe(mut r, mut a, mut pixels, "${size.0} window, viewer")
         shoot(mut r, "10-${size.0}-viewer")
-        Hand.mouse(0, 12.0 + 112.0 * 4.0 + 50.0, sh - 118.0 + 11.0 + 33.0)
+        let (fx, fy) = a.lab.strip_point(4)
+        Hand.mouse(0, fx, fy)
         settle_loupe(mut r, mut a, mut pixels, "${size.0} window, strip")
         shoot(mut r, "10-${size.0}-strip")
         a.on(lab_msg(LabMsg.Loupe { m: .Size { by: -1 } }))
@@ -170,7 +173,8 @@ pub fn walk_loupe(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut pixels
     settle_loupe(mut r, mut a, mut pixels, "closed")
     a.on(lab_msg(LabMsg.Loupe { m: .Toggle }))
     settle_loupe(mut r, mut a, mut pixels, "open again")
-    Hand.mouse(0, 12.0 + 112.0 + 50.0, a.lab.win_h - 118.0 + 44.0)
+    let (nx, ny) = a.lab.strip_point(1)
+    Hand.mouse(0, nx, ny)
     let from = Hand.us()
     while !a.lab.loupe.busy && Hand.us() - from < 1000000 {
         let _ = turn(mut r, mut a, false)

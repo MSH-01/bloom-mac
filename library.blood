@@ -78,7 +78,7 @@ pub const HUD_RULES: u64 = 3
 
 @derive(Copy)
 pub enum LibMsg {
-    Source { filter: u64, group: u64 }, Side { ix: u64 }, Info { ix: u64 }, Panels, Layout, StepMore { by: i64 }
+    Source { filter: u64, group: u64 }, Side { ix: u64 }, Panels, Captions, Size { w: f32, done: bool }, View { ix: u64 }, Layout, StepMore { by: i64 }
     Stars { n: i64 }, StarBy { by: i64 }, MinStars { n: i64 }, Sort { ix: u64 }
     RateMenu, SortMenu, NewMenu, Over { at: u64 }, Off { at: u64 }, PhotoMenu { at: u64 }, RowMenu { id: u64 }, FilmMenu, StarsMenu, DaysMenu
     New { kind: u64, fill: bool }, NewIn { kind: u64, id: u64 }, Rename { id: u64 }, Drop { id: u64 }, Fold { id: u64 }, Put { id: u64 }, TakeOut, KeyPhoto, MoveInto { id: u64, to: u64 }, ByDay, Keep
@@ -93,7 +93,7 @@ pub enum LibMsg {
 
 /// Photos, or a line of the library, held under the pointer.
 @derive(Copy)
-pub struct Carry { down: bool = false, moving: bool = false, row: u64 = 0, at: u64 = 0, x0: f32 = 0.0, y0: f32 = 0.0, x: f32 = 0.0, y: f32 = 0.0 }
+pub struct Carry { down: bool = false, moving: bool = false, row: u64 = 0, at: u64 = 0, x0: f32 = 0.0, y0: f32 = 0.0, x: f32 = 0.0, y: f32 = 0.0, tab: u64 = 0 }
 
 fn lib_msg(m: LibMsg) -> Msg { lab_msg(LabMsg.Lib { m }) }
 

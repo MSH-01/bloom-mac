@@ -125,8 +125,8 @@ test "dragging from the filmstrip lays a photo where it is dropped" {
         let sh = ui.FakeShell {}
         let w = ui.Scene.open<Msg>(8192, 1360.0, 880.0)
         w.step_with(d, mut sh, ui.OutlineText {}, show)
-        let strip = spot(w, ui.key("root").child("strip"))
-        let t = spot(w, ui.key("root").child("lab").child("table"))
+        let strip = spot(w, ui.key("root").child("lab").child("main").child("strip"))
+        let t = spot(w, ui.key("root").child("lab").child("main").child("table"))
         let (vw, vh) = d.lab.viewer()
         assert near_enough(t.x, d.lab.viewer_x()) && near_enough(t.y, TOOLBAR_H) && near_enough(t.w, vw) && near_enough(t.h, vh)
         let who = d.lab.photos[0].path.clone()
@@ -169,7 +169,7 @@ test "the light table fits the smallest window and hangs photos over every edge"
             assert right_edge(first) <= last.x + 0.5
             for p in ["/A.JPG", "/B.JPG"] {
                 let (x, y) = d.lab.to_screen(spot_of(d.lab, p).x, spot_of(d.lab, p).y)
-                let r = spot(w, ui.key("root").child("lab").child("table").child("photos").child(p).child("p"))
+                let r = spot(w, ui.key("root").child("lab").child("main").child("table").child("photos").child(p).child("p"))
                 assert near_enough(r.x, x + d.lab.viewer_x()) && near_enough(r.y, y + TOOLBAR_H) && near_enough(r.w, 900.0)
             }
         }

@@ -18,7 +18,7 @@ test "every shortcut on the panel does something" {
         for column in shortcut_columns() { for group in column { for k in group.keys {
             let .Some(key) = k.key else { continue }
             let d = whole()?
-            d.app.lab.grid = k.name.contains("grid")
+            d.app.lab.grid = k.name.contains(" browser")
             d.app.lab.loupe.open = group.title == "Loupe"
             d.app.lab.full = k.name == "Close or cancel"
             if group.title == "Light table" { d.app.lab.shelf.groups.push(Group { id: 1, kind: TABLE, name: "T" }); d.app.lab.filter = GROUP; d.app.lab.group = 1 }

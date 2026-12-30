@@ -228,8 +228,25 @@ pub fn Lab.lib(mut l: Lab, m: LibMsg) needs { Dark, std.sys.Fs } {
             }
         }
         .Side { ix } => { l.left = ix; l.unsaved = true }
-        .Info { ix } => { l.right = ix; l.unsaved = true }
-        .Panels => { l.panels = !l.panels; l.resized = SETTLE }
+        .Panels => { if l.full { l.full = false; l.panels = true } else { l.panels = !l.panels }; l.show_focus(); l.resized = SETTLE; if l.zoom { l.main_dirty = true } }
+        .Captions => { l.captions = !l.captions; l.unsaved = true }
+        .Size { w, done } => {
+            if l.grid { l.grid_w = std.f32.clamp(w, GRID_LEAST, GRID_MOST) } else { l.strip_w = std.f32.round(std.f32.clamp(w, STRIP_LEAST, STRIP_MOST)); l.show_focus(); l.resized = SETTLE }
+            if done { l.unsaved = true }
+        }
+        .View { ix } => {
+            if l.cropping { l.end_crop() }
+            if l.filter == PROJECTS { l.lib(.Source { filter: ALL, group: 0 }) }
+            l.full = false
+            l.exporting = false
+            l.grid = ix == 0
+            if ix > 0 { l.bare = ix == 2 }
+            if l.grid { l.zoom = false; l.brush = 0; l.let_go_of_held() }
+            l.show_focus()
+            l.main_dirty = true
+            l.resized = SETTLE
+            l.unsaved = true
+        }
         .Layout => {
             // The whole roll, then a photo with the filmstrip, then the photo alone.
             if l.cropping { l.end_crop() }
@@ -237,6 +254,7 @@ pub fn Lab.lib(mut l: Lab, m: LibMsg) needs { Dark, std.sys.Fs } {
             l.zoom = false
             l.exporting = false
             if l.grid { l.grid = false; l.bare = false } else if !l.bare { l.bare = true } else { l.bare = false; l.grid = true; l.brush = 0; l.let_go_of_held() }
+            l.unsaved = true
             l.show_focus()
             l.main_dirty = true
             l.resized = SETTLE
@@ -504,8 +522,11 @@ pub fn Lab.lib(mut l: Lab, m: LibMsg) needs { Dark, std.sys.Fs } {
         .Type { what } => {
             l.make_room()
             if what == TYPE_SEARCH && (l.filter == PROJECTS || l.photos.is_empty()) && !l.filtering() { l.lib(.Source { filter: ALL, group: 0 }) }
+            if what == TYPE_SEARCH && l.bare { l.bare = false; l.show_focus(); l.main_dirty = true; l.resized = SETTLE }
             if what == TYPE_CAPTION {
                 if l.photos.is_empty() { return }
+                l.left = 3
+                l.panels = true
                 let at = l.focus
                 l.undo.push(Undo { looks: [], flags: [l.flag_of(l.photos[at].path)] })
                 l.trim_undo()
@@ -525,7 +546,11 @@ pub fn Lab.lib(mut l: Lab, m: LibMsg) needs { Dark, std.sys.Fs } {
             if !l.carry.down { return }
             l.carry.x = x
             l.carry.y = y
-            if std.f32.abs(x - l.carry.x0) + std.f32.abs(y - l.carry.y0) > 6.0 && ((l.left == 0 && l.panels) || l.at_table()) && !l.full && !l.cropping { l.carry.moving = true }
+            if std.f32.abs(x - l.carry.x0) + std.f32.abs(y - l.carry.y0) > 6.0 && (l.panels || l.at_table()) && !l.full && !l.cropping && !l.carry.moving {
+                l.carry.moving = true
+                // The library comes forward for as long as a photo is carried.
+                if l.left != 0 && !l.at_table() { l.carry.tab = l.left; l.left = 0 }
+            }
         }
         .LetGo { x, y } => {
             let c = l.carry
@@ -536,8 +561,9 @@ pub fn Lab.lib(mut l: Lab, m: LibMsg) needs { Dark, std.sys.Fs } {
             l.carry.y = y
             let (w, h) = l.viewer()
             if c.row == 0 && l.at_table() && x >= l.viewer_x() && x < l.viewer_x() + w && y >= TOOLBAR_H && y < TOOLBAR_H + h { l.lay_down(x - l.viewer_x(), y - TOOLBAR_H); return }
-            let to = l.row_under(x, y) ?? return
-            l.drop_on(to, c.row)
+            let to = l.row_under(x, y)
+            if to is .Some(r) { l.drop_on(r, c.row) }
+            if c.tab > 0 { l.left = c.tab }
         }
         .SideScroll { by } => {
             l.side_scroll += by

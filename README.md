@@ -37,7 +37,12 @@ Contact sheets put the selected photos, earliest first, on strips of six, up to 
 Each format gets its own strips. They are saved in "Contact sheets" inside the export folder. A photo that can't be opened
 leaves its frame black and is counted in the status bar.
 
-Library (after Apple's Aperture): the left panel switches between Library and Films, the right one between Adjust and Info.
+The window (after Apple's Aperture): one inspector on the left with tabs for Library, Films, Adjust and Info. The view switch at the top
+right chooses Browser (small pictures), Split View (the photo over its filmstrip) or Viewer (the photo alone), and is remembered. Photo
+tools sit right under the photo; the bar above the small pictures sorts, filters, searches and sizes them. Labels shows or hides the
+caption under the photo and the names and badges on small pictures. While a photo is dragged, the Library tab comes forward by itself.
+
+Library:
 
 - Projects, folders, albums and smart albums. A photo is in one project and any number of albums. Drag photos onto them, or
   right-click. "Projects for each day" files everything by date, and imports can go straight into a project.
@@ -57,7 +62,7 @@ Nothing here moves or changes a photo file. It all lives in `~/Library/Applicati
 Zoom: press Z or click a photo. A navigation box at the top right maps the whole photo; it grows under the pointer. Drag its
 rectangle to look elsewhere, and click the arrows or drag the number to zoom from 20% to 400%.
 
-Loupe: press the backtick key (or click Loupe) and a lens follows the pointer over the viewer, filmstrip and grid, showing
+Loupe: press the backtick key (or click Loupe) and a lens follows the pointer over the viewer, filmstrip and browser, showing
 real pixels with the photo's film, crop and straightening. Scroll or `+` and `-` for 50 to 400%, `[` and `]` for the lens size,
 Esc to close. Move to a slider and the lens stays on its spot, so you can watch the grain while you adjust it.
 

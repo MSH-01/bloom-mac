@@ -15,7 +15,7 @@ fn shifted(name: str, sign: str, key: ui.KeyIn, cmd: bool) -> Shortcut { Shortcu
 pub fn shortcut_columns() -> Vec<Vec<ShortcutGroup>> {
     let photos: Vec<Shortcut> = [
         plain("Previous photo", "←", .Left), plain("Next photo", "→", .Right), shifted("Select more", "⇧ →", .Right, false)
-        plain("Row above in grid", "↑", .Up), plain("Row below in grid", "↓", .Down), plain("Open from grid", "↩", .Enter)
+        plain("Row above in browser", "↑", .Up), plain("Row below in browser", "↓", .Down), plain("Open from browser", "↩", .Enter)
         cmd("Select all", "⌘ A", .Char { ch: 'a' }), plain("Remove", "⌫", .Backspace)
     ]
     let stacks: Vec<Shortcut> = [cmd("Stack", "⌘ K", .Char { ch: 'k' }), shifted("Unstack", "⇧ ⌘ K", .Char { ch: 'k' }, true), cmd("Choose the pick", "⌘ \\", .Char { ch: '\\' })]
@@ -25,10 +25,10 @@ pub fn shortcut_columns() -> Vec<Vec<ShortcutGroup>> {
     ]
     let library: Vec<Shortcut> = [
         cmd("New project", "⌘ N", .Char { ch: 'n' }), cmd("New album", "⌘ L", .Char { ch: 'l' }), cmd("Search", "⌘ F", .Char { ch: 'f' })
-        plain("Keywords", "K", .Char { ch: 'k' }), plain("Library or Films", "W", .Char { ch: 'w' })
+        plain("Keywords", "K", .Char { ch: 'k' }), plain("Next panel tab", "W", .Char { ch: 'w' })
     ]
     let view: Vec<Shortcut> = [
-        plain("Grid", "G", .Char { ch: 'g' }), plain("Change layout", "V", .Char { ch: 'v' }), plain("Side panels", "I", .Char { ch: 'i' }), plain("Compare", "O", .Char { ch: 'o' })
+        plain("Browser", "G", .Char { ch: 'g' }), plain("Next view", "V", .Char { ch: 'v' }), plain("Inspector", "I", .Char { ch: 'i' }), plain("Labels", "D", .Char { ch: 'd' }), plain("Compare", "O", .Char { ch: 'o' })
         plain("Original", "B", .Char { ch: 'b' }), plain("Actual size", "Z", .Char { ch: 'z' }), plain("Full view", "F", .Char { ch: 'f' })
     ]
     let edit: Vec<Shortcut> = [plain("Crop", "C", .Char { ch: 'c' }), cmd("Undo", "⌘ Z", .Char { ch: 'z' }), shifted("Redo", "⇧ ⌘ Z", .Char { ch: 'z' }, true), cmd("Export", "⌘ E", .Char { ch: 'e' })]

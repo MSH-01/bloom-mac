@@ -39,7 +39,8 @@ pub fn walk_table(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut pixels
     // From the menu on a selected photo.
     for i in 0..a.lab.photos.len() { a.lab.photos[i].marked = i < 8 }
     Hand.pick("New light table")
-    Hand.mouse(5, 12.0 + 112.0 * 2.0 + 50.0, a.lab.win_h - 70.0)
+    let (mx, my) = a.lab.strip_point(2)
+    Hand.mouse(5, mx, my)
     run_for(mut r, mut a, mut pixels, 700)
     wrong(a.lab.at_table() && a.lab.lay_count() == 8 && a.lab.marked() == 1, "the menu made a table of ${a.lab.lay_count()} with ${a.lab.marked()} selected")
     type_text(mut r, mut a, mut pixels, "Kitchen wall")
@@ -71,14 +72,15 @@ pub fn walk_table(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut pixels
     run_for(mut r, mut a, mut pixels, 200)
     wrong(a.lab.lay_count() == 7 && a.lab.photos.len() == 8, "Delete left ${a.lab.lay_count()} on the table and ${a.lab.photos.len()} in the album")
     let at = a.lab.photo_at(who) ?? 0
-    pull(mut r, mut a, mut pixels, 12.0 + 112.0 * at.to_f64().to_f32() + 50.0, a.lab.win_h - 70.0, 420.0, 300.0, false)
+    let (sx, sy) = a.lab.strip_point(at)
+    pull(mut r, mut a, mut pixels, sx, sy, 420.0, 300.0, false)
     settle(mut r, mut a, mut pixels)
     wrong(a.lab.lay_count() == 8, "dragging from the filmstrip did nothing")
     table_shot(mut r, "04-dropped")
     // A rubber band, then the Arrange menu.
-    pull(mut r, mut a, mut pixels, a.lab.viewer_x() + 6.0, TOOLBAR_H + 6.0, a.lab.win_w - ADJUST_W - 10.0, 520.0, true)
+    pull(mut r, mut a, mut pixels, a.lab.viewer_x() + 6.0, TOOLBAR_H + 6.0, a.lab.win_w - 10.0, 520.0, true)
     table_shot(mut r, "05-band")
-    Hand.mouse(4, a.lab.win_w - ADJUST_W - 10.0, 520.0)
+    Hand.mouse(4, a.lab.win_w - 10.0, 520.0)
     run_for(mut r, mut a, mut pixels, 150)
     wrong(a.lab.picked().len() > 2, "the rubber band caught ${a.lab.picked().len()}")
     a.on(lab_msg(LabMsg.MarkAll))

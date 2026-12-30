@@ -44,8 +44,7 @@ pub fn Lab.side_rows(l: Lab) -> Vec<SideRow> {
 
 /// How many lines of the panel fit in a window this tall.
 fn Lab.side_fit(l: Lab, h: f32) -> u64 {
-    let below = if l.grid || l.bare || l.filter == PROJECTS { STATUS_H + 1.0 } else { STATUS_H + STRIP_H + 1.0 }
-    std.num.max((h - TOOLBAR_H - TABS_H - SIDE_FOOT - below - 6.0) / ROW_H, 1.0f32).to_f64().to_u64()
+    std.num.max((h - TOOLBAR_H - TABS_H - SIDE_FOOT - 6.0) / ROW_H, 1.0f32).to_f64().to_u64()
 }
 
 /// Scrolls the panel, and opens what it takes, to bring a line into view.
@@ -63,7 +62,7 @@ fn Lab.side_to(mut l: Lab, id: u64) {
 
 /// The line of the panel under a point in the window.
 pub fn Lab.row_under(l: Lab, x: f32, y: f32) -> Option<SideRow> {
-    if l.left != 0 || !l.panels || l.full || x < 0.0 || x > FILMS_W || y < TOOLBAR_H + TABS_H { return .None }
+    if l.left != 0 || !l.panels || l.full || x < 0.0 || x > PANEL_W || y < TOOLBAR_H + TABS_H { return .None }
     let n = ((y - TOOLBAR_H - TABS_H) / ROW_H).to_f64().to_u64()
     if n >= l.side_fit(l.win_h) { return .None }
     l.side_rows().get_cloned(l.side_first + n)
@@ -97,9 +96,9 @@ pub fn Lab.field_id(l: Lab) -> ui.Id {
             let at = (l.side_rows().find_index { r => r.group == l.renaming && r.filter == GROUP }) ?? 0
             root.child("lab").child("films").child("side").child("rows").index(at).child("r").child("name")
         }
-        2 => root.child("status").child("search")
+        2 => root.child("lab").child("main").child("status").child("search")
         3 => root.child("hud").child("over").child("at").child("panel").child("body").child("word")
-        4 => root.child("lab").child("adjust").child("about").child("list").child("caption")
+        4 => root.child("lab").child("films").child("about").child("list").child("caption")
         5 => root.child("hud").child("over").child("at").child("panel").child("body").child("text").child("rule")
         _ => root.child("lab").child("films").child("saved").child("rows").child("name")
     }
@@ -141,7 +140,7 @@ pub fn draw_side(l: Lab, mut v: ui.View<Msg>) {
                         }
                         if l.icon(r.symbol) is .Some(id) { v.image("s", ui.Size { w: 16.0, h: 16.0 }, id) } else { v.spacer("s", .Fixed(16.0), .Fixed(16.0)) }
                         if renaming { typing_box(l, mut v, "name", TYPE_GROUP, l.spare_name, r.label, "", .Fill, 20.0) } else {
-                            v.text_box("n", ui.tokens.fit(if r.label.is_empty() { "Untitled" } else { r.label }, 24 - std.num.min(r.depth * 2, 12), .Right), .Fill, .Hug, name)
+                            v.text_box("n", ui.tokens.fit(if r.label.is_empty() { "Untitled" } else { r.label }, 30 - std.num.min(r.depth * 2, 12), .Right), .Fill, .Hug, name)
                             if r.count > 0 { v.text_box("c", "${r.count}", .Hug, .Hug, num) }
                         }
                     }
@@ -186,6 +185,26 @@ fn draw_marks(l: Lab, mut v: ui.View<Msg>, i: u64, w: f32, h: f32) {
     }
     if p.fav { heart(mut v, w, h) }
     if l.at_table() && l.is_laid(p.path) { v.row("laid", ui.Box { w: .Fixed(w), h: .Fixed(h), justify: .End, pad: ui.Insets.xy(5.0, 5.0) }) { mut v => v.system_symbol("s", "checkmark.circle.fill", 15.0, 12.0, 1u8, .Color { color: rgb(0x6aa9f0) }) } }
+    if l.captions && !l.at_table() {
+        let bare = p.look.clone()
+        bare.crop_x = 0.0
+        bare.crop_y = 0.0
+        bare.crop_w = 1.0
+        bare.crop_h = 1.0
+        bare.angle = 0.0
+        bare.ratio = 0
+        bare.flip = false
+        let marks: Vec<str> = []
+        if bare != (Look {}) { marks.push("slider.horizontal.3") }
+        if p.look.cropped() { marks.push("crop") }
+        if !l.tag(p.path).words.is_empty() { marks.push("tag.fill") }
+        if !marks.is_empty() {
+            let shade = v.style(ui.Style { radius: 3.0, bg: .Some(ui.Color.from_rgb(0x101010, 0.62)), pad: ui.Insets.xy(3.0, 1.0) })
+            v.row("badges", ui.Box { w: .Fixed(w), h: .Fixed(h), justify: .End, pad: ui.Insets.xy(5.0, 5.0) }) { mut v =>
+                v.row("b", ui.Box { w: .Hug, h: .Fixed(14.0), gap: 3.0, align: .Center, style: shade }) { mut v => for m in marks { v.system_symbol(m, m, 11.0, 8.0, 2u8, .Color { color: rgb(0xe6e6e6) }) } }
+            }
+        }
+    }
     if p.pile > 0 && p.pile_n > 0 {
         let n = p.pile_n
         let chip = v.style(ui.Style { radius: 3.0, bg: .Some(ui.Color.from_rgb(0x101010, 0.78)), border_w: 1.0, border: .Some(ui.Color.from_rgb(0xffffff, 0.28)) })
@@ -257,50 +276,66 @@ fn lit_button(mut v: ui.View<Msg>, label: str, on: bool, msg: Msg) {
     raised(mut v, label, label, 21.0, 4.0, 9.0, face, 11.0, ui.FACE_MEDIUM, 0x1a1a1a, true, false, msg)
 }
 
+fn draw_progress(l: Lab, mut v: ui.View<Msg>) {
+    let (doing, part) = l.progress()
+    v.text_box("prog", doing, .Hug, .Hug, text_style(mut v, 11.0, ui.FACE_REGULAR, SOFT))
+    v.spacer("pg", .Fixed(6.0), .Fixed(1.0))
+    let groove = v.style(ui.Style { radius: 3.0, gradient: ramp(0x0c0c0c, 0x202020), clip_children: true })
+    let bar = v.style(ui.Style { radius: 3.0, gradient: ramp(0xe0694a, 0xb2391e) })
+    let done: f32 = 100.0f32 * part
+    v.row("bar", ui.Box { w: .Fixed(100.0), h: .Fixed(6.0), style: groove }) { mut v => v.rect("b", ui.Box { w: .Fixed(done), h: .Fill, style: bar }) }
+    v.spacer("pg2", .Fixed(6.0), .Fixed(1.0))
+    small_button(mut v, "Stop", false, lab_msg(LabMsg.Stop))
+}
+
+/// How large the small pictures are, between a small photo and a large one.
+fn draw_size(l: Lab, mut v: ui.View<Msg>) {
+    let (lo, hi) = if l.grid { (GRID_LEAST, GRID_MOST) } else { (STRIP_LEAST, STRIP_MOST) }
+    let at = std.f32.clamp(((if l.grid { l.grid_w } else { l.strip_w }) - lo) / (hi - lo), 0.0, 1.0)
+    let width: f32 = 74.0
+    let knob: f32 = 11.0
+    let groove = v.style(ui.Style { radius: 2.0, gradient: ramp(0x0c0c0c, 0x202020), border_w: 1.0, border: .Some(rgb(0x141414)) })
+    let dot = v.style(ui.Style { radius: 5.5, gradient: ramp(0xe4e4e4, 0x9a9a9a), border_w: 1.0, border: .Some(rgb(0x161616)), shadow_blur: 2.0, shadow_dy: 1.0, shadow_alpha: 0.4 })
+    v.system_symbol("small", "photo", 12.0, 8.0, 1u8, .Color { color: rgb(SOFT) })
+    v.stack("size", ui.Box { w: .Fixed(width), h: .Fixed(20.0) }) { mut v =>
+        v.col("g", ui.Box { h: .Fill, justify: .Center }) { mut v => v.rect("line", ui.Box { h: .Fixed(4.0), style: groove }) }
+        v.row("k", ui.Box { h: .Fill, align: .Center }) { mut v => v.spacer("s", .Fixed(at * (width - knob)), .Fixed(1.0)); v.rect("dot", ui.Box { w: .Fixed(knob), h: .Fixed(knob), style: dot }) }
+        v.rect("hit", ui.Box { h: .Fill })
+        v.on_drag(|e| if e.kind == .Cancel { .None } else { .Some(lib_msg(.Size { w: lo + std.f32.clamp((e.x - e.rect.x - knob / 2.0) / (width - knob), 0.0, 1.0) * (hi - lo), done: e.kind == .End })) })
+    }
+    v.system_symbol("large", "photo", 16.0, 12.0, 1u8, .Color { color: rgb(SOFT) })
+}
+
+/// The browser's bar, over the small pictures: order and rating, how many, their size, and the search.
 fn draw_status(l: Lab, mut v: ui.View<Msg>) {
     let bg = sloped(mut v, 0x434343, 0x303030)
-    let dim = text_style(mut v, 11.0, ui.FACE_REGULAR, SOFT)
     let n = l.marked()
     let all = l.photos.len()
     let decks = l.filter == PROJECTS && !l.exporting
     v.row("status", ui.Box { h: .Fixed(STATUS_H), align: .Center, gap: 7.0, pad: ui.Insets.xy(10.0, 0.0), style: bg }) { mut v =>
-        if l.trashing {
-            v.text_box("ask", if n == 1 { "Move this photo to the Trash?" } else { "Move $n photos to the Trash?" }, .Fill, .Hug, text_style(mut v, 11.0, ui.FACE_MEDIUM, AMBER))
-            small_button(mut v, "Cancel", false, lab_msg(LabMsg.TrashNo))
-            small_button(mut v, "Move to Trash", false, lab_msg(LabMsg.Trash))
-            return
-        }
-        let calm = l.batch.is_empty() && !l.exporting
-        if calm && !decks {
-            draw_stars(mut v, if all == 0 { 0 } else { l.photos[l.focus].stars }, all == 0)
-            v.spacer("g", .Fixed(1.0), .Fixed(1.0))
-            if l.table_group().is_some() && !l.at_table() && all > 0 { small_button(mut v, "Light table", false, table_msg(.Back)) }
-            if l.filter == REMOVED { small_button(mut v, "Move to Trash", all == 0, lab_msg(LabMsg.Trash)) } else {
-                lit_button(mut v, "Keywords", l.hud == HUD_WORDS, lib_msg(.Hud { ix: HUD_WORDS }))
-                lit_button(mut v, "Compare", l.comparing(), lib_msg(.Compare))
-                if n > 1 { small_button(mut v, "Stack", false, lib_msg(.Stack)) } else { lit_button(mut v, "Auto-stack", l.hud == HUD_AUTO, lib_msg(.Hud { ix: HUD_AUTO })) }
+        v.row("left", ui.Box { w: .Fill, h: .Fill, align: .Center, gap: 7.0 }) { mut v =>
+            if decks { small_button(mut v, "Projects for each day", false, lib_msg(.ByDay)) } else if !l.exporting {
+                small_button(mut v, if l.sort > 0 { SORTS[l.sort + 1] } else if l.oldest_first { SORTS[1] } else { SORTS[0] }, false, lib_msg(.SortMenu))
+                let q = l.query
+                let more = q.days > 0 || !q.film.is_empty() || q.fav || q.edited
+                lit_button(mut v, if more { "Filtered" } else if q.stars == 0 && l.shows_rejects() { "Any rating" } else { stars_name(q.stars) }, more || q.stars != 0, lib_msg(.RateMenu))
+                if l.table_group().is_some() && !l.at_table() && all > 0 { small_button(mut v, "Light table", false, table_msg(.Back)) }
             }
         }
-        if decks { small_button(mut v, "Projects for each day", false, lib_msg(.ByDay)) }
-        let count = if decks { let d = l.decks.len(); if d == 1 { "1 project" } else { "$d projects" } } else if l.exporting { "$n of $all to export" } else if !l.batch.is_empty() { "$n of $all" } else if n > 1 { "$n of $all selected" } else { things(all) }
-        v.text_box("count", if !l.note.is_empty() && l.batch.is_empty() { l.note } else { count }, .Fill, .Hug, if !l.note.is_empty() && l.batch.is_empty() { text_style(mut v, 11.0, ui.FACE_MEDIUM, AMBER) } else { dim })
-        if !l.batch.is_empty() {
-            let (doing, part) = l.progress()
-            v.text_box("prog", doing, .Hug, .Hug, dim)
-            let groove = v.style(ui.Style { radius: 3.0, gradient: ramp(0x0c0c0c, 0x202020), clip_children: true })
-            let bar = v.style(ui.Style { radius: 3.0, gradient: ramp(0xe0694a, 0xb2391e) })
-            let done: f32 = 100.0f32 * part
-            v.row("bar", ui.Box { w: .Fixed(100.0), h: .Fixed(6.0), style: groove }) { mut v => v.rect("b", ui.Box { w: .Fixed(done), h: .Fill, style: bar }) }
-            small_button(mut v, "Stop", false, lab_msg(LabMsg.Stop))
+        if !l.batch.is_empty() { v.row("run", ui.Box { w: .Hug, align: .Center }) { mut v => draw_progress(l, mut v) } } else {
+            let count = if decks { let d = l.decks.len(); if d == 1 { "1 project" } else { "$d projects" } } else if l.exporting { "$n of $all to export" } else if n > 1 { "$n of $all selected" } else { things(all) }
+            let told = !l.note.is_empty()
+            v.text_box("count", if told { l.note } else { count }, .Hug, .Hug, text_style(mut v, 11.0, if told { ui.FACE_MEDIUM } else { ui.FACE_REGULAR }, if told { AMBER } else { SOFT }))
         }
-        if l.exporting { small_button(mut v, if n == all && all > 1 { "Only this one" } else { "Select all" }, all < 2, lab_msg(LabMsg.MarkAll)) }
-        if decks || l.exporting { return }
-        small_button(mut v, if l.sort > 0 { SORTS[l.sort + 1] } else if l.oldest_first { SORTS[1] } else { SORTS[0] }, false, lib_msg(.SortMenu))
-        let q = l.query
-        let more = q.days > 0 || !q.film.is_empty() || q.fav || q.edited
-        lit_button(mut v, if more { "Filtered" } else if q.stars == 0 && l.shows_rejects() { "Any rating" } else { stars_name(q.stars) }, more || q.stars != 0, lib_msg(.RateMenu))
-        typing_box(l, mut v, "search", TYPE_SEARCH, "Search", l.query.text, "Search", .Fixed(130.0), 21.0)
-        if l.filtering() { small_button(mut v, "Clear", false, lib_msg(.ClearSearch)) }
+        // Progress takes the slider's place in a narrow window.
+        let tight = !l.batch.is_empty() && v.vp().w < 1240.0
+        v.row("right", ui.Box { w: if tight { .Hug } else { .Fill }, h: .Fill, align: .Center, justify: .End, gap: 7.0 }) { mut v =>
+            if l.exporting { small_button(mut v, if n == all && all > 1 { "Only this one" } else { "Select all" }, all < 2, lab_msg(LabMsg.MarkAll)) }
+            if decks || l.exporting { return }
+            if all > 0 && !tight { draw_size(l, mut v); v.spacer("g", .Fixed(2.0), .Fixed(1.0)) }
+            if l.filtering() { small_button(mut v, "Clear", false, lib_msg(.ClearSearch)) }
+        }
+        if !decks && !l.exporting { typing_box(l, mut v, "search", TYPE_SEARCH, "Search", l.query.text, "Search", .Fixed(130.0), 21.0) }
     }
 }
 
@@ -311,7 +346,7 @@ fn Lab.cover_of(l: Lab, d: Deck) -> str { if l.skimming && l.skim == d.id && l.s
 /// One tile per project. Moving the pointer across one leafs through its photos; double-click opens it.
 fn draw_projects(l: Lab, mut v: ui.View<Msg>) {
     let bg = fill(mut v, VIEWER)
-    let side = if l.panels { FILMS_W + 1.0 } else { 0.0f32 }
+    let side = l.viewer_x()
     let room = v.vp().w - side - 48.0
     let gap: f32 = 22.0
     let cols = std.num.max(((room + gap) / (170.0f32 + gap)).to_f64().to_u64(), 2)
@@ -598,6 +633,7 @@ fn library_keys(l: Lab, mut v: ui.View<Msg>) {
     v.key(.Char { ch: 'o' }, ui.Mods {}, lib_msg(.Compare))
     v.key(.Char { ch: 'i' }, ui.Mods {}, lib_msg(.Panels))
     v.key(.Char { ch: 'v' }, ui.Mods {}, lib_msg(.Layout))
+    v.key(.Char { ch: 'd' }, ui.Mods {}, lib_msg(.Captions))
     if !l.at_table() {
         v.key(.Left, ui.Mods { shift: true }, lib_msg(.StepMore { by: -1 }))
         v.key(.Right, ui.Mods { shift: true }, lib_msg(.StepMore { by: 1 }))
@@ -609,5 +645,5 @@ fn shelf_keys(l: Lab, mut v: ui.View<Msg>) {
     v.key(.Char { ch: 'n' }, ui.Mods { cmd: true }, lib_msg(.New { kind: PROJECT, fill: false }))
     v.key(.Char { ch: 'l' }, ui.Mods { cmd: true }, lib_msg(.New { kind: ALBUM, fill: false }))
     v.key(.Char { ch: 'f' }, ui.Mods { cmd: true }, lib_msg(.Type { what: TYPE_SEARCH }))
-    v.key(.Char { ch: 'w' }, ui.Mods {}, lib_msg(.Side { ix: 1 - std.num.min(l.left, 1) }))
+    v.key(.Char { ch: 'w' }, ui.Mods {}, lib_msg(.Side { ix: (l.left + 1) % 4 }))
 }

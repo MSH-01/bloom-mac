@@ -193,11 +193,11 @@ test "a photo can be dragged from the filmstrip onto an album" {
         let sh = ui.FakeShell {}
         let w = ui.Scene.open<Msg>(4096, 1360.0, 880.0)
         w.step_with(d, mut sh, ui.OutlineText {}, show)
-        let strip = spot(w, ui.key("root").child("strip"))
+        let strip = spot(w, ui.key("root").child("lab").child("main").child("strip"))
         let at = (d.lab.side_rows().find_index { r => r.group == 7 }) ?? 99
         let line = spot(w, ui.key("root").child("lab").child("films").child("side").child("rows").index(at))
         if d.lab.row_under(line.x + 40.0, line.y + line.h / 2.0) is .Some(r) { assert r.group == 7 } else { assert false }
-        w.input_with(mut d, .Down { x: strip.x + 12.0 + 112.0 + 50.0, y: strip.y + 40.0 }, show, act)
+        w.input_with(mut d, .Down { x: strip.x + 12.0 + 100.0 + 44.0, y: strip.y + 40.0 }, show, act)
         w.input_with(mut d, .Move { x: strip.x + 160.0, y: strip.y - 90.0 }, show, act)
         assert d.lab.carry.moving
         w.input_with(mut d, .Move { x: line.x + 40.0, y: line.y + line.h / 2.0 }, show, act)
@@ -227,7 +227,7 @@ test "the library panel, details, projects and floating panels fit the smallest 
                 if scene == "words" { l.hud = HUD_WORDS }
                 if scene == "auto" { l.hud = HUD_AUTO }
                 if scene == "rules" { l.lib(.Source { filter: GROUP, group: 4 }); l.hud = HUD_RULES }
-                if scene == "info" { l.right = 1; let t = l.tag("/C.JPG"); t.words = ["Street", "Lisbon", "A very long keyword indeed", "Night"]; l.tags.insert("/C.JPG", t) }
+                if scene == "info" { l.left = 3; let t = l.tag("/C.JPG"); t.words = ["Street", "Lisbon", "A very long keyword indeed", "Night"]; l.tags.insert("/C.JPG", t) }
                 if scene == "bare" { l.bare = true }
                 if scene == "filtered" { l.query.text = "a"; l.query.fav = true; l.query.stars = 0; l.sort = 1 }
                 if scene == "naming" { l.start_rename(2) }
@@ -237,10 +237,10 @@ test "the library panel, details, projects and floating panels fit the smallest 
                 let sh = ui.FakeShell {}
                 let w = ui.Scene.open<Msg>(16384, size.0, size.1)
                 w.step_with(d, mut sh, ui.OutlineText {}, show)
-                let bar = spot(w, ui.key("root").child("status"))
+                let bar = spot(w, ui.key("root").child("lab").child("main").child(if scene == "bare" { "tools" } else { "status" }))
                 if right_edge(bar) > size.0 + 0.5 || bottom(bar) > size.1 + 0.5 { let _ = dbg("$scene at ${size.0}") }
                 assert right_edge(bar) <= size.0 + 0.5 && bottom(bar) <= size.1 + 0.5
-                if scene != "projects" && scene != "empty" { let s = spot(w, ui.key("root").child("status").child("search")); if right_edge(s) > size.0 { let _ = dbg("$scene search ${size.0}") }; assert right_edge(s) <= size.0 }
+                if scene != "projects" && scene != "bare" { let s = spot(w, ui.key("root").child("lab").child("main").child("status").child("search")); if right_edge(s) > size.0 { let _ = dbg("$scene search ${size.0}") }; assert right_edge(s) <= size.0 }
                 if hud { let p = spot(w, ui.key("root").child("hud").child("over").child("at").child("panel")); assert bottom(p) <= size.1 && right_edge(p) <= size.0 }
             }
         }

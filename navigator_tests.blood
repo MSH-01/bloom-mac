@@ -69,8 +69,8 @@ test "shadows fall only where a panel stands" {
             w.step_with(d, mut sh, ui.OutlineText {}, show)
             let over = ui.key("root").child("depth").child("over")
             let top = spot(w, over.child("top").child("r"))
-            assert near_enough(right_edge(top), if scene == "photo" { 1360.0 - ADJUST_W - 1.0 } else { 1360.0 })
-            assert w.rect_of(over.child("rgt")).is_some() == (scene == "photo") && w.rect_of(over.child("lft")).is_some() == (scene != "nothing")
+            assert near_enough(right_edge(top), 1360.0) && near_enough(top.x, if scene == "nothing" { 0.0 } else { PANEL_W + 1.0 })
+            assert w.rect_of(over.child("lft")).is_some() == (scene != "nothing")
         }
     }
 }
@@ -133,7 +133,7 @@ test "the navigation box shows only while zoomed, answers through the window, an
             let sh = ui.FakeShell {}
             let w = ui.Scene.open<Msg>(8192, size.0, size.1)
             w.step_with(d, mut sh, ui.OutlineText {}, show)
-            let viewer = ui.key("root").child("lab").child("viewer")
+            let viewer = ui.key("root").child("lab").child("main").child("viewer")
             let key = viewer.child("nav").child("box")
             let all = spot(w, viewer)
             let small = spot(w, key)
@@ -156,7 +156,7 @@ test "the navigation box shows only while zoomed, answers through the window, an
     }
 }
 
-test "the Grid button answers near its edges, off and on" {
+test "the Inspector button answers near its edges, off and on" {
     provide { std.sys.Host, Dark } {
         for on in [false, true] {
             for y in [12.0f32, 38.0] {
@@ -164,7 +164,7 @@ test "the Grid button answers near its edges, off and on" {
                 let l = zoomed()
                 l.pack = d.lab.pack.clone()
                 for _ in 0..l.pack.films.len() { l.films.push(Tile.empty()) }
-                l.grid = on
+                l.panels = on
                 d.lab = move l
                 let sh = ui.FakeShell {}
                 let w = ui.Scene.open<Msg>(8192, 1360.0, 880.0)
@@ -173,7 +173,7 @@ test "the Grid button answers near its edges, off and on" {
                 w.input_with(mut d, .Down { x: 296.0, y }, show, hear)
                 w.input_with(mut d, .Up { x: 296.0, y }, show, hear)
                 let hits = 0u64
-                for m in d.asked { if m is .Lab { m: .Grid } { hits += 1 } }
+                for m in d.asked { if m is .Lab { m: .Lib { m: .Panels } } { hits += 1 } }
                 assert hits == 1
             }
         }

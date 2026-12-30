@@ -209,6 +209,8 @@ float lab_test_lights(void) {
     NSRect r = [b convertRect:b.bounds toView:nil];
     return w.frame.size.height - NSMidY(r);
 }
+// 1 when the app is active, 2 when its window has the keyboard: both, or a first click only wakes the window.
+uint32_t lab_test_awake(void) { return (NSApp.isActive ? 1 : 0) | (stage().isKeyWindow ? 2 : 0); }
 uint64_t lab_test_us(void) { return (uint64_t)(CACurrentMediaTime() * 1e6); }
 uint64_t lab_test_mb(void) { // memory charged to the app, graphics included
     task_vm_info_data_t i; mach_msg_type_number_t n = TASK_VM_INFO_COUNT;

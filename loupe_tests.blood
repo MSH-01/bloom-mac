@@ -35,7 +35,7 @@ test "the loupe follows the pointer over the viewer and the filmstrip" {
         assert d.asked.is_empty() // nothing is sent while it is closed
         w.input_with(mut d, .Key { key: .Char { ch: '`' } }, show, listen)
         assert d.lab.loupe.open && d.lab.loupe.seat == .View // opens over the picture
-        let print = spot(w, ui.key("root").child("lab").child("viewer").child("mid").child("print"))
+        let print = spot(w, ui.key("root").child("lab").child("main").child("viewer").child("mid").child("print"))
         let mine = d.lab.print_rect()
         assert near_enough(print.x, mine.x) && near_enough(print.y, mine.y) && near_enough(print.w, mine.w) && near_enough(print.h, mine.h)
         hover(mut w, mut d, print.x + print.w * 0.25, print.y + print.h * 0.75)
@@ -45,17 +45,17 @@ test "the loupe follows the pointer over the viewer and the filmstrip" {
         // Beside the picture the ring moves on and the lens keeps its photo.
         hover(mut w, mut d, print.x - 5.0, print.y + 40.0)
         assert d.lab.loupe_spot().is_none() && close_to(d.lab.loupe.x, (print.x - 5.0).to_f64(), 0.1)
-        let strip = spot(w, ui.key("root").child("strip"))
-        hover(mut w, mut d, strip.x + 12.0 + 112.0 + 50.0, strip.y + 10.0 + 33.5)
+        let strip = spot(w, ui.key("root").child("lab").child("main").child("strip"))
+        hover(mut w, mut d, strip.x + 12.0 + 100.0 + 44.0, strip.y + 10.0 + 29.5)
         if d.lab.loupe_spot() is .Some(s) { assert s.at == 1 && close_to(s.x, 0.5, 0.01) && close_to(s.y, 0.5, 0.01) } else { assert false }
-        hover(mut w, mut d, strip.x + 12.0 + 106.0, strip.y + 20.0)
+        hover(mut w, mut d, strip.x + 12.0 + 94.0, strip.y + 20.0)
         assert d.lab.loupe_spot().is_none() // the gap between two photos
         // Over a panel it stays where it was.
-        hover(mut w, mut d, strip.x + 12.0 + 112.0 + 50.0, strip.y + 43.0)
-        hover(mut w, mut d, 1200.0, 300.0)
+        hover(mut w, mut d, strip.x + 12.0 + 100.0 + 44.0, strip.y + 43.0)
+        hover(mut w, mut d, 100.0, 300.0)
         assert d.lab.loupe.parked && d.lab.loupe.seat == .Strip
         // A click under the lens still selects.
-        press(mut w, mut d, ui.Rect { x: strip.x + 12.0 + 112.0, y: strip.y + 10.0, w: 100.0, h: 67.0 })
+        press(mut w, mut d, ui.Rect { x: strip.x + 12.0 + 100.0, y: strip.y + 10.0, w: 88.0, h: 59.0 })
         assert d.asked.any { m => m is .Lab { m: .Lib { m: .Press { at: 1, .. } } } }
         w.step_with(d, mut sh, ui.OutlineText {}, show)
         d.lab.full = true // Esc closes the loupe before it leaves full view
@@ -75,7 +75,7 @@ test "the wheel and the keys zoom the lens, within limits, and leave the filmstr
         let sh = ui.FakeShell {}
         let w = ui.Scene.open<Msg>(4096, 1360.0, 880.0)
         w.step_with(d, mut sh, ui.OutlineText {}, show)
-        let strip = spot(w, ui.key("root").child("strip"))
+        let strip = spot(w, ui.key("root").child("lab").child("main").child("strip"))
         for _ in 0..6 { w.input_with(mut d, .Wheel { x: strip.x + 60.0, y: strip.y + 40.0, dy: 40.0 }, show, listen) }
         assert !(d.asked.any { m => m is .Lab { m: .Scroll { .. } } })
         let end = d.lab.loupe.zoom()
@@ -109,7 +109,7 @@ test "grid tiles report the photo under the ring" {
         let sh = ui.FakeShell {}
         let w = ui.Scene.open<Msg>(4096, 1360.0, 880.0)
         w.step_with(d, mut sh, ui.OutlineText {}, show)
-        let tile = spot(w, ui.key("root").child("lab").child("grid").child("rows").index(0).index(2).child("p"))
+        let tile = spot(w, ui.key("root").child("lab").child("main").child("grid").child("rows").index(0).index(2).child("p"))
         hover(mut w, mut d, tile.x + tile.w * 0.2, tile.y + tile.h * 0.6)
         if d.lab.loupe_spot() is .Some(s) { assert s.at == 2 && close_to(s.x, 0.2, 0.01) && close_to(s.y, 0.6, 0.01) } else { assert false }
     }
@@ -135,10 +135,10 @@ test "cropped, straightened and portrait photos map to the right place" {
     let t = thumb_patch(cw, ch, 0.0, 1.0)
     assert close_to(t.w / t.h, 1.5, 0.0001) && t.x == 0.0 && close_to(t.y + t.h, ch, 0.0001)
     l.loupe.seat = .Strip
-    l.loupe.x = 12.0
-    l.loupe.y = (l.win_h - STRIP_H + 1.0 + 10.0 + 67.0).to_f64() - 0.001
+    l.loupe.x = 12.0 + l.viewer_x().to_f64()
+    l.loupe.y = (l.win_h - l.strip_h() + 1.0 + 10.0 + l.thumb_h()).to_f64() - 0.001
     if l.loupe_spot() is .Some(s) { assert close_to(s.x, 0.0, 0.001) && close_to(s.y, 1.0, 0.001) } else { assert false }
-    l.loupe.y -= 66.99
+    l.loupe.y -= l.thumb_h().to_f64() - 0.01
     if l.loupe_spot() is .Some(s) { assert close_to(s.y, t.y / ch, 0.001) } else { assert false }
     // The viewer shows the whole crop, so its corners are the crop's corners.
     l.shown = "/p/A.JPG"
@@ -270,7 +270,7 @@ test "the lens floats: it moves nothing, lets clicks through and sits where it w
             assert glass.x >= 0.0 && glass.y >= 0.0 && right_edge(glass) <= size.0 + 1.0 && bottom(glass) <= size.1 + 1.0
             // Straight through the lens to the picture beneath.
             d.asked.clear()
-            let edge = right_edge(spot(w, ui.key("root").child("lab").child("viewer")))
+            let edge = right_edge(spot(w, ui.key("root").child("lab").child("main").child("viewer")))
             hover(mut w, mut d, std.num.min(glass.x + glass.w / 2.0, edge - 20.0), glass.y + glass.h / 2.0)
             assert d.asked.any { m => m is .Lab { m: .Loupe { m: .At { .. } } } }
         }

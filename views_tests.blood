@@ -1,0 +1,100 @@
+namespace gr_transfer
+
+test "the view switch changes view from anywhere" {
+    provide { std.sys.Host, Dark } {
+        for (ix, name) in [(0u64, "Browser"), (1, "Split View"), (2, "Viewer")] {
+            for from in ["split", "browser", "viewer", "full", "crop"] {
+                let d = desk()?
+                if from == "browser" { d.lab.grid = true }
+                if from == "viewer" { d.lab.bare = true }
+                if from == "full" { d.lab.full = true }
+                let sh = ui.FakeShell {}
+                let w = ui.Scene.open<Msg>(4096, 1040.0, 680.0)
+                w.step_with(d, mut sh, ui.OutlineText {}, show)
+                press(mut w, mut d, spot(w, ui.key("root").child("toolbar").child("right").child("views").child("r").child(name)))
+                assert d.asked[0] is .Lab { m: .Lib { m: .View { .. } } }
+                if from == "crop" { d.lab.on(LabMsg.Crop) }
+                d.lab.lib(.View { ix })
+                assert d.lab.view() == ix && !d.lab.full && !d.lab.cropping && d.lab.unsaved
+                let w = ui.Scene.open<Msg>(4096, 1040.0, 680.0)
+                w.step_with(d, mut sh, ui.OutlineText {}, show)
+                let main = ui.key("root").child("lab").child("main")
+                assert w.rect_of(main.child("grid")).is_some() == (ix == 0) && w.rect_of(main.child("viewer")).is_some() == (ix > 0)
+                assert w.rect_of(main.child("strip")).is_some() == (ix == 1) && w.rect_of(main.child("status")).is_some() == (ix < 2)
+                assert near_enough(bottom(spot(w, main.child(if ix == 1 { "strip" } else { "tools" }))), 680.0)
+            }
+        }
+    }
+}
+
+test "small pictures of every size fill the strip, and the loupe still finds them" {
+    provide { std.sys.Host, Dark } {
+        for size in [STRIP_LEAST, 88.0f32, 117.0, STRIP_MOST] {
+            let d = desk()?
+            d.lab.lib(.Size { w: size, done: true })
+            assert d.lab.strip_w == size
+            let sh = ui.FakeShell {}
+            let w = ui.Scene.open<Msg>(4096, 1040.0, 680.0)
+            w.step_with(d, mut sh, ui.OutlineText {}, show)
+            assert_fits(w, 1040.0, 680.0, false)
+            let p = spot(w, ui.key("root").child("lab").child("main").child("strip").index(1).child("p"))
+            d.lab.win_w = 1040.0
+            d.lab.win_h = 680.0
+            d.lab.loupe.open = true
+            d.lab.loupe.seat = .Strip
+            d.lab.loupe.x = (p.x + p.w / 2.0).to_f64()
+            d.lab.loupe.y = (p.y + p.h / 2.0).to_f64()
+            if d.lab.loupe_spot() is .Some(s) { assert s.at == 1 && close_to(s.x, 0.5, 0.01) && close_to(s.y, 0.5, 0.02) } else { assert false }
+        }
+    }
+}
+
+test "carrying a photo brings the library forward and puts the tab back" {
+    provide { std.sys.Host, Dark } {
+        let d = desk()?
+        let l = d.lab
+        l.left = 2
+        l.lib(.Press { at: 0, x: 400.0, y: 800.0 })
+        l.lib(.Carry { x: 402.0, y: 800.0 })
+        assert l.left == 2
+        l.lib(.Carry { x: 380.0, y: 760.0 })
+        assert l.left == 0 && l.carry.moving
+        l.lib(.LetGo { x: 700.0, y: 300.0 }) // nowhere in particular
+        assert l.left == 2 && !l.carry.down
+    }
+}
+
+test "the view, tab and sizes come back from disk" {
+    provide { std.sys.Host, Dark } {
+        let store = "/tmp/gr-views-test"
+        let l = Lab.new("/none", store, "/none")
+        l.ready = true
+        l.bare = true
+        l.left = 3
+        l.captions = false
+        l.strip_w = 120.0
+        l.grid_w = 200.0
+        l.unsaved = true
+        l.save()
+        let back = std.json.decode<SavedLab>(std.sys.Fs.read_text("$store/lab.json")?)?
+        assert back.view == 2 && back.left == 3 && back.plain && back.strip_w == 120.0 && back.grid_w == 200.0
+        let old = std.json.decode<SavedLab>("{\"left\":1,\"right\":1}")?
+        assert old.view == 1 && !old.plain && old.strip_w == 88.0
+    }
+}
+
+test "progress in the bar never squeezes its buttons" {
+    provide { std.sys.Host, Dark } {
+        let wide: f32 = 0.0
+        for running in [false, true] {
+            let d = desk()?
+            if running { d.lab.batch.push(Batch { path: "/A.JPG", name: "A", look: Look {}, size: 0, border: 0 }); d.lab.total = 37; d.lab.done = 12 }
+            let sh = ui.FakeShell {}
+            let w = ui.Scene.open<Msg>(4096, 1040.0, 680.0)
+            w.step_with(d, mut sh, ui.OutlineText {}, show)
+            let left = ui.key("root").child("lab").child("main").child("status").child("left")
+            let both = spot(w, left.child("Newest first")).w + spot(w, left.child("All but rejected")).w
+            if running { assert near_enough(both, wide) } else { wide = both }
+        }
+    }
+}

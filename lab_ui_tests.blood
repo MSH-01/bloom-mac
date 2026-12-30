@@ -35,11 +35,12 @@ priv fn press(mut w: ui.Scene<Msg>, mut d: Desk, r: ui.Rect) {
     w.input_with(mut d, .Up { x, y }, show, hear)
 }
 
-priv fn row(part: str, name: str) -> ui.Id { ui.key("root").child("lab").child("adjust").child("parts").child("list").child(part).child(name) }
+priv fn row(part: str, name: str) -> ui.Id { ui.key("root").child("lab").child("films").child("parts").child("list").child(part).child(name) }
 
 test "dragging a slider sets that control, and catches at neutral" {
     provide { std.sys.Host } {
         let d = desk()?
+        d.lab.left = 2
         let sh = ui.FakeShell {}
         let w = ui.Scene.open<Msg>(4096, 1360.0, 880.0)
         w.step_with(d, mut sh, ui.OutlineText {}, show)
@@ -58,6 +59,7 @@ test "dragging a slider sets that control, and catches at neutral" {
 test "double-clicking a name puts it back" {
     provide { std.sys.Host } {
         let d = desk()?
+        d.lab.left = 2
         d.lab.photos[0].look.grain = 2.0
         let sh = ui.FakeShell {}
         let w = ui.Scene.open<Msg>(4096, 1360.0, 880.0)
@@ -74,17 +76,18 @@ test "double-clicking a name puts it back" {
 test "films, papers, sections, filmstrip and toolbar all answer a click" {
     provide { std.sys.Host } {
         let d = desk()?
-        let sh = ui.FakeShell {}
+         d.lab.left = 2
+       let sh = ui.FakeShell {}
         let w = ui.Scene.open<Msg>(4096, 1360.0, 1200.0)
         w.step_with(d, mut sh, ui.OutlineText {}, show)
-        let strip = spot(w, ui.key("root").child("strip"))
-        press(mut w, mut d, ui.Rect { x: strip.x + 12.0 + 112.0, y: strip.y + 10.0, w: 100.0, h: 67.0 })
+        let strip = spot(w, ui.key("root").child("lab").child("main").child("strip"))
+        press(mut w, mut d, ui.Rect { x: strip.x + 12.0 + 100.0, y: strip.y + 10.0, w: 88.0, h: 59.0 })
         assert d.asked[0] is .Lab { m: .Lib { m: .Press { at: 1, .. } } }
         press(mut w, mut d, spot(w, row("p3", "kodak_2383").child("hit")))
         assert d.asked[1] is .Lab { m: .Paper { .. } }
-        press(mut w, mut d, spot(w, ui.key("root").child("lab").child("adjust").child("parts").child("list").child("Film").child("fold").child("hit")))
+        press(mut w, mut d, spot(w, ui.key("root").child("lab").child("films").child("parts").child("list").child("Film").child("fold").child("hit")))
         assert d.asked[2] is .Lab { m: .Fold { ix: 1 } }
-        press(mut w, mut d, spot(w, ui.key("root").child("toolbar").child("right").child("Zoom").child("hit")))
+        press(mut w, mut d, spot(w, ui.key("root").child("lab").child("main").child("tools").child("Zoom").child("hit")))
         assert d.asked[3] is .Lab { m: .Zoom }
         press(mut w, mut d, spot(w, ui.key("root").child("toolbar").child("right").child("go")))
         assert d.asked[4] is .Lab { m: .Export }
@@ -106,7 +109,7 @@ test "crop handles, ratios and Done answer the pointer" {
         let sh = ui.FakeShell {}
         let w = ui.Scene.open<Msg>(4096, 1360.0, 880.0)
         w.step_with(d, mut sh, ui.OutlineText {}, show)
-        let viewer = ui.key("root").child("lab").child("viewer")
+        let viewer = ui.key("root").child("lab").child("main").child("viewer")
         let r = spot(w, viewer.child("mid").child("print").child("pull"))
         let x = r.x + r.w * 0.25
         let y = r.y + r.h * 0.25
@@ -133,7 +136,7 @@ test "export cards toggle on a click and move the picture on a drag" {
         let sh = ui.FakeShell {}
         let w = ui.Scene.open<Msg>(4096, 1360.0, 880.0)
         w.step_with(d, mut sh, ui.OutlineText {}, show)
-        press(mut w, mut d, ui.Rect { x: 400.0, y: 80.0, w: 280.0, h: 240.0 })
+        press(mut w, mut d, ui.Rect { x: 680.0, y: 80.0, w: 280.0, h: 240.0 })
         assert d.asked.len() >= 2
         assert d.asked[0] is .Lab { m: .Anchor { ix: 1, .. } }
         press(mut w, mut d, spot(w, ui.key("root").child("toolbar").child("right").child("go")))
@@ -149,27 +152,31 @@ priv fn bottom(r: ui.Rect) -> f32 { r.y + r.h }
 priv fn assert_fits(w: ui.Scene<Msg>, vw: f32, vh: f32, exporting: bool) {
     let root = ui.key("root")
     let bar = spot(w, root.child("toolbar"))
-    let strip = spot(w, root.child("strip"))
-    let status = spot(w, root.child("status"))
-    assert near_enough(bar.w, vw) && near_enough(strip.w, vw) && near_enough(status.w, vw)
+    let main = if exporting { root.child("export").child("main") } else { root.child("lab").child("main") }
+    let strip = spot(w, main.child("strip"))
+    let status = spot(w, main.child("status"))
+    assert near_enough(bar.w, vw) && near_enough(right_edge(strip), vw) && near_enough(right_edge(status), vw) && near_enough(strip.x, PANEL_W + 1.0) && near_enough(status.x, strip.x)
     assert near_enough(bottom(strip), vh) && bottom(status) <= strip.y + 1.0
     let go = spot(w, root.child("toolbar").child("right").child("go"))
     let tabs = spot(w, root.child("toolbar").child("left").child("tab"))
     let title = spot(w, root.child("toolbar").child("middle"))
     assert right_edge(go) <= vw && right_edge(tabs) <= title.x && right_edge(title) <= vw
     if exporting {
-        let cards = spot(w, root.child("export").child("sizes"))
+        let cards = spot(w, main.child("sizes"))
         let options = spot(w, root.child("export").child("options"))
-        assert near_enough(right_edge(options), vw) && right_edge(cards) <= options.x + 1.0 && bottom(cards) <= status.y + 1.0
+        assert near_enough(options.x, 0.0) && near_enough(bottom(options), vh) && right_edge(options) <= cards.x && near_enough(right_edge(cards), vw) && bottom(cards) <= status.y + 1.0
         return
     }
-    let first_tool = spot(w, root.child("toolbar").child("right").child("Favourite"))
-    assert right_edge(title) <= first_tool.x + 1.0
+    let views = spot(w, root.child("toolbar").child("right").child("views"))
+    assert right_edge(title) <= views.x + 1.0 && right_edge(views) <= go.x
     let films = spot(w, root.child("lab").child("films"))
-    let viewer = spot(w, root.child("lab").child("viewer"))
-    let adjust = spot(w, root.child("lab").child("adjust"))
-    assert near_enough(films.x, 0.0) && right_edge(films) <= viewer.x + 0.5 && right_edge(viewer) <= adjust.x + 0.5
-    assert near_enough(right_edge(adjust), vw) && viewer.w >= 200.0 && bottom(viewer) <= status.y + 1.0
+    let viewer = spot(w, main.child("viewer"))
+    let tools = spot(w, main.child("tools"))
+    let first = spot(w, main.child("tools").child("Favourite"))
+    let last = spot(w, main.child("tools").child("Zoom"))
+    assert first.x >= tools.x && right_edge(last) <= vw && right_edge(spot(w, main.child("tools").child("Auto-stack"))) <= spot(w, main.child("tools").child("Compare")).x
+    assert near_enough(films.x, 0.0) && near_enough(bottom(films), vh) && right_edge(films) <= viewer.x + 0.5 && near_enough(right_edge(viewer), vw)
+    assert viewer.w >= 200.0 && bottom(viewer) <= tools.y && bottom(tools) <= status.y
 }
 
 test "every window size fits, during a drag and after it" {
@@ -233,6 +240,7 @@ test "a saved look carries the process, never the framing" {
 test "every new control fits the panel" {
     provide { std.sys.Host } {
         let d = desk()?
+        d.lab.left = 2
         d.lab.open = [true, true, true, true, true, true]
         d.lab.brush = 1
         d.lab.photos[0].look = Look { film: "trix_400", paper: "mgsplit", spots: [Spot { x: 0.5, y: 0.5 }] }
@@ -339,7 +347,7 @@ test "the film border and the contact sheet button answer a click, and fit the s
         press(mut w, mut d, spot(w, options.child("border").child("r").child("Film")))
         assert d.asked[0] is .Lab { m: .ExportBorder { ix: 3 } }
         let make = spot(w, options.child("mk").child("Make contact sheet"))
-        assert bottom(make) <= spot(w, ui.key("root").child("status")).y
+        assert bottom(make) <= spot(w, ui.key("root").child("export").child("main").child("strip")).y + 200.0
         press(mut w, mut d, make)
         assert d.asked[1] is .Lab { m: .Sheets }
     }
