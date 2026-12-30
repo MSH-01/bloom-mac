@@ -10,7 +10,7 @@ Package {
     ffi: .Some { value: Ffi {
         symbols: ["gr_*", "lab_*"]
         macos: Link {
-            c_sources: ["native/shim.m", "native/lab.m"]
+            c_sources: ["native/shim.m", "native/lab.m", "native/sheet.m"]
             c_flags: ["-fobjc-arc"]
             frameworks: ["AppKit", "CoreBluetooth", "CoreLocation", "CoreWLAN", "ImageIO", "CoreGraphics", "ImageCaptureCore", "Metal", "MetalPerformanceShaders", "CoreImage"]
         }

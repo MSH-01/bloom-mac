@@ -1,0 +1,194 @@
+/// Film borders and contact sheets: which film each picture lies on, what its edge print says, and how a selection
+/// becomes strips and sheets. The drawing itself is in native/sheet.m.
+namespace gr_transfer
+
+const FILM_BORDER: u64 = 3 // beside 0 crop, 1 white and 2 black in lab.json
+const PER_STRIP: u64 = 6
+const STRIPS: u64 = 6
+
+/// One frame of a contact sheet.
+pub struct Cell { path: str, name: str, look: Look, number: u64 }
+
+/// What a film's edge print says. Real film also names its maker; this doesn't.
+pub fn edge_name(film: str) -> str {
+    let name = std.text.ascii_upper_str(film.split(",")[0])
+    for maker in ["KODAK ", "FUJIFILM ", "FUJI ", "ILFORD "] { if name.starts_with(maker) { name = name[maker.len()..name.len()].clone() } }
+    if name.is_empty() { "SAFETY FILM" } else { name }
+}
+
+/// 0 colour negative, 1 slide, 2 black and white, as native/sheet.m names them.
+fn film_kind(p: Pack, look: Look) -> u64 {
+    if p.film(look.film) is .Some(ix) { if p.films[ix].mono { 2 } else if p.films[ix].slide { 1 } else { 0 } } else { 0 }
+}
+
+fn film_name(p: Pack, look: Look) -> str { if p.film(look.film) is .Some(ix) { p.films[ix].name.clone() } else { "" } }
+
+/// The frame number printed beside a single picture: its place in a 36-exposure roll, going by the camera's own count.
+pub fn frame_number(name: str) -> u64 {
+    let from = name.len()
+    while from > 0 && name.byte(from - 1) >= '0' && name.byte(from - 1) <= '9' && name.len() - from < 9 { from -= 1 }
+    let n: u64 = 0
+    for i in from..name.len() { n = n * 10 + (name.byte(i) - '0').to_u64() }
+    if n == 0 { 1 } else { (n - 1) % 36 + 1 }
+}
+
+/// Sheets needed for so many frames of each format. A strip is one kind of film, so formats never share one.
+pub fn sheets_for(counts: [u64; 3]) -> u64 {
+    let strips: u64 = 0
+    for n in counts { strips += (n + PER_STRIP - 1) / PER_STRIP }
+    (strips + STRIPS - 1) / STRIPS
+}
+
+fn gauge_of(k: Look) -> u64 { if k.format > 2 { 0 } else { k.format } }
+
+fn Lab.sheet_count(l: Lab) -> u64 {
+    let counts: [u64; 3] = [0, 0, 0]
+    for p in l.photos { if p.marked { let f = gauge_of(p.look); counts[f] = counts[f] + 1 } }
+    sheets_for(counts)
+}
+
+/// Deals frames onto sheets in the order given, numbering each sheet from 1 like a fresh roll.
+pub fn deal(cells: Vec<Cell>) -> Vec<Vec<Cell>> {
+    let sheets: Vec<Vec<Cell>> = []
+    let now: Vec<Cell> = []
+    let strips: u64 = 0
+    for format in 0..3u64 {
+        let on_strip: u64 = 0
+        for c in cells {
+            if gauge_of(c.look) != format { continue }
+            if on_strip == 0 {
+                if strips == STRIPS { sheets.push(std.mem.take(mut now)); strips = 0 }
+                strips += 1
+            }
+            now.push(Cell { path: c.path.clone(), name: c.name.clone(), look: c.look.clone(), number: now.len() + 1 })
+            on_strip = (on_strip + 1) % PER_STRIP
+        }
+    }
+    if !now.is_empty() { sheets.push(move now) }
+    sheets
+}
+
+/// How many frames each strip of a sheet holds and on which film: count, format, count, format...
+pub fn strip_plan(cells: Vec<Cell>) -> Vec<u32> {
+    let plan: Vec<u32> = []
+    for i in 0..cells.len() {
+        let f = gauge_of(cells[i].look).to_u32()
+        let n = plan.len()
+        if n > 0 && plan[n - 1] == f && plan[n - 2] < PER_STRIP.to_u32() { plan[n - 2] = plan[n - 2] + 1 } else { plan.push(1); plan.push(f) }
+    }
+    plan
+}
+
+/// Queues contact sheets of the selected photos, earliest first as on a roll whichever way the library is sorted.
+fn Lab.start_sheets(mut l: Lab) {
+    if !l.batch.is_empty() { return }
+    let cells: Vec<Cell> = []
+    for p in l.photos { if p.marked { cells.push(Cell { path: p.path.clone(), name: p.name.clone(), look: p.look.clone(), number: 0 }) } }
+    if !l.oldest_first { cells.reverse() }
+    l.done = 0
+    l.failed = 0
+    l.sheet = SheetRun { photos: cells.len() }
+    for sheet in move deal(cells) {
+        // Mixed formats are regrouped by strip, so the ends of the run aren't always the ends of the sheet.
+        let first = sheet[0].name.clone()
+        let last = first.clone()
+        for c in sheet { if c.name.cmp(first) == .Less { first = c.name.clone() }; if c.name.cmp(last) == .Greater { last = c.name.clone() } }
+        let name = if sheet.len() == 1 { "Contact sheet $first" } else { "Contact sheet $first to $last" }
+        l.batch.push(Batch { path: "", name, look: Look {}, size: 0, border: 0, cells: move sheet })
+    }
+    l.total = l.batch.len()
+    l.note = ""
+}
+
+/// Where a run of contact sheets has got to, counted in photos.
+@derive(Copy) pub struct SheetRun { photos: u64 = 0, before: u64 = 0, now: u64 = 0, sent: u64 = 0, blank: u64 = 0, unsaved: u64 = 0 }
+
+pub fn sheet_note(done: u64, r: SheetRun) -> str {
+    if r.blank == r.photos { return "None of those photos could be opened." }
+    let shut = if r.blank == 0 { "" } else if r.blank == 1 { " 1 photo wouldn't open." } else { " ${r.blank} photos wouldn't open." }
+    if done == 0 { return "The contact sheet couldn't be saved.$shut" }
+    let made = if done == 1 { "Made 1 contact sheet" } else { "Made $done contact sheets" }
+    if r.unsaved > 0 { "$made. ${r.unsaved} couldn't be saved.$shut" } else if r.blank > 0 { "$made.$shut" } else { made }
+}
+
+/// Moves the contact sheet at the head of the queue along: one frame handed over at a time, then the saving.
+fn Lab.step_sheet(mut l: Lab) needs { Dark } {
+    if !l.batch[0].running {
+        l.batch[0].req = Dark.sheet_begin(strip_plan(l.batch[0].cells))
+        l.batch[0].running = true
+        l.sheet.sent = 0
+    }
+    let job = l.batch[0].req
+    let all = l.batch[0].cells.len()
+    if l.sheet.sent < all {
+        let c = l.batch[0].cells[l.sheet.sent]
+        let film = film_name(l.pack, c.look)
+        let p = if film.is_empty() { blank() } else { l.pack.params(c.look, photo_kind(c.path) == 1) }
+        Dark.sheet_frame(job, c.path, p, geometry(c.look, 0.0, 0, 0, 0, false, false), edge_name(film), c.number.to_u32(), film_kind(l.pack, c.look).to_u32())
+        l.sheet.sent += 1
+        if l.sheet.sent == all { let out = l.out; let name = l.batch[0].name; Dark.sheet_save(job, "$out/Contact sheets/$name.jpg") }
+    }
+    l.sheet.now = Dark.sheet_done(job).to_u64()
+    let st = Dark.state(job)
+    if l.sheet.sent < all || st == 0 { return }
+    let blanks = Dark.sheet_end(job, 0).to_u64()
+    l.sheet.blank += blanks
+    if st == 1 { l.done += 1 } else { l.failed += 1; if blanks < all { l.sheet.unsaved += 1 } }
+    l.sheet.before += all
+    l.sheet.now = 0
+    let _ = try l.batch.remove(0)
+    if l.batch.is_empty() { l.note = sheet_note(l.done, l.sheet) }
+}
+
+/// Drops contact sheets at once: the one in hand leaves no file. True when that is what was running.
+fn Lab.drop_sheets(mut l: Lab, wait: bool) -> bool needs { Dark } {
+    if l.batch.is_empty() || l.batch[0].cells.is_empty() { return false }
+    if l.batch[0].running { let _ = Dark.sheet_end(l.batch[0].req, if wait { 1 } else { 0 }) }
+    l.batch.clear()
+    let d = l.done
+    l.note = if d == 0 { "Contact sheet stopped" } else if d == 1 { "Stopped after 1 contact sheet" } else { "Stopped after $d contact sheets" }
+    true
+}
+
+/// What the status bar says about work in hand, and how much of it is done.
+fn Lab.progress(l: Lab) -> (str, f32) {
+    let at = l.done + l.failed + 1
+    let total = l.total
+    if l.batch[0].cells.is_empty() { return ("Exporting $at of $total", (at - 1).to_f64().to_f32() / total.to_f64().to_f32()) }
+    let n = l.sheet.before + l.sheet.now
+    let all = l.sheet.photos
+    ("Contact sheet: $n of $all", n.to_f64().to_f32() / all.to_f64().to_f32())
+}
+
+// ------------------------------------------------------------------ Film borders
+
+/// A preview of the photo on its film at an export size.
+fn Lab.film_preview(l: Lab, photo: Photo, size: u64) -> u32 needs { Dark } {
+    let k = photo.look
+    let film = film_name(l.pack, k)
+    Dark.film_render(photo.path, l.recipe(photo, k.film), export_geometry(k, size, FILM_BORDER), 900u32, edge_name(film), frame_number(photo.name).to_u32(), gauge_of(k).to_u32(), film_kind(l.pack, k).to_u32())
+}
+
+fn Lab.film_export(l: Lab, b: Batch, dest: str, film: str, p: Vec<f32>) -> u32 needs { Dark } {
+    Dark.film_export(b.path, dest, film, p, export_geometry(b.look, b.size, FILM_BORDER), edge_name(film), frame_number(b.name).to_u32(), gauge_of(b.look).to_u32(), film_kind(l.pack, b.look).to_u32())
+}
+
+// ------------------------------------------------------------------ Drawing
+
+fn border_help(border: u64) -> (str, str) {
+    match border {
+        0 => ("Drag a picture to choose what stays", "in the frame, for this photo only.")
+        FILM_BORDER => ("The whole photo on its strip of film,", "at full size as well.")
+        _ => ("The whole photo, with a border.", "Full size has none.")
+    }
+}
+
+fn draw_sheet_options(l: Lab, mut v: ui.View<Msg>, head: ui.StyleId, body: ui.StyleId) {
+    let photos = l.marked()
+    let sheets = l.sheet_count()
+    v.spacer("s3", .Fill, .Fixed(12.0))
+    v.text("h4", "Contact sheet", head)
+    let what = if photos == 1 { "1 photo" } else { "$photos photos" }
+    v.text("sheets", if sheets == 1 { "$what in strips of film, on 1 sheet" } else { "$what in strips of film, on $sheets sheets" }, body)
+    v.row("mk", ui.Box {}) { mut v => small_button(mut v, if sheets == 1 { "Make contact sheet" } else { "Make $sheets contact sheets" }, photos == 0 || !l.batch.is_empty(), lab_msg(LabMsg.Sheets)) }
+}

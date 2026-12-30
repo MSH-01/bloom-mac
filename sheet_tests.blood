@@ -1,0 +1,111 @@
+namespace gr_transfer
+
+priv fn cell(n: u64, format: u64) -> Cell { Cell { path: "/$n.DNG", name: "R$n", look: Look { format }, number: 0 } }
+
+test "edge print names the film and never its maker" {
+    provide { std.sys.Host } {
+        assert edge_name("Portra 400") == "PORTRA 400"
+        assert edge_name("Kodak Gold 200") == "GOLD 200"
+        assert edge_name("500T, no remjet") == "500T"
+        assert edge_name("") == "SAFETY FILM"
+        for f in test_pack()?.films { let n = edge_name(f.name); assert !n.contains("KODAK") && !n.contains("FUJI") && !n.contains("ILFORD") && n.len() <= 16 }
+    }
+}
+
+test "a single picture's frame number follows the camera's count" {
+    assert frame_number("R0000001") == 1
+    assert frame_number("R0000036") == 36
+    assert frame_number("R0000037") == 1
+    assert frame_number("holiday") == 1
+    assert frame_number("R0000000") == 1
+    assert frame_number("12345678901234567890") >= 1
+}
+
+test "photos fill strips of six, and more photos make more sheets" {
+    for n in [1u64, 6, 7, 36, 37, 73] {
+        let cells: Vec<Cell> = []
+        for i in 0..n { cells.push(cell(i, 0)) }
+        let sheets = deal(cells)
+        assert sheets.len() == sheets_for([n, 0, 0]) && sheets.len() == (n + 35) / 36
+        let seen: u64 = 0
+        for s in sheets {
+            assert s[0].number == 1 && s[s.len() - 1].number == s.len()
+            for c in s { assert c.path == "/$seen.DNG"; seen += 1 }
+            let plan = strip_plan(s)
+            assert plan.len() / 2 == (s.len() + 5) / 6
+        }
+        assert seen == n
+    }
+}
+
+test "formats never share a strip" {
+    let cells: Vec<Cell> = []
+    for i in 0..13u64 { cells.push(cell(i, i % 3)) }
+    let sheets = deal(cells)
+    assert sheets.len() == 1 && sheets[0].len() == 13
+    let plan = strip_plan(sheets[0])
+    assert plan.len() == 6
+    assert plan[0] == 5 && plan[1] == 0 && plan[2] == 4 && plan[3] == 1 && plan[4] == 4 && plan[5] == 2
+    // 7 strips' worth of mixed film spills onto a second sheet.
+    assert sheets_for([31, 1, 0]) == 2
+    let more: Vec<Cell> = []
+    for i in 0..32u64 { more.push(cell(i, if i == 9 { 1 } else { 0 })) }
+    assert deal(more).len() == 2
+}
+
+test "the result says plainly what failed" {
+    assert sheet_note(1, SheetRun { photos: 7 }) == "Made 1 contact sheet"
+    assert sheet_note(2, SheetRun { photos: 37, blank: 1 }) == "Made 2 contact sheets. 1 photo wouldn't open."
+    assert sheet_note(0, SheetRun { photos: 3, blank: 3 }) == "None of those photos could be opened."
+    assert sheet_note(0, SheetRun { photos: 3, unsaved: 1 }) == "The contact sheet couldn't be saved."
+    assert sheet_note(1, SheetRun { photos: 40, unsaved: 1, blank: 2 }) == "Made 1 contact sheet. 1 couldn't be saved. 2 photos wouldn't open."
+}
+
+test "a border keeps the whole picture inside every canvas" {
+    provide { std.sys.Host, Dark } {
+        for format in 0..3i32 { for ratio in [1.5f32, 0.6666667, 1.0, 2.7083333, 0.8, 1.7777778, 0.5625] { for size in 0..SIZES {
+            let s = export_size(size)
+            let out: Vec<f32> = Vec.filled(8, 0.0f32)
+            assert Dark.film_layout(3000.0f32 * ratio, 3000.0, format, s.w.to_f64().to_f32(), s.h.to_f64().to_f32(), mut out) == 1
+            assert out[2] > 0.0 && out[3] > 0.0 && out[2] + out[4] < out[0] && out[3] + out[5] < out[1]
+            assert std.f32.abs(out[4] / out[5] / ratio - 1.0) < 0.01
+            // Full size keeps every pixel of the photo; the rest keep the size Instagram asks for.
+            if s.w == 0 { assert out[5] == 3000.0 } else { assert out[0] == s.w.to_f64().to_f32() && out[1] == s.h.to_f64().to_f32() }
+        } } }
+    }
+}
+
+test "every sheet layout stays on the paper" {
+    provide { std.sys.Host, Dark } {
+        for format in 0..3u32 { for strips in 1..7u64 { for last in 1..7u32 {
+            let plan: Vec<u32> = []
+            for i in 0..strips { plan.push(if i + 1 == strips { last } else { 6 }); plan.push(format) }
+            let out: Vec<f32> = Vec.filled(6, 0.0f32)
+            assert Dark.sheet_layout(plan, mut out) == 1
+            let n = strips.to_f64().to_f32()
+            assert out[2] >= 10.9 && out[3] >= 10.9 && out[4] >= 35.0
+            assert out[3] + n * out[4] + (n - 1.0) * out[5] <= out[1] - 10.9
+            assert std.f32.abs(out[0] - 420.0) < 0.1 || std.f32.abs(out[0] - 297.0) < 0.1
+        } } }
+    }
+}
+
+test "old saves keep their border, and the film border is remembered" {
+    let old = std.json.decode<SavedLab>("{\"folders\":[],\"looks\":[],\"sizes\":[0,1],\"border\":2,\"out\":\"/x\"}")?
+    assert old.border == 2 && old.sizes.len() == 2
+    let new = std.json.decode<SavedLab>(std.json.encode(SavedLab { border: FILM_BORDER }))?
+    assert new.border == 3
+}
+
+test "contact sheets are queued oldest first, and a second press changes nothing" {
+    let l = Lab.new("/none", "/none", "/none")
+    for n in ["C", "B", "A"] { l.photos.push(Photo { path: "/$n.DNG", name: n.clone(), raw: true, look: Look {}, marked: true, tile: Tile.empty() }) }
+    l.start_sheets()
+    assert l.batch.len() == 1 && l.batch[0].name == "Contact sheet A to C"
+    assert l.batch[0].cells[0].name == "A" && l.batch[0].cells[2].number == 3
+    let (doing, part) = l.progress()
+    assert doing == "Contact sheet: 0 of 3" && part == 0.0
+    l.start_sheets()
+    assert l.batch.len() == 1
+}
+

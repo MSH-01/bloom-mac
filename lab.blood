@@ -10,6 +10,15 @@ extern service Dark {
     fn state(job: u32) -> i32 = "lab_state"
     fn take(job: u32, mut out: [u8]) -> u64 = "lab_take"
     fn export(path: [u8], dest: [u8], film: [u8], p: [f32], geo: [f32]) -> u32 = "lab_export"
+    fn film_render(path: [u8], p: [f32], geo: [f32], edge: u32, label: [u8], number: u32, format: u32, kind: u32) -> u32 = "lab_film_render"
+    fn film_export(path: [u8], dest: [u8], film: [u8], p: [f32], geo: [f32], label: [u8], number: u32, format: u32, kind: u32) -> u32 = "lab_film_export"
+    fn film_layout(w: f32, h: f32, format: i32, room_w: f32, room_h: f32, mut out: [f32]) -> i32 = "lab_film_layout"
+    fn sheet_layout(plan: [u32], mut out: [f32]) -> i32 = "lab_sheet_layout"
+    fn sheet_begin(plan: [u32]) -> u32 = "lab_sheet_begin"
+    fn sheet_frame(job: u32, path: [u8], p: [f32], geo: [f32], label: [u8], number: u32, kind: u32) = "lab_sheet_frame"
+    fn sheet_save(job: u32, dest: [u8]) = "lab_sheet_save"
+    fn sheet_done(job: u32) -> u32 = "lab_sheet_done"
+    fn sheet_end(job: u32, wait: i32) -> u32 = "lab_sheet_end"
     fn histogram(mut out: [u8], w: u32, h: u32) -> i32 = "lab_histogram"
     fn info(path: [u8], mut out: [u8]) -> u64 = "lab_info"
     fn trash(path: [u8]) -> i32 = "lab_trash"
@@ -37,7 +46,7 @@ pub enum LabMsg {
     Before, Zoom, Full, Undo, Redo, Scroll { by: f32 }
     Drag { kind: ui.DragKind, x: f32, y: f32, dx: f32, dy: f32 }, Stop, AddFolder
     Crop, CropCancel, CropReset, CropFlip, CropRatio { ix: u64 }, CropAngle { value: f32 }, CropDrag { kind: ui.DragKind, x: f32, y: f32, dx: f32, dy: f32, near_x: f32, near_y: f32 }
-    Export, ExportClose, ExportGo, ExportPick { ix: u64 }, ExportBorder { ix: u64 }, ExportFolder, Anchor { ix: u64, kind: ui.DragKind, dx: f32, dy: f32, w: f32, h: f32 }
+    Export, ExportClose, ExportGo, ExportPick { ix: u64 }, ExportBorder { ix: u64 }, ExportFolder, Sheets, Anchor { ix: u64, kind: ui.DragKind, dx: f32, dy: f32, w: f32, h: f32 }
 }
 
 @derive(Copy, Eq) pub enum TileState { Stale, Loading, Ready, Failed }
@@ -62,7 +71,7 @@ pub struct Undo { looks: Vec<SavedLook>, flags: Vec<Flag> = [] }
 
 pub const FILTERS: [str; 4] = ["All", "Favourites", "Edited", "Removed"]
 
-pub struct Batch { path: str, name: str, look: Look, size: u64, border: u64, req: u32 = 0, running: bool = false }
+pub struct Batch { path: str, name: str, look: Look, size: u64, border: u64, req: u32 = 0, running: bool = false, cells: Vec<Cell> = [] }
 
 pub struct Lab {
     ready: bool = false
@@ -120,6 +129,7 @@ pub struct Lab {
     done: u64 = 0
     failed: u64 = 0
     total: u64 = 0
+    sheet: SheetRun = SheetRun {}
     note: str = ""
     unsaved: bool = false
     save_wait: u64 = 0
@@ -689,6 +699,7 @@ fn Lab.start_batch(mut l: Lab) {
 
 /// Lets the file being written finish; the rest of the queue is dropped.
 pub fn Lab.finish_current(mut l: Lab) needs { Dark } {
+    if l.drop_sheets(true) { return }
     if !l.batch.is_empty() { if l.batch[0].running { let _ = Dark.wait(l.batch[0].req) } }
     l.batch.clear()
 }
@@ -696,6 +707,7 @@ pub fn Lab.finish_current(mut l: Lab) needs { Dark } {
 /// Collects a developed photo and starts the next. Files never replace each other: lab_export numbers repeats.
 pub fn Lab.step_batch(mut l: Lab) needs { Dark } {
     if l.batch.is_empty() { return }
+    if !l.batch[0].cells.is_empty() { l.step_sheet(); return }
     if l.batch[0].running {
         let st = Dark.state(l.batch[0].req)
         if st == 0 { return }
@@ -719,7 +731,7 @@ pub fn Lab.step_batch(mut l: Lab) needs { Dark } {
     let title = if film.is_empty() { name } else { "$name $film" }
     let tag = export_size(l.batch[0].size).tag
     let dest = if !tag.is_empty() { "$out/Instagram/$title $tag.jpg" } else if film.is_empty() { "$out/As shot/$title.jpg" } else { "$out/$film/$title.jpg" }
-    l.batch[0].req = Dark.export(l.batch[0].path, dest, film, p, export_geometry(look, l.batch[0].size, l.batch[0].border))
+    l.batch[0].req = if l.batch[0].border == FILM_BORDER { l.film_export(l.batch[0], dest, film, p) } else { Dark.export(l.batch[0].path, dest, film, p, export_geometry(look, l.batch[0].size, l.batch[0].border)) }
     l.batch[0].running = true
 }
 
@@ -942,7 +954,8 @@ pub fn Lab.on(mut l: Lab, m: LabMsg) needs { Dark, std.sys.Fs } {
             l.recrop { mut k => k.ax = ax; k.ay = ay }
             for i in 1..SIZES { if l.shapes[i].state != .Loading { l.shapes[i].state = .Stale } else { l.shapes[i].again = true } }
         }
-        .Stop => { l.batch.truncate(1); l.total = l.done + l.failed + 1 }
+        .Sheets => { l.start_sheets(); l.exporting = false; l.main_dirty = true }
+        .Stop => { if l.drop_sheets(false) { return }; l.batch.truncate(1); l.total = l.done + l.failed + 1 }
         .AddFolder => {
             let buf: Vec<u8> = Vec.filled(4096, 0u8)
             let n = Dark.pick_folder(mut buf)
@@ -1094,7 +1107,7 @@ pub fn Lab.pump(mut l: Lab, mut sh: ui.Window, mut pixels: Vec<u8>) -> bool need
                 let s = export_size(i)
                 let k = l.photos[l.focus].look.clone()
                 let shape = geometry(k, if s.w == 0 { 0.0 } else { s.w.to_f64() / s.h.to_f64() }, if s.w == 0 { 0 } else { l.border }, 0, 0, false, false)
-                l.shapes[i].req = Dark.render(1, l.photos[l.focus].path, l.recipe(l.photos[l.focus], k.film), shape, 640u32, 0u32, 0u32, 0.5f32, 0.5f32)
+                l.shapes[i].req = if l.border == FILM_BORDER { l.film_preview(l.photos[l.focus], i) } else { Dark.render(1, l.photos[l.focus].path, l.recipe(l.photos[l.focus], k.film), shape, 640u32, 0u32, 0u32, 0.5f32, 0.5f32) }
                 l.shapes[i].state = .Loading
                 flying += 1
             }
@@ -1551,14 +1564,13 @@ fn draw_export(l: Lab, mut v: ui.View<Msg>) {
             let body = text_style(mut v, 11.5, ui.FACE_REGULAR, SOFT)
             let faint = text_style(mut v, 11.0, ui.FACE_REGULAR, FAINT)
             v.col("o", ui.Box { gap: 8.0, pad: ui.Insets.xy(14.0, 18.0) }) { mut v =>
-                v.text("h1", "Instagram shapes", head)
-                choices(mut v, "border", ["Crop to fill", "White border", "Black border"], l.border, 248.0, |ix| lab_msg(LabMsg.ExportBorder { ix }))
-                if l.border == 0 {
-                    v.col("help", ui.Box { gap: 2.0 }) { mut v =>
-                        v.text("b1", "Drag a picture to choose what stays", body)
-                        v.text("b2", "in the frame, for this photo only.", body)
-                    }
-                } else { v.text("b1", "The whole photo, with a border.", body) }
+                let help = border_help(l.border)
+                v.text("h1", "Border", head)
+                choices(mut v, "border", ["Crop to fill", "White", "Black", "Film"], l.border, 248.0, |ix| lab_msg(LabMsg.ExportBorder { ix }))
+                v.col("help", ui.Box { gap: 2.0 }) { mut v =>
+                    v.text("b1", help.0, body)
+                    v.text("b2", help.1, body)
+                }
                 v.spacer("s1", .Fill, .Fixed(12.0))
                 v.text("h2", "Save to", head)
                 let parts = l.out.split("/")
@@ -1569,6 +1581,7 @@ fn draw_export(l: Lab, mut v: ui.View<Msg>) {
                 let files = l.exports()
                 v.text("sum", if files == 0 { "Pick at least one size" } else if files == 1 { "1 file" } else if photos == 1 { "$files files from 1 photo" } else { "$files files from $photos photos" }, body)
                 v.text("q", "JPEG. Originals are never changed.", faint)
+                draw_sheet_options(l, mut v, head, body)
             }
         }
     }
@@ -1590,15 +1603,14 @@ fn draw_status(l: Lab, mut v: ui.View<Msg>) {
             return
         }
         small_button(mut v, if n == all && all > 1 { "Only this one" } else { "Select all" }, all < 2, lab_msg(LabMsg.MarkAll))
-        v.text_box("count", if l.exporting { "$n of $all to export" } else if n > 1 { "$n of $all selected" } else if all == 1 { "1 photo" } else { "$all photos" }, .Fill, .Hug, dim)
+        v.text_box("count", if l.exporting { "$n of $all to export" } else if !l.batch.is_empty() { "$n of $all" } else if n > 1 { "$n of $all selected" } else if all == 1 { "1 photo" } else { "$all photos" }, .Fill, .Hug, dim)
         if !l.batch.is_empty() {
-            let at = l.done + l.failed + 1
-            let total = l.total
-            v.text_box("prog", "Exporting $at of $total", .Hug, .Hug, dim)
+            let (doing, part) = l.progress()
+            v.text_box("prog", doing, .Hug, .Hug, dim)
             let groove = v.style(ui.Style { radius: 2.0, bg: .Some(rgb(0x161616)), clip_children: true })
             let bar = v.style(ui.Style { radius: 2.0, bg: .Some(rgb(SAFELIGHT)) })
-            let done: f32 = 140.0f32 * (l.done + l.failed).to_f64().to_f32() / total.to_f64().to_f32()
-            v.row("bar", ui.Box { w: .Fixed(140.0), h: .Fixed(4.0), style: groove }) { mut v => v.rect("b", ui.Box { w: .Fixed(done), h: .Fill, style: bar }) }
+            let done: f32 = 100.0f32 * part
+            v.row("bar", ui.Box { w: .Fixed(100.0), h: .Fixed(4.0), style: groove }) { mut v => v.rect("b", ui.Box { w: .Fixed(done), h: .Fill, style: bar }) }
             small_button(mut v, "Stop", false, lab_msg(LabMsg.Stop))
         } else if !l.note.is_empty() {
             v.text_box("note", l.note, .Hug, .Hug, text_style(mut v, 11.0, ui.FACE_MEDIUM, AMBER))

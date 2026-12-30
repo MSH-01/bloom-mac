@@ -322,3 +322,21 @@ test "a spot follows its subject when the photo is straightened" {
     let (u, w) = turned(x, y, 10.0, 6000.0, 4000.0, false)
     assert near(u, 0.8, 0.0001) && near(w, 0.3, 0.0001) && !near(x, 0.8, 0.005)
 }
+
+test "the film border and the contact sheet button answer a click, and fit the smallest window" {
+    provide { std.sys.Host } {
+        let d = desk()?
+        d.lab.exporting = true
+        for i in 0..SIZES { d.lab.shapes.push(Tile { image: ui.ImageId { raw: 1 }, w: 400, h: 500, state: .Ready }) }
+        let sh = ui.FakeShell {}
+        let w = ui.Scene.open<Msg>(4096, 1040.0, 680.0)
+        w.step_with(d, mut sh, ui.OutlineText {}, show)
+        let options = ui.key("root").child("export").child("options").child("o")
+        press(mut w, mut d, spot(w, options.child("border").child("Film")))
+        assert d.asked[0] is .Lab { m: .ExportBorder { ix: 3 } }
+        let make = spot(w, options.child("mk").child("Make contact sheet"))
+        assert bottom(make) <= spot(w, ui.key("root").child("status")).y
+        press(mut w, mut d, make)
+        assert d.asked[1] is .Lab { m: .Sheets }
+    }
+}
