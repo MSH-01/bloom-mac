@@ -1,0 +1,112 @@
+/// What the window is made of, after Aperture: bevelled bars, raised plates, wells cut into the panel, engraved labels.
+/// Light comes from above, so a raised edge is lit along its top and a cut one along its bottom. All greys stay neutral.
+namespace gr_transfer
+
+fn lighten(alpha: f32) -> ui.Color { ui.Color.from_rgb(0xffffff, alpha) }
+fn shade(alpha: f32) -> ui.Color { ui.Color.from_rgb(0x000000, alpha) }
+fn ramp(top: u32, bottom: u32) -> Option<ui.Gradient> { .Some(ui.Gradient { from: rgb(top), to: rgb(bottom), vertical: true }) }
+
+/// A bar or panel lit from above.
+fn sloped(mut v: ui.View<Msg>, top: u32, bottom: u32) -> ui.StyleId { v.style(ui.Style { gradient: ramp(top, bottom) }) }
+
+/// Something that stands out from the surface, with the shadow it drops.
+fn plate(mut v: ui.View<Msg>, radius: f32, top: u32, bottom: u32, edge: u32) -> ui.StyleId {
+    v.style(ui.Style { radius, gradient: ramp(top, bottom), border_w: 1.0, border: .Some(rgb(edge)), shadow_blur: 2.0, shadow_dy: 1.0, shadow_alpha: 0.35 })
+}
+/// Something cut into the surface: dark at the top where the edge shades it.
+fn well(mut v: ui.View<Msg>, radius: f32) -> ui.StyleId { v.style(ui.Style { radius, gradient: ramp(0x171717, 0x262626), border_w: 1.0, border: .Some(rgb(0x0e0e0e)) }) }
+
+/// The lit upper edge of a raised part. Drawn over it, in the same stack.
+fn shine(mut v: ui.View<Msg>, radius: f32, alpha: f32) {
+    let st = v.style(ui.Style { bg: .Some(lighten(alpha)) })
+    v.col("shine", ui.Box { h: .Fill, pad: ui.Insets { left: radius * 0.7, top: 1.0, right: radius * 0.7 } }) { mut v => v.rect("l", ui.Box { h: .Fixed(1.0), style: st }) }
+}
+/// The shade under the upper edge of a well, and the light its lower edge catches.
+fn sunk(mut v: ui.View<Msg>, radius: f32) {
+    let dark = v.style(ui.Style { gradient: .Some(ui.Gradient { from: shade(0.42), to: shade(0.0), vertical: true }) })
+    v.col("sunk", ui.Box { h: .Fill, pad: ui.Insets { left: radius * 0.4 + 1.0, top: 1.0, right: radius * 0.4 + 1.0 } }) { mut v => v.rect("l", ui.Box { h: .Fixed(4.0), style: dark }) }
+}
+fn lip(mut v: ui.View<Msg>, radius: f32, alpha: f32) {
+    let st = v.style(ui.Style { bg: .Some(lighten(alpha)) })
+    v.col("lip", ui.Box { h: .Fill, justify: .End, pad: ui.Insets { left: radius * 0.7, right: radius * 0.7 } }) { mut v => v.rect("l", ui.Box { h: .Fixed(1.0), style: st }) }
+}
+
+/// Text pressed into the surface: a dark copy sits one point above it.
+fn carved(mut v: ui.View<Msg>, key: str, text: str, w: ui.Sizing, size: f32, face: u8, align: ui.TextAlign, ink: u32) {
+    let under = v.style(ui.Style { font: ui.Font.aligned(size, face, align), color: .Some(shade(0.6)) })
+    let over = v.style(ui.Style { font: ui.Font.aligned(size, face, align), color: .Some(rgb(ink)) })
+    v.stack(key, ui.Box { w, h: .Hug }) { mut v =>
+        v.text_box("u", text, w, .Hug, under)
+        v.col("o", ui.Box { w, h: .Hug, pad: ui.Insets { top: 1.0 } }) { mut v => v.text_box("t", text, w, .Hug, over) }
+    }
+}
+fn carved_symbol(mut v: ui.View<Msg>, key: str, symbol: str, box: f32, size: f32, ink: u32) {
+    v.stack(key, ui.Box { w: .Fixed(box), h: .Fixed(box) }) { mut v =>
+        v.system_symbol("u", symbol, box, size, 1u8, .Color { color: shade(0.6) })
+        v.col("o", ui.Box { w: .Fixed(box), h: .Fixed(box + 1.0), pad: ui.Insets { top: 1.0 } }) { mut v => v.system_symbol("s", symbol, box, size, 1u8, .Color { color: rgb(ink) }) }
+    }
+}
+
+/// A button that stands out from its bar.
+fn raised(mut v: ui.View<Msg>, key: str, label: str, high: f32, radius: f32, side: f32, face: ui.StyleId, size: f32, weight: u8, ink: u32, dark: bool, off: bool, msg: Msg) {
+    let under = v.style(ui.Style { font: ui.Font.aligned(size, weight, .Center), color: .Some(if dark { lighten(0.45) } else { shade(0.5) }) })
+    let over = v.style(ui.Style { font: ui.Font.aligned(size, weight, .Center), color: .Some(rgb(ink)) })
+    v.stack(key, ui.Box { w: .Hug, h: .Fixed(high), style: face }) { mut v =>
+        // Dark labels are lit from below, light ones shaded from above, as if stamped.
+        for (name, st, down) in [("u", under, if dark { 1.0f32 } else { -1.0f32 }), ("t", over, 0.0f32)] {
+            v.row(name, ui.Box { w: .Hug, h: .Fixed(high), align: .Center, pad: ui.Insets { left: side, right: side, top: std.num.max(down, 0.0f32) * 2.0, bottom: std.num.max(-down, 0.0f32) * 2.0 } }) { mut v => v.text_box("t", label, .Hug, .Hug, st) }
+        }
+        shine(mut v, radius, if off { 0.05 } else if dark { 0.6 } else { 0.16 })
+        hit(mut v, label, radius, off, msg)
+    }
+}
+
+/// Light and shade that belong to no single part: the lit top of each bar, and the shadow they cast into the picture area.
+fn draw_depth(l: Lab, mut v: ui.View<Msg>) {
+    let over = v.style(ui.Style { overlay: true, blocks_input: false, transition: .Snap })
+    let light = v.style(ui.Style { bg: .Some(lighten(0.13)) })
+    let down = v.style(ui.Style { gradient: .Some(ui.Gradient { from: shade(0.42), to: shade(0.0), vertical: true }) })
+    let right = v.style(ui.Style { gradient: .Some(ui.Gradient { from: shade(0.26), to: shade(0.0) }) })
+    let left = v.style(ui.Style { gradient: .Some(ui.Gradient { from: shade(0.0), to: shade(0.26) }) })
+    let (w, h) = (v.vp().w, v.vp().h)
+    let (vw, vh) = l.viewer_in(w, h)
+    let x = l.viewer_x()
+    // Projects has no panel on the right and no filmstrip, and before there are photos there are no panels at all.
+    let bare = l.files.is_empty() || !l.problem.is_empty()
+    let decks = l.filter == PROJECTS && !l.exporting && !l.cropping
+    if bare { x = 0.0; vw = w } else if decks { vw = w - x; vh = h - TOOLBAR_H - STATUS_H - 1.0 } else if l.photos.is_empty() || l.grid { vh = h - TOOLBAR_H - STATUS_H - 1.0 }
+    v.stack("depth", ui.Box { w: .Fixed(0.0), h: .Fixed(0.0) }) { mut v =>
+        v.stack("over", ui.Box { w: .Fixed(w), h: .Fixed(h), style: over }) { mut v =>
+            v.rect("bar", ui.Box { h: .Fixed(1.0), style: light })
+            if l.full { return }
+            if l.exporting { v.col("top", ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { top: TOOLBAR_H } }) { mut v => v.rect("r", ui.Box { w: .Fixed(w), h: .Fixed(6.0), style: down }) } } else {
+                v.col("top", ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left: x, top: TOOLBAR_H } }) { mut v => v.rect("r", ui.Box { w: .Fixed(vw), h: .Fixed(7.0), style: down }) }
+                if l.panels && !bare {
+                    v.col("lft", ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left: x, top: TOOLBAR_H } }) { mut v => v.rect("r", ui.Box { w: .Fixed(5.0), h: .Fixed(vh), style: right }) }
+                    if !decks { v.col("rgt", ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left: x + vw - 5.0, top: TOOLBAR_H } }) { mut v => v.rect("r", ui.Box { w: .Fixed(5.0), h: .Fixed(vh), style: left }) } }
+                }
+            }
+        }
+    }
+}
+
+// ------------------------------------------------------------------ Icons
+
+/// The library's icons, in resources/icons.
+const ICONS: [str; 15] = ["projects", "photos", "favourites", "removed", "fivestars", "anystar", "rejected", "edited", "week", "month", "folder", "project", "album", "smart", "table"]
+
+fn Lab.icon(l: Lab, name: str) -> Option<ui.ImageId> {
+    for i in 0..l.icons.len() { if ICONS[i] == name && !l.icons[i].is_none() { return .Some(l.icons[i]) } }
+    .None
+}
+
+/// Loads them at exactly the size of the screen's pixels, again when the window moves to a different kind of screen.
+fn Lab.pump_icons(mut l: Lab, mut sh: ui.Window, mut pixels: Vec<u8>) -> bool needs { Dark, ui.WindowHost } {
+    let px = (l.scale * 16.0).to_f64().to_u64()
+    if px == l.icon_px || px == 0 { return false }
+    l.icon_px = px
+    for id in l.icons { l.stale.push(id) }
+    l.icons.clear()
+    for name in ICONS { l.icons.push(if Dark.icon(name, px.to_u32(), mut pixels) == 1 { sh.upload_image(pixels.view_of()[0..px * px * 4], px, px) } else { ui.ImageId.none() }) }
+    true
+}

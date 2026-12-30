@@ -6,6 +6,7 @@ extern service Dark {
     fn resource(name: [u8], mut out: [u8]) -> u64 = "lab_resource"
     fn render(kind: i32, path: [u8], p: [f32], geo: [f32], edge: u32, w: u32, h: u32, cx: f32, cy: f32) -> u32 = "lab_render"
     fn cancel(job: u32) = "lab_cancel"
+    fn icon(name: [u8], px: u32, mut out: [u8]) -> i32 = "lab_icon"
     fn wait(job: u32) -> i32 = "lab_wait"
     fn state(job: u32) -> i32 = "lab_state"
     fn take(job: u32, mut out: [u8]) -> u64 = "lab_take"
@@ -123,6 +124,8 @@ pub struct Lab {
     asked_level: f64 = 0.0
     main_level: f64 = 0.0 // the level the picture on show was made at, 0 when it is the whole photo
     nav: Nav = Nav {}
+    icons: Vec<ui.ImageId> = []
+    icon_px: u64 = 0
     map: Print = Print { path: "", tile: Tile.empty(), edge: 0, look: Look {} }
     cx: f64 = 0.5
     cy: f64 = 0.5
@@ -1124,6 +1127,7 @@ pub fn Lab.pump(mut l: Lab, mut sh: ui.Window, mut pixels: Vec<u8>) -> bool need
     if l.pump_pictures(mut sh, mut pixels) { changed = true }
     if l.pump_prints(mut sh, mut pixels) { changed = true }
     if l.pump_map(mut sh, mut pixels) { changed = true }
+    if l.pump_icons(mut sh, mut pixels) { changed = true }
 
     if l.main_busy {
         l.main.state = .Loading
@@ -1228,7 +1232,7 @@ fn heart(mut v: ui.View<Msg>, w: f32, h: f32) {
 }
 
 fn framed(mut v: ui.View<Msg>, t: Tile, w: f32, h: f32, ring: u32) {
-    let frame = v.style(ui.Style { radius: 3.0, clip_children: true, bg: .Some(rgb(0x202020)), border_w: 2.0, border: .Some(rgb(ring)) })
+    let frame = v.style(ui.Style { radius: 3.0, clip_children: true, bg: .Some(rgb(0x202020)), border_w: 2.0, border: .Some(rgb(ring)), shadow_blur: 5.0, shadow_dy: 2.0, shadow_alpha: 0.5 })
     v.stack("frame", ui.Box { w: .Fixed(w), h: .Fixed(h), style: frame }) { mut v =>
         if !t.image.is_none() { v.image("i", ui.Size { w, h }, t.image) }
     }
@@ -1378,11 +1382,20 @@ fn draw_adjust(l: Lab, mut v: ui.View<Msg>) {
         v.row("tabs", ui.Box { h: .Fixed(TABS_H - 1.0), align: .Center, pad: ui.Insets.xy(14.0, 0.0) }) { mut v => choices(mut v, "right", ["Adjust", "Info"], l.right, 248.0, |ix| lib_msg(.Info { ix })) }
         hairline_h(mut v, "tabs line")
         if l.right == 1 { draw_info(l, mut v); return }
-        let info = v.style(ui.Style { font: ui.Font.aligned(11.0, ui.FACE_REGULAR, .Center), color: .Some(rgb(SOFT)) })
-        let well = v.style(ui.Style { radius: 3.0, bg: .Some(rgb(0x161616)), clip_children: true })
+        let info = v.style(ui.Style { font: ui.Font.aligned(11.0, ui.FACE_MEDIUM, .Center), color: .Some(rgb(0xc8c8c8)) })
+        let hole = v.style(ui.Style { radius: 4.0, bg: .Some(rgb(0x161616)), clip_children: true })
+        let rim = v.style(ui.Style { radius: 4.0, border_w: 1.0, border: .Some(rgb(0x0c0c0c)) })
+        let board = plate(mut v, 5.0, 0x474747, 0x343434, 0x191919)
         v.col("scope", ui.Box { gap: 7.0, align: .Center, pad: ui.Insets { left: 14.0, top: 12.0, right: 14.0, bottom: 10.0 } }) { mut v =>
-            v.stack("hist", ui.Box { w: .Fixed(248.0), h: .Fixed(80.0), style: well }) { mut v => if !l.hist.is_none() { v.image("h", ui.Size { w: 248.0, h: 80.0 }, l.hist) } }
-            v.text_box("info", l.info, .Fill, .Hug, info)
+            v.stack("hist", ui.Box { w: .Fixed(248.0), h: .Fixed(80.0), style: hole }) { mut v =>
+                if !l.hist.is_none() { v.image("h", ui.Size { w: 248.0, h: 80.0 }, l.hist) }
+                sunk(mut v, 4.0)
+                v.rect("rim", ui.Box { h: .Fill, style: rim })
+            }
+            v.stack("info", ui.Box { w: .Fixed(248.0), h: .Fixed(24.0), style: board }) { mut v =>
+                shine(mut v, 5.0, 0.12)
+                v.col("c", ui.Box { h: .Fill, justify: .Center }) { mut v => v.text_box("t", l.info, .Fill, .Hug, info) }
+            }
         }
         hairline_h(mut v, "scope line")
         v.scroll("parts", ui.Box { h: .Fill }) { mut v =>
@@ -1665,7 +1678,7 @@ fn draw_export(l: Lab, mut v: ui.View<Msg>) {
 }
 
 fn draw_filmstrip(l: Lab, mut v: ui.View<Msg>) {
-    let bg = v.style(ui.Style { bg: .Some(rgb(0x202020)), clip_children: true })
+    let bg = v.style(ui.Style { gradient: ramp(0x171717, 0x262626), clip_children: true })
     let w: f32 = 100.0
     // A few extra tiles wait beyond the edge, ready for the window to grow.
     let last = std.num.min(l.first + strip_fit(v.vp().w) + 4, l.photos.len())
@@ -1816,6 +1829,7 @@ fn draw_nothing(l: Lab, mut v: ui.View<Msg>, hidden: bool) {
 }
 
 pub fn draw_lab(l: Lab, mut v: ui.View<Msg>) {
+    draw_depth(l, mut v)
     draw_loupe(l, mut v)
     draw_floating(l, mut v)
     if l.naming {

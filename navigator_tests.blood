@@ -54,6 +54,27 @@ test "the navigation box grows under the pointer and its rectangle moves the vie
     assert about(l.cx, 0.7) && about(l.cy, 0.3)
 }
 
+test "shadows fall only where a panel stands" {
+    provide { std.sys.Host, Dark } {
+        for scene in ["photo", "projects", "nothing"] {
+            let d = desk()?
+            let l = zoomed()
+            l.pack = d.lab.pack.clone()
+            for _ in 0..l.pack.films.len() { l.films.push(Tile.empty()) }
+            if scene == "projects" { l.filter = PROJECTS }
+            if scene == "nothing" { l.files.clear(); l.photos.clear() }
+            d.lab = move l
+            let sh = ui.FakeShell {}
+            let w = ui.Scene.open<Msg>(8192, 1360.0, 880.0)
+            w.step_with(d, mut sh, ui.OutlineText {}, show)
+            let over = ui.key("root").child("depth").child("over")
+            let top = spot(w, over.child("top").child("r"))
+            assert near_enough(right_edge(top), if scene == "photo" { 1360.0 - ADJUST_W - 1.0 } else { 1360.0 })
+            assert w.rect_of(over.child("rgt")).is_some() == (scene == "photo") && w.rect_of(over.child("lft")).is_some() == (scene != "nothing")
+        }
+    }
+}
+
 test "the arrows and the number set the zoom" {
     let l = zoomed()
     l.nav_hears(.Move { x: 20.0, y: 20.0 })

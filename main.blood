@@ -514,7 +514,7 @@ fn draw_tile(a: App, mut v: ui.View<Msg>, i: u64, w: f32) {
 
 fn draw_library(a: App, mut v: ui.View<Msg>) {
     let bg = fill(mut v, VIEWER)
-    let foot = fill(mut v, 0x2c2c2c)
+    let foot = sloped(mut v, 0x434343, 0x303030)
     let dim = text_style(mut v, 11.0, ui.FACE_REGULAR, SOFT)
     let total = a.shots.len()
     let picked = a.selected()
@@ -539,10 +539,10 @@ fn draw_library(a: App, mut v: ui.View<Msg>) {
             let all = a.jobs.len()
             let done = all - active
             let size = megabytes(a.bytes_done + a.bytes_now)
-            let groove = v.style(ui.Style { radius: 2.0, bg: .Some(rgb(0x161616)), clip_children: true })
-            let bar = v.style(ui.Style { radius: 2.0, bg: .Some(rgb(SAFELIGHT)) })
+            let groove = v.style(ui.Style { radius: 3.0, gradient: ramp(0x0c0c0c, 0x202020), clip_children: true })
+            let bar = v.style(ui.Style { radius: 3.0, gradient: ramp(0xe0694a, 0xb2391e) })
             v.text_box("prog", "Copying $done of $all", .Hug, .Hug, dim)
-            v.row("bar", ui.Box { w: .Fixed(240.0), h: .Fixed(4.0), style: groove }) { mut v => v.rect("b", ui.Box { w: .Fixed(240.0f32 * done.to_f64().to_f32() / all.to_f64().to_f32()), h: .Fill, style: bar }) }
+            v.row("bar", ui.Box { w: .Fixed(240.0), h: .Fixed(6.0), style: groove }) { mut v => v.rect("b", ui.Box { w: .Fixed(240.0f32 * done.to_f64().to_f32() / all.to_f64().to_f32()), h: .Fill, style: bar }) }
             v.text_box("size", size, .Fill, .Hug, dim)
             small_button(mut v, "Stop", false, Msg.Cancel)
         } else {

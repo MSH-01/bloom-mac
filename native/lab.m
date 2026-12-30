@@ -89,6 +89,27 @@ int32_t lab_init(void) {
     loupe_q = dispatch_queue_create("gr.lab.loupe", dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INITIATED, 0));
     return 1;
 }
+// One of resources/icons drawn px by px, as straight RGBA from the top row down.
+int32_t lab_icon(const uint8_t *n, size_t nn, uint32_t px, uint8_t *out, size_t cap) {
+    NSURL *u = [NSBundle.mainBundle URLForResource:str(n, nn) withExtension:@"png" subdirectory:@"icons"];
+    CGImageSourceRef src = u ? CGImageSourceCreateWithURL((__bridge CFURLRef)u, NULL) : NULL;
+    CGImageRef im = src ? CGImageSourceCreateImageAtIndex(src, 0, NULL) : NULL;
+    if (src) CFRelease(src);
+    if (!im) return 0;
+    size_t row = (size_t)px * 4;
+    CGColorSpaceRef rgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGContextRef c = row * px <= cap ? CGBitmapContextCreate(out, px, px, 8, row, rgb, (CGBitmapInfo)kCGImageAlphaPremultipliedLast) : NULL;
+    if (c) {
+        memset(out, 0, row * px);
+        CGContextSetInterpolationQuality(c, kCGInterpolationHigh);
+        CGContextDrawImage(c, CGRectMake(0, 0, px, px), im);
+        for (size_t i = 0; i < row * px; i += 4) for (int k = 0, a = out[i + 3]; a && k < 3; k++) out[i + k] = (uint8_t)MIN(255, (out[i + k] * 255 + a / 2) / a);
+        CGContextRelease(c);
+    }
+    CGColorSpaceRelease(rgb); CGImageRelease(im);
+    return c != NULL;
+}
+
 uint64_t lab_resource(const uint8_t *n, size_t nn, uint8_t *out, size_t cap) {
     const char *u = resource(str(n, nn)).UTF8String; size_t len = strlen(u);
     if (len > cap) return 0;

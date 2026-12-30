@@ -118,7 +118,7 @@ test "crop handles, ratios and Done answer the pointer" {
         } else { assert false }
         if d.asked[1] is .Lab { m: .CropDrag { dx, dy, .. } } { assert near(dx.to_f64(), 0.1, 0.001) && near(dy.to_f64(), 0.05, 0.001) } else { assert false }
         d.asked.clear()
-        press(mut w, mut d, spot(w, viewer.child("bar").child("cropbar").child("ratio").child("4:5")))
+        press(mut w, mut d, spot(w, viewer.child("bar").child("cropbar").child("ratio").child("r").child("4:5")))
         assert d.asked[0] is .Lab { m: .CropRatio { ix: 3 } }
         w.input_with(mut d, .Key { key: .Enter }, show, hear)
         assert d.asked[1] is .Lab { m: .Crop }
@@ -336,7 +336,7 @@ test "the film border and the contact sheet button answer a click, and fit the s
         let w = ui.Scene.open<Msg>(4096, 1040.0, 680.0)
         w.step_with(d, mut sh, ui.OutlineText {}, show)
         let options = ui.key("root").child("export").child("options").child("o")
-        press(mut w, mut d, spot(w, options.child("border").child("Film")))
+        press(mut w, mut d, spot(w, options.child("border").child("r").child("Film")))
         assert d.asked[0] is .Lab { m: .ExportBorder { ix: 3 } }
         let make = spot(w, options.child("mk").child("Make contact sheet"))
         assert bottom(make) <= spot(w, ui.key("root").child("status")).y

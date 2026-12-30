@@ -16,7 +16,7 @@ fn Lab.add_rows(l: Lab, within: u64, depth: u64, mut out: Vec<SideRow>) {
         let g = l.shelf.groups[i]
         if g.within != within { continue }
         let folds = g.kind <= PROJECT && (l.shelf.groups.any { c => c.within == g.id })
-        let symbol = ["folder", "archivebox", "rectangle.on.rectangle", "gearshape", "rectangle.3.group"][g.kind]
+        let symbol = ["folder", "project", "album", "smart", "table"][g.kind]
         out.push(SideRow { label: g.name.clone(), symbol: symbol.clone(), depth, filter: GROUP, group: g.id, kind: g.kind, count: if i < l.sizes_of.len() { l.sizes_of[i] } else { 0 }, folds, open: g.open })
         if folds && g.open { l.add_rows(g.id, depth + 1, mut out) }
     }
@@ -26,17 +26,17 @@ fn Lab.place_row(l: Lab, f: u64, symbol: str) -> SideRow { SideRow { label: PLAC
 
 pub fn Lab.side_rows(l: Lab) -> Vec<SideRow> {
     let out: Vec<SideRow> = [SideRow { head: true, label: "Library" }]
-    out.push(SideRow { label: "Projects", symbol: "square.stack.3d.up", filter: PROJECTS, count: 0 })
-    out.push(l.place_row(ALL, "photo.on.rectangle"))
-    out.push(l.place_row(FAVOURITES, "heart"))
-    out.push(l.place_row(REMOVED, "minus.circle"))
+    out.push(SideRow { label: "Projects", symbol: "projects", filter: PROJECTS, count: 0 })
+    out.push(l.place_row(ALL, "photos"))
+    out.push(l.place_row(FAVOURITES, "favourites"))
+    out.push(l.place_row(REMOVED, "removed"))
     out.push(SideRow { head: true, label: "Smart albums" })
-    out.push(l.place_row(FIVE_STARS, "star.fill"))
-    out.push(l.place_row(ANY_STAR, "star"))
-    out.push(l.place_row(REJECTS, "xmark"))
-    out.push(l.place_row(EDITED, "slider.horizontal.3"))
-    out.push(l.place_row(LAST_WEEK, "clock"))
-    out.push(l.place_row(LAST_MONTH, "calendar"))
+    out.push(l.place_row(FIVE_STARS, "fivestars"))
+    out.push(l.place_row(ANY_STAR, "anystar"))
+    out.push(l.place_row(REJECTS, "rejected"))
+    out.push(l.place_row(EDITED, "edited"))
+    out.push(l.place_row(LAST_WEEK, "week"))
+    out.push(l.place_row(LAST_MONTH, "month"))
     out.push(SideRow { head: true, root: true, label: "Projects and albums" })
     l.add_rows(0, 0, mut out)
     out
@@ -79,11 +79,13 @@ fn takes(l: Lab, r: SideRow) -> bool {
 /// Text that turns into a field when clicked. Only one is ever live, so letters typed elsewhere stay shortcuts.
 fn typing_box(l: Lab, mut v: ui.View<Msg>, key: str, what: u64, label: str, text: str, empty: str, w: ui.Sizing, h: f32) {
     let live = l.naming && l.typing == what
-    let box = v.style(ui.Style { radius: 4.0, bg: .Some(rgb(WELL)), color: .Some(rgb(TEXT)), border_w: 1.0, border: .Some(rgb(if live { 0x6a6a6a } else { 0x3a3a3a })), pad: ui.Insets.xy(7.0, 2.0) })
+    let box = if live { v.style(ui.Style { radius: 4.0, bg: .Some(rgb(0x181818)), color: .Some(rgb(TEXT)), border_w: 1.0, border: .Some(rgb(0x8a8a8a)), pad: ui.Insets.xy(7.0, 2.0) }) } else { well(mut v, 4.0) }
     if live { v.field(key, label, text, ui.FieldSpec { w, h: .Fixed(h), font: .Some(ui.Font.sized(11.5, ui.FACE_REGULAR)), style: box }, |move t| Msg.NameLook { text: t }); return }
     let ink = text_style(mut v, 11.5, ui.FACE_REGULAR, if text.is_empty() { FAINT } else { TEXT })
     v.stack(key, ui.Box { w, h: .Fixed(h), style: box }) { mut v =>
-        v.row("r", ui.Box { h: .Fill, align: .Center }) { mut v => v.text_box("t", if text.is_empty() { empty } else { text }, .Fill, .Hug, ink) }
+        sunk(mut v, 4.0)
+        lip(mut v, 4.0, 0.08)
+        v.row("r", ui.Box { h: .Fill, align: .Center, pad: ui.Insets.xy(7.0, 2.0) }) { mut v => v.text_box("t", if text.is_empty() { empty } else { text }, .Fill, .Hug, ink) }
         hit(mut v, label, 4.0, false, lib_msg(.Type { what }))
     }
 }
@@ -111,7 +113,6 @@ pub fn draw_side(l: Lab, mut v: ui.View<Msg>) {
     let rows = l.side_rows()
     let first = std.num.min(l.side_first, rows.len())
     let last = std.num.min(first + l.side_fit(v.vp().h), rows.len())
-    let head = text_style(mut v, 10.5, ui.FACE_SEMIBOLD, FAINT)
     let clip = v.style(ui.Style { clip_children: true })
     let target: Option<SideRow> = if l.carry.moving { l.row_under(l.carry.x, l.carry.y) } else { .None }
     v.col("side", ui.Box { h: .Fill, style: clip }) { mut v =>
@@ -121,12 +122,12 @@ pub fn draw_side(l: Lab, mut v: ui.View<Msg>) {
                 if r.head {
                     let aim = r.root && l.carry.moving && l.carry.row > 0 && target is .Some(t) && t.root && takes(l, r)
                     let bar = v.style(ui.Style { bg: .Some(if aim { rgb(0x4a5a6c) } else { ui.Color.clear() }) })
-                    v.row_ix(i, ui.Box { h: .Fixed(ROW_H), align: .End, pad: ui.Insets { left: 12.0, bottom: 4.0 }, style: bar }) { mut v => v.text_box("t", r.label, .Fill, .Hug, head) }
+                    v.row_ix(i, ui.Box { h: .Fixed(ROW_H), align: .End, pad: ui.Insets { left: 12.0, bottom: 4.0 }, style: bar }) { mut v => carved(mut v, "t", r.label, .Fill, 10.5, ui.FACE_SEMIBOLD, .Left, 0x8e8e8e) }
                     continue
                 }
                 let on = r.filter == l.filter && (r.filter != GROUP || r.group == l.group)
                 let aim = target is .Some(t) && !t.head && t.filter == r.filter && t.group == r.group && takes(l, r)
-                let bar = v.style(ui.Style { radius: 4.0, bg: .Some(if aim { rgb(0x4a5a6c) } else if on { rgb(0x4a4a4a) } else { ui.Color.clear() }), hover_bg: .Some(if aim { rgb(0x4a5a6c) } else if on { rgb(0x4a4a4a) } else { rgb(0x303030) }) })
+                let bar = if aim { plate(mut v, 4.0, 0x5a6d83, 0x43536a, 0x1a222c) } else if on { plate(mut v, 4.0, 0x626262, 0x494949, 0x1a1a1a) } else { v.style(ui.Style { radius: 4.0, bg: .Some(ui.Color.clear()), hover_bg: .Some(rgb(0x343434)) }) }
                 let ink = if on || aim { WHITE } else { 0xc8c8c8u32 }
                 let name = text_style(mut v, 11.5, if on { ui.FACE_MEDIUM } else { ui.FACE_REGULAR }, ink)
                 let num = v.style(ui.Style { font: ui.Font.aligned(10.5, ui.FACE_TABULAR_MONO, .Right), color: .Some(rgb(if on { 0xc8c8c8 } else { FAINT })) })
@@ -139,7 +140,7 @@ pub fn draw_side(l: Lab, mut v: ui.View<Msg>) {
                                 hit(mut v, if r.open { "Close ${r.label}" } else { "Open ${r.label}" }, 2.0, false, lib_msg(.Fold { id: r.group }))
                             }
                         }
-                        v.system_symbol("s", r.symbol, 16.0, 11.5, 1u8, .Color { color: rgb(if on { WHITE } else { 0xa0a0a0 }) })
+                        if l.icon(r.symbol) is .Some(id) { v.image("s", ui.Size { w: 16.0, h: 16.0 }, id) } else { v.spacer("s", .Fixed(16.0), .Fixed(16.0)) }
                         if renaming { typing_box(l, mut v, "name", TYPE_GROUP, l.spare_name, r.label, "", .Fill, 20.0) } else {
                             v.text_box("n", ui.tokens.fit(if r.label.is_empty() { "Untitled" } else { r.label }, 24 - std.num.min(r.depth * 2, 12), .Right), .Fill, .Hug, name)
                             if r.count > 0 { v.text_box("c", "${r.count}", .Hug, .Hug, num) }
@@ -253,15 +254,12 @@ fn draw_stars(mut v: ui.View<Msg>, now: i64, off: bool) {
 /// A small button that stays lit while what it opened is open.
 fn lit_button(mut v: ui.View<Msg>, label: str, on: bool, msg: Msg) {
     if !on { small_button(mut v, label, false, msg); return }
-    let st = v.style(ui.Style {
-        font: ui.Font.aligned(11.0, ui.FACE_MEDIUM, .Center), color: .Some(rgb(0x1a1a1a)), radius: 4.0, pad: ui.Insets.xy(9.0, 3.0)
-        bg: .Some(rgb(0xc9c9c9)), hover_bg: .Some(rgb(0xdadada)), pressed_bg: .Some(rgb(0xa8a8a8)), border_w: 1.0, border: .Some(rgb(0x1c1c1c)), focus_for: v.scope_id().child(label)
-    })
-    v.button_box(label, label, .Hug, .Fixed(21.0), st, msg.clone())
+    let face = plate(mut v, 4.0, 0xb9b9b9, 0xdadada, 0x121212)
+    raised(mut v, label, label, 21.0, 4.0, 9.0, face, 11.0, ui.FACE_MEDIUM, 0x1a1a1a, true, false, msg)
 }
 
 fn draw_status(l: Lab, mut v: ui.View<Msg>) {
-    let bg = fill(mut v, 0x2c2c2c)
+    let bg = sloped(mut v, 0x434343, 0x303030)
     let dim = text_style(mut v, 11.0, ui.FACE_REGULAR, SOFT)
     let n = l.marked()
     let all = l.photos.len()
@@ -290,10 +288,10 @@ fn draw_status(l: Lab, mut v: ui.View<Msg>) {
         if !l.batch.is_empty() {
             let (doing, part) = l.progress()
             v.text_box("prog", doing, .Hug, .Hug, dim)
-            let groove = v.style(ui.Style { radius: 2.0, bg: .Some(rgb(0x161616)), clip_children: true })
-            let bar = v.style(ui.Style { radius: 2.0, bg: .Some(rgb(SAFELIGHT)) })
+            let groove = v.style(ui.Style { radius: 3.0, gradient: ramp(0x0c0c0c, 0x202020), clip_children: true })
+            let bar = v.style(ui.Style { radius: 3.0, gradient: ramp(0xe0694a, 0xb2391e) })
             let done: f32 = 100.0f32 * part
-            v.row("bar", ui.Box { w: .Fixed(100.0), h: .Fixed(4.0), style: groove }) { mut v => v.rect("b", ui.Box { w: .Fixed(done), h: .Fill, style: bar }) }
+            v.row("bar", ui.Box { w: .Fixed(100.0), h: .Fixed(6.0), style: groove }) { mut v => v.rect("b", ui.Box { w: .Fixed(done), h: .Fill, style: bar }) }
             small_button(mut v, "Stop", false, lab_msg(LabMsg.Stop))
         }
         if l.exporting { small_button(mut v, if n == all && all > 1 { "Only this one" } else { "Select all" }, all < 2, lab_msg(LabMsg.MarkAll)) }
@@ -408,13 +406,13 @@ pub fn draw_info(l: Lab, mut v: ui.View<Msg>) {
     let t = l.tag(p.path)
     let n = l.marked()
     let label = text_style(mut v, 11.0, ui.FACE_SEMIBOLD, SOFT)
-    let well = v.style(ui.Style { radius: 5.0, bg: .Some(rgb(0x1b1b1b)), border_w: 1.0, border: .Some(rgb(0x383838)) })
+    let board = plate(mut v, 6.0, 0x474747, 0x333333, 0x191919)
     let cell = v.style(ui.Style { font: ui.Font.aligned(11.0, ui.FACE_MEDIUM, .Center), color: .Some(rgb(0xd0d0d0)) })
     let camera = v.style(ui.Style { font: ui.Font.aligned(12.0, ui.FACE_SEMIBOLD, .Center), color: .Some(rgb(TEXT)) })
     v.scroll("about", ui.Box { h: .Fill, pad: ui.Insets { left: 14.0, top: 12.0, right: 14.0, bottom: 12.0 } }) { mut v =>
         v.col("list", ui.Box { gap: 7.0 }) { mut v =>
             // The camera's own settings, set out like the display on its top plate.
-            v.col("plate", ui.Box { gap: 6.0, pad: ui.Insets.xy(8.0, 9.0), style: well }) { mut v =>
+            v.col("plate", ui.Box { gap: 6.0, pad: ui.Insets.xy(8.0, 9.0), style: board }) { mut v =>
                 v.text_box("cam", if f.camera.is_empty() { "Unknown camera" } else { f.camera }, .Fill, .Hug, camera)
                 v.row("set", ui.Box {}) { mut v => for (key, x) in [("iso", f.iso), ("f", f.f), ("t", f.t), ("mm", f.mm)] { v.text_box(key, if x.is_empty() { "–" } else { x }, .Fixed(58.0), .Hug, cell) } }
             }
@@ -433,7 +431,7 @@ pub fn draw_info(l: Lab, mut v: ui.View<Msg>) {
                     lines[lines.len() - 1].push(i)
                     used += w
                 }
-                let chip = v.style(ui.Style { radius: 9.0, bg: .Some(rgb(0x3b3b3b)) })
+                let chip = plate(mut v, 9.0, 0x505050, 0x3c3c3c, 0x1a1a1a)
                 let ink = text_style(mut v, 11.0, ui.FACE_REGULAR, TEXT)
                 for r in 0..lines.len() {
                     v.row_ix(r, ui.Box { gap: 5.0 }) { mut v =>
