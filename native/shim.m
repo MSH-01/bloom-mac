@@ -505,11 +505,21 @@ void gr_init(void) {
 int32_t gr_is_fake(void) { return getenv("GR_FAKE") != NULL; }
 int32_t gr_is_autotest(void) { return getenv("GR_AUTOTEST") != NULL; }
 // The shell's menu has no About item; add the standard panel, which shows Credits.rtf from the bundle.
+static int settings_asked;
+@interface GRSettings : NSObject @end
+@implementation GRSettings
+- (void)open:(id)sender { settings_asked = 1; }
+@end
+int32_t gr_asked_settings(void) { int a = settings_asked; settings_asked = 0; return a; }
 void gr_menu(void) {
     NSMenu *app = [NSApp.mainMenu itemAtIndex:0].submenu;
     if (!app || [app indexOfItemWithTarget:nil andAction:@selector(orderFrontStandardAboutPanel:)] >= 0) return;
     [app insertItem:[NSMenuItem separatorItem] atIndex:0];
     [app insertItemWithTitle:@"About GR Transfer" action:@selector(orderFrontStandardAboutPanel:) keyEquivalent:@"" atIndex:0];
+    static GRSettings *target;
+    target = [GRSettings new];
+    [app insertItem:[NSMenuItem separatorItem] atIndex:1];
+    [app insertItemWithTitle:@"Settings\u2026" action:@selector(open:) keyEquivalent:@"," atIndex:2].target = target;
 }
 // For the lab test: a real key press sent to our own window, through the menu bar like any other.
 void gr_test_key(const uint8_t *p, size_t n) {
@@ -526,7 +536,7 @@ void gr_test_resize(uint32_t w, uint32_t h) { // the same path as dragging the w
     [win setFrame:f display:YES];
 }
 int32_t gr_is_sizetest(void) { return getenv("GR_SIZETEST") != NULL; }
-int32_t gr_is_labtest(void) { const char *t = getenv("GR_LABTEST"); return !t ? 0 : !strcmp(t, "library") ? 2 : !strcmp(t, "film") ? 3 : !strcmp(t, "sheets") ? 4 : !strcmp(t, "loupe") ? 5 : !strcmp(t, "shortcuts") ? 6 : !strcmp(t, "shelf") ? 7 : !strcmp(t, "table") ? 8 : !strcmp(t, "nav") ? 9 : !strcmp(t, "window") ? 10 : 1; }
+int32_t gr_is_labtest(void) { const char *t = getenv("GR_LABTEST"); return !t ? 0 : !strcmp(t, "library") ? 2 : !strcmp(t, "film") ? 3 : !strcmp(t, "sheets") ? 4 : !strcmp(t, "loupe") ? 5 : !strcmp(t, "shortcuts") ? 6 : !strcmp(t, "shelf") ? 7 : !strcmp(t, "table") ? 8 : !strcmp(t, "nav") ? 9 : !strcmp(t, "window") ? 10 : !strcmp(t, "tone") ? 11 : 1; }
 void gr_log(const uint8_t *p, size_t n) { NSLog(@"gr: %@", str(p, n)); }
 
 void gr_ble_start(void) {

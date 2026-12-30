@@ -115,13 +115,13 @@ fn Lab.trim_several(mut l: Lab) {
 
 fn draw_several(l: Lab, mut v: ui.View<Msg>, width: f32, height: f32) {
     let all = l.several_rects(width, height)
-    let shade = v.style(ui.Style { shadow_blur: 14.0, shadow_dy: 3.0, shadow_alpha: 0.45, bg: .Some(rgb(0x101010)) })
+    let shade = v.style(ui.Style { shadow_blur: 14.0, shadow_dy: 3.0, shadow_alpha: 0.45, bg: .Some(rgb(bed(v, 0x101010))) })
     v.stack("several", ui.Box { h: .Fill }) { mut v =>
         for (at, r) in all {
             let p = l.photos[at]
             let on = at == l.focus
-            let ring = v.style(ui.Style { border_w: 2.0, border: .Some(rgb(WHITE)), radius: 2.0 })
-            let ink = v.style(ui.Style { font: ui.Font.aligned(11.0, if on { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }, .Center), color: .Some(rgb(if on { TEXT } else { SOFT })) })
+            let ring = v.style(ui.Style { border_w: 2.0, border: .Some(rgb(bed(v, WHITE))), radius: 2.0 })
+            let ink = v.style(ui.Style { font: ui.Font.aligned(11.0, if on { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }, .Center), color: .Some(rgb(pen_at(v, if on { TEXT } else { SOFT }))) })
             let x = r.x - l.viewer_x()
             let y = r.y - TOOLBAR_H
             let have = l.prints.find_index { t => t.path == p.path }

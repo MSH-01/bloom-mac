@@ -16,10 +16,10 @@ pub fn draw_table(l: Lab, mut v: ui.View<Msg>) {
     let g = l.table_group() ?? return
     let white = l.shelf.groups[g].paper == 1
     let (width, height) = l.viewer_in(v.vp().w, v.vp().h)
-    let bg = v.style(ui.Style { bg: .Some(rgb(if white { WHITE } else { TABLE_DARK })), clip_children: true })
+    let bg = v.style(ui.Style { bg: .Some(rgb(if white { WHITE } else { bed(v, TABLE_DARK) })), clip_children: true })
     let which = l.picked()
     let none = v.style(ui.Style {})
-    let wait = v.style(ui.Style { bg: .Some(rgb(if white { 0xdedede } else { 0x303030 })) })
+    let wait = v.style(ui.Style { bg: .Some(rgb(if white { 0xdedede } else { bed(v, 0x303030) })) })
     let ring = v.style(ui.Style { border_w: 2.0, border: .Some(rgb(0x4a90e2)) })
     let knob = v.style(ui.Style { bg: .Some(rgb(WHITE)), border_w: 1.0, border: .Some(rgb(0x2d6cb8)), radius: 2.0 })
     let guide = fill(mut v, GUIDE)
@@ -45,10 +45,10 @@ pub fn draw_table(l: Lab, mut v: ui.View<Msg>) {
             }
         }
         if l.laid() == 0 {
-            let ink = if white { 0x555555u32 } else { TEXT }
+            let ink = if white { 0x555555u32 } else { pen_at(v, TEXT) }
             v.col("hint", ui.Box { h: .Fill, gap: 8.0, align: .Center, justify: .Center }) { mut v =>
-                v.text_box("a", "An empty light table", .Hug, .Hug, text_style(mut v, 17.0, ui.FACE_SEMIBOLD, ink))
-                v.text_box("b", if l.bare { "Click Place all to lay the photos out." } else { "Drag photos up from the filmstrip, or click Place all." }, .Hug, .Hug, text_style(mut v, 12.5, ui.FACE_REGULAR, if white { 0x777777 } else { SOFT }))
+                v.text_box("a", "An empty light table", .Hug, .Hug, raw_style(mut v, 17.0, ui.FACE_SEMIBOLD, ink))
+                v.text_box("b", if l.bare { "Click Place all to lay the photos out." } else { "Drag photos up from the filmstrip, or click Place all." }, .Hug, .Hug, raw_style(mut v, 12.5, ui.FACE_REGULAR, if white { 0x777777 } else { pen_at(v, SOFT) }))
             }
         }
         if l.tug.moved && l.tug.guide_x is .Some(m) { let (x, _) = l.to_screen(m, 0.0); pin(mut v, "gx", x - 0.5, 0.0, 1.0, height, guide) }

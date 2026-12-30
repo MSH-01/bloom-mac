@@ -1,0 +1,100 @@
+/// GR_LABTEST=tone opens Settings from the menu's own key, pulls the slider with the pointer, and looks at every part of the window
+/// from dark to light, on the shelf's roll. Pictures go to /tmp/gr-tone-shots.
+namespace gr_transfer
+
+fn tone_shot(mut r: ui.app.Runner<ui.app.Main, Msg>, name: str) needs { ui.WindowHost } { let _ = r.with_window(ui.app.MAIN, |mut sh| { let _ = sh.screenshot("/tmp/gr-tone-shots/$name.png") }) }
+
+pub fn walk_tone(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut pixels: Vec<u8>) needs { Cam, Dark, Hand, std.sys.Fs, ui.WindowHost } {
+    std.sys.Fs.make_dir_all("/tmp/gr-tone-shots") ?? ()
+    a.on(Msg.Dialog { open: false })
+    settle(mut r, mut a, mut pixels)
+    a.on(lab_msg(LabMsg.Film { ix: 1 }))
+    a.on(lib_msg(.Stars { n: 4 }))
+    settle(mut r, mut a, mut pixels)
+    tone_shot(mut r, "00-dark")
+    Cam.test_key(",")
+    run_for(mut r, mut a, mut pixels, 600)
+    wrong(a.settings, "Command-comma opened nothing")
+    a.settings = true
+    run_for(mut r, mut a, mut pixels, 300)
+    // The track starts 88 points into the row, and the knob is 13 wide.
+    let left = a.lab.win_w / 2.0 - SETTINGS_W / 2.0 + 20.0 + 88.0 + 6.5
+    let long = SETTINGS_W - 40.0 - 136.0 - 13.0
+    let y = a.lab.win_h / 2.0 - 3.0
+    Hand.mouse(2, left, y)
+    run_for(mut r, mut a, mut pixels, 60)
+    for i in 1..11u64 {
+        let k = i.to_f64().to_f32() / 10.0
+        Hand.mouse(3, left + long * k, y)
+        run_for(mut r, mut a, mut pixels, 60)
+        wrong(std.f32.abs(a.lab.glow - k) < 0.03, "the slider says ${a.lab.glow} where the pointer is at $k")
+        if i % 2 == 1 { tone_shot(mut r, "01-settings-0$i") }
+    }
+    Hand.mouse(4, left + long, y)
+    run_for(mut r, mut a, mut pixels, 200)
+    tone_shot(mut r, "01-settings-10")
+    Hand.press("\x1b", 53)
+    run_for(mut r, mut a, mut pixels, 300)
+    wrong(!a.settings, "Esc left Settings open")
+    a.lab.save()
+    wrong((std.sys.Fs.read_text("${a.lab.store}/lab.json") ?? "").contains("\"glow\":1"), "the brightness was not saved")
+    for (name, t) in [("half", 0.5f32), ("light", 1.0f32)] {
+        a.lab.glow = t
+        for tab in 0..4u64 { a.on(lib_msg(.Side { ix: tab })); settle(mut r, mut a, mut pixels); tone_shot(mut r, "$name-tab$tab") }
+        a.on(lab_msg(LabMsg.Grid))
+        settle(mut r, mut a, mut pixels)
+        tone_shot(mut r, "$name-grid")
+        a.on(lab_msg(LabMsg.Grid))
+        a.on(lib_msg(.Hud { ix: HUD_WORDS }))
+        settle(mut r, mut a, mut pixels)
+        tone_shot(mut r, "$name-words")
+        a.on(lib_msg(.Hud { ix: HUD_WORDS }))
+        a.on(lab_msg(LabMsg.Crop))
+        settle(mut r, mut a, mut pixels)
+        tone_shot(mut r, "$name-crop")
+        a.on(lab_msg(LabMsg.Crop))
+        a.on(lab_msg(LabMsg.Export))
+        settle(mut r, mut a, mut pixels)
+        tone_shot(mut r, "$name-export")
+        a.on(lab_msg(LabMsg.ExportClose))
+        a.on(Msg.Dialog { open: true })
+        run_for(mut r, mut a, mut pixels, 500)
+        tone_shot(mut r, "$name-import")
+        a.on(Msg.Dialog { open: false })
+        a.on(lib_msg(.Compare))
+        settle(mut r, mut a, mut pixels)
+        tone_shot(mut r, "$name-compare")
+        a.on(lib_msg(.Compare))
+        a.on(lib_msg(.Source { filter: PROJECTS, group: 0 }))
+        settle(mut r, mut a, mut pixels)
+        tone_shot(mut r, "$name-projects")
+        a.on(lib_msg(.Source { filter: 0, group: 0 }))
+        settle(mut r, mut a, mut pixels)
+        // As if a camera were plugged in, without one.
+        let (phase, model) = (a.phase, a.model)
+        a.phase = .Ready
+        a.model = "RICOH GR IV HDF"
+        for i in 0..9u64 { a.shots.push(Shot { base: "R000000$i", storage: "in", dir: "100RICOH", jpg: "R000000$i.JPG", raw: "R000000$i.DNG", selected: i < 2, saved: i == 4 }); a.thumbs.push(Thumb { path: "", image: a.lab.photos[i].tile.image, state: .Shown, shape: a.lab.shape_of(i) }) }
+        a.on(Msg.Dialog { open: true })
+        for _ in 0..12u64 { let _ = turn(mut r, mut a, false) }
+        tone_shot(mut r, "$name-import-ready")
+        a.shots.clear()
+        a.thumbs.clear()
+        a.phase = phase
+        a.model = model
+        a.on(Msg.Dialog { open: false })
+        a.on(Msg.Help)
+        run_for(mut r, mut a, mut pixels, 600)
+        tone_shot(mut r, "$name-help")
+        a.on(Msg.Help)
+        run_for(mut r, mut a, mut pixels, 300)
+    }
+    a.on(lab_msg(LabMsg.MarkAll))
+    a.on(lib_msg(.New { kind: TABLE, fill: true }))
+    settle(mut r, mut a, mut pixels)
+    a.on(table_msg(.PlaceAll))
+    settle(mut r, mut a, mut pixels)
+    tone_shot(mut r, "light-table")
+    Cam.log("tone: finished")
+    a.quit = true
+}

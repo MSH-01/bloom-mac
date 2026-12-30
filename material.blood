@@ -7,11 +7,11 @@ fn shade(alpha: f32) -> ui.Color { ui.Color.from_rgb(0x000000, alpha) }
 fn ramp(top: u32, bottom: u32) -> Option<ui.Gradient> { .Some(ui.Gradient { from: rgb(top), to: rgb(bottom), vertical: true }) }
 
 /// A bar or panel lit from above.
-fn sloped(mut v: ui.View<Msg>, top: u32, bottom: u32) -> ui.StyleId { v.style(ui.Style { gradient: ramp(top, bottom) }) }
+fn sloped(mut v: ui.View<Msg>, top: u32, bottom: u32) -> ui.StyleId { v.style(ui.Style { gradient: ramp(metal(v, top), metal(v, bottom)) }) }
 
 /// Something that stands out from the surface, with the shadow it drops.
 fn plate(mut v: ui.View<Msg>, radius: f32, top: u32, bottom: u32, edge: u32) -> ui.StyleId {
-    v.style(ui.Style { radius, gradient: ramp(top, bottom), border_w: 1.0, border: .Some(rgb(edge)), shadow_blur: 2.0, shadow_dy: 1.0, shadow_alpha: 0.25 })
+    v.style(ui.Style { radius, gradient: ramp(metal(v, top), metal(v, bottom)), border_w: 1.0, border: .Some(rgb(metal(v, edge))), shadow_blur: 2.0, shadow_dy: 1.0, shadow_alpha: 0.25 })
 }
 
 /// The greys of a raised part, and how much light its upper edge catches.
@@ -30,16 +30,17 @@ fn lit(color: u32, by: f32) -> u32 {
 /// so it follows the corners and thins out around them. A straight line could only stop short of them.
 fn skin(mut v: ui.View<Msg>, radius: f32, inset: f32, m: Metal) {
     let r = radius - inset
-    let rim = v.style(ui.Style { radius: r, gradient: ramp(lit(m.top, m.light), m.bottom) })
-    let face = v.style(ui.Style { radius: r, gradient: ramp(m.top, m.bottom) })
+    let (top, bottom) = (metal(v, m.top), metal(v, m.bottom))
+    let rim = v.style(ui.Style { radius: r, gradient: ramp(lit(top, std.num.min(m.light + 0.4 * level(v), 0.8f32)), bottom) })
+    let face = v.style(ui.Style { radius: r, gradient: ramp(top, bottom) })
     v.col("rim", ui.Box { h: .Fill, pad: ui.Insets.all(inset) }) { mut v => v.rect("l", ui.Box { h: .Fill, style: rim }) }
     v.col("face", ui.Box { h: .Fill, pad: ui.Insets { left: inset, top: inset + 0.5, right: inset, bottom: inset } }) { mut v => v.rect("l", ui.Box { h: .Fill, style: face }) }
 }
 /// A slider's round knob. Each circle lies inside the last, so no light shows past the dark edge.
 fn ball(mut v: ui.View<Msg>, key: str, size: f32, off: bool) {
-    let disc = v.style(ui.Style { radius: size / 2.0, bg: .Some(rgb(0x101010)), shadow_blur: 2.5, shadow_dy: 1.0, shadow_alpha: if off { 0.2 } else { 0.45 } })
-    let rim = v.style(ui.Style { radius: size / 2.0 - 1.0, gradient: if off { ramp(0x747474, 0x484848) } else { ramp(0xffffff, 0xa4a4a4) } })
-    let face = v.style(ui.Style { radius: size / 2.0 - 1.5, gradient: if off { ramp(0x626262, 0x4c4c4c) } else { ramp(0xeeeeee, 0xb2b2b2) } })
+    let disc = v.style(ui.Style { radius: size / 2.0, bg: .Some(rgb(metal(v, 0x101010))), shadow_blur: 2.5, shadow_dy: 1.0, shadow_alpha: if off { 0.2 } else { 0.45 } })
+    let rim = v.style(ui.Style { radius: size / 2.0 - 1.0, gradient: if off { ramp(sunken(v, 0x747474), sunken(v, 0x484848)) } else { ramp(0xffffff, 0xa4a4a4) } })
+    let face = v.style(ui.Style { radius: size / 2.0 - 1.5, gradient: if off { ramp(sunken(v, 0x626262), sunken(v, 0x4c4c4c)) } else { ramp(0xeeeeee, 0xb2b2b2) } })
     v.stack(key, ui.Box { w: .Fixed(size), h: .Fixed(size), style: disc }) { mut v =>
         v.col("r", ui.Box { h: .Fill, pad: ui.Insets.all(1.0) }) { mut v => v.rect("c", ui.Box { h: .Fill, style: rim }) }
         v.col("f", ui.Box { h: .Fill, pad: ui.Insets.all(1.5) }) { mut v => v.rect("c", ui.Box { h: .Fill, style: face }) }
@@ -49,10 +50,13 @@ fn ball(mut v: ui.View<Msg>, key: str, size: f32, off: bool) {
 fn on_pixel(x: f32) -> f32 { std.f32.round(x * 2.0) / 2.0 }
 
 /// Something cut into the surface, drawn first in its stack, from the same nested shapes: light on the lower lip, the shaded wall, the floor.
-fn well(mut v: ui.View<Msg>, radius: f32) {
-    let lip = v.style(ui.Style { radius, gradient: .Some(ui.Gradient { from: lighten(0.0), to: lighten(0.10), vertical: true }) })
-    let wall = v.style(ui.Style { radius, gradient: ramp(0x101010, 0x1b1b1b) })
-    let floor = v.style(ui.Style { radius: radius - 0.5, gradient: ramp(0x1b1b1b, 0x232323) })
+/// A `well` is a place to read or type, white paper at the light end; a `slot` holds a choice and stays darker than what slides in it.
+fn well(mut v: ui.View<Msg>, radius: f32) { cut(mut v, radius, paper(v, 0x1b1b1b), paper(v, 0x232323)) }
+fn slot(mut v: ui.View<Msg>, radius: f32) { cut(mut v, radius, sunken(v, 0x1b1b1b), sunken(v, 0x232323)) }
+fn cut(mut v: ui.View<Msg>, radius: f32, high: u32, low: u32) {
+    let lip = v.style(ui.Style { radius, gradient: .Some(ui.Gradient { from: lighten(0.0), to: glint(v, 0.10), vertical: true }) })
+    let wall = v.style(ui.Style { radius, gradient: ramp(metal(v, 0x101010), metal(v, 0x1b1b1b)) })
+    let floor = v.style(ui.Style { radius: radius - 0.5, gradient: ramp(high, low) })
     v.rect("lip", ui.Box { h: .Fill, style: lip })
     v.col("wall", ui.Box { h: .Fill, pad: ui.Insets { bottom: 0.5 } }) { mut v => v.rect("l", ui.Box { h: .Fill, style: wall }) }
     v.col("floor", ui.Box { h: .Fill, pad: ui.Insets { left: 0.5, top: 1.0, right: 0.5, bottom: 1.0 } }) { mut v => v.rect("l", ui.Box { h: .Fill, style: floor }) }
@@ -63,27 +67,39 @@ fn sunk(mut v: ui.View<Msg>, radius: f32) {
     v.rect("sunk", ui.Box { h: .Fixed(radius * 2.0), style: dark })
 }
 /// The lit top of a bar that runs from edge to edge.
-fn shine(mut v: ui.View<Msg>, alpha: f32) { let st = v.style(ui.Style { bg: .Some(lighten(alpha)) }); v.rect("shine", ui.Box { h: .Fixed(1.0), style: st }) }
+fn shine(mut v: ui.View<Msg>, alpha: f32) { let st = v.style(ui.Style { bg: .Some(glint(v, alpha)) }); v.rect("shine", ui.Box { h: .Fixed(1.0), style: st }) }
 
-/// Text pressed into the surface: a dark copy sits one point above it.
+/// The other side of a stamped label: shade above a light one, light below a dark one.
+fn stamp(ink: u32, now: u32) -> ui.Color { if brightness(ink) < brightness(now) { lighten(0.45) } else { shade(0.6) } }
+
+/// Text pressed into the surface: a copy of its edge shows one point above it, or below when the text is dark.
 fn carved(mut v: ui.View<Msg>, key: str, text: str, w: ui.Sizing, size: f32, face: u8, align: ui.TextAlign, ink: u32) {
-    let under = v.style(ui.Style { font: ui.Font.aligned(size, face, align), color: .Some(shade(0.6)) })
+    let ink = pen_on(v, ink, 0x3b3b3b)
+    let edge = stamp(ink, metal(v, 0x3b3b3b))
+    let below = edge.r > 0.5
+    let under = v.style(ui.Style { font: ui.Font.aligned(size, face, align), color: .Some(edge) })
     let over = v.style(ui.Style { font: ui.Font.aligned(size, face, align), color: .Some(rgb(ink)) })
     v.stack(key, ui.Box { w, h: .Hug }) { mut v =>
-        v.text_box("u", text, w, .Hug, under)
-        v.col("o", ui.Box { w, h: .Hug, pad: ui.Insets { top: 1.0 } }) { mut v => v.text_box("t", text, w, .Hug, over) }
+        v.col("u", ui.Box { w, h: .Hug, pad: ui.Insets { top: if below { 1.0 } else { 0.0 } } }) { mut v => v.text_box("t", text, w, .Hug, under) }
+        v.col("o", ui.Box { w, h: .Hug, pad: ui.Insets { top: if below { 0.0 } else { 1.0 } } }) { mut v => v.text_box("t", text, w, .Hug, over) }
     }
 }
-fn carved_symbol(mut v: ui.View<Msg>, key: str, symbol: str, box: f32, size: f32, ink: u32) {
+/// `was` is the surface as drawn, and `now` as it is.
+fn carved_symbol(mut v: ui.View<Msg>, key: str, symbol: str, box: f32, size: f32, ink: u32, was: u32, now: u32) {
+    let ink = pen_over(ink, was, now)
+    let edge = stamp(ink, now)
     v.stack(key, ui.Box { w: .Fixed(box), h: .Fixed(box) }) { mut v =>
-        // The picture is in the exact middle, and its shadow one point above.
-        v.col("under", ui.Box { h: .Fill, pad: ui.Insets { left: 1.0 } }) { mut v => v.system_symbol("u", symbol, box - 2.0, size, 1u8, .Color { color: shade(0.6) }) }
+        // The picture is in the exact middle, and its edge one point above or below.
+        v.col("under", ui.Box { h: .Fill, pad: ui.Insets { left: 1.0, top: if edge.r > 0.5 { 2.0 } else { 0.0 } } }) { mut v => v.system_symbol("u", symbol, box - 2.0, size, 1u8, .Color { color: edge }) }
         v.col("o", ui.Box { h: .Fill, pad: ui.Insets { left: 1.0, top: 1.0 } }) { mut v => v.system_symbol("s", symbol, box - 2.0, size, 1u8, .Color { color: rgb(ink) }) }
     }
 }
 
 /// A button that stands out from its bar.
-fn raised(mut v: ui.View<Msg>, key: str, label: str, high: f32, radius: f32, side: f32, m: Metal, size: f32, weight: u8, ink: u32, dark: bool, off: bool, msg: Msg) {
+fn raised(mut v: ui.View<Msg>, key: str, label: str, high: f32, radius: f32, side: f32, m: Metal, size: f32, weight: u8, ink: u32, off: bool, msg: Msg) {
+    let (was, now) = (midway(m.top, m.bottom), midway(metal(v, m.top), metal(v, m.bottom)))
+    let ink = pen_over(ink, was, now)
+    let dark = brightness(ink) < brightness(now)
     let under = v.style(ui.Style { font: ui.Font.aligned(size, weight, .Center), color: .Some(if dark { lighten(0.45) } else { shade(0.5) }) })
     let over = v.style(ui.Style { font: ui.Font.aligned(size, weight, .Center), color: .Some(rgb(ink)) })
     let base = plate(mut v, radius, m.edge, m.edge, m.edge)
@@ -100,7 +116,7 @@ fn raised(mut v: ui.View<Msg>, key: str, label: str, high: f32, radius: f32, sid
 /// Light and shade that belong to no single part: the lit top of each bar, and the shadow they cast into the picture area.
 fn draw_depth(l: Lab, mut v: ui.View<Msg>) {
     let over = v.style(ui.Style { overlay: true, blocks_input: false, transition: .Snap })
-    let light = v.style(ui.Style { bg: .Some(lighten(0.13)) })
+    let light = v.style(ui.Style { bg: .Some(glint(v, 0.13)) })
     let down = v.style(ui.Style { gradient: .Some(ui.Gradient { from: shade(0.42), to: shade(0.0), vertical: true }) })
     let right = v.style(ui.Style { gradient: .Some(ui.Gradient { from: shade(0.26), to: shade(0.0) }) })
 let (w, h) = (v.vp().w, v.vp().h)

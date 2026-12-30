@@ -4,6 +4,7 @@ namespace gr_transfer
 extern service Cam {
     fn init() = "gr_init"
     fn full_screen() -> i32 = "gr_full_screen"
+    fn asked_settings() -> i32 = "gr_asked_settings"
     fn test_full() = "gr_test_full"
     fn is_fake() -> i32 = "gr_is_fake"
     fn is_autotest() -> i32 = "gr_is_autotest"
@@ -48,7 +49,7 @@ pub enum Phase { Idle, Pairing, StartingWifi, JoiningWifi, Reading, Ready, Leavi
 pub enum Msg {
     Tick, Connect, Disconnect, Toggle { at: u64 }, SelectNew, SelectNone
     PickFormat { ix: u64 }, Import, Cancel, Reveal, PrevPage, NextPage
-    Quit, Dialog { open: bool }, Lab { m: LabMsg }, LabTick, RevealLab, DevelopFresh, Settle, IntoMenu, Help, NameLook { text: str }, Resize { w: f32, h: f32, scale: f32 }
+    Quit, Dialog { open: bool }, Settings { open: bool }, Glow { value: f32 }, Lab { m: LabMsg }, LabTick, RevealLab, DevelopFresh, Settle, IntoMenu, Help, NameLook { text: str }, Resize { w: f32, h: f32, scale: f32 }
 }
 
 @derive(Copy, Eq)
@@ -90,6 +91,7 @@ pub struct App {
     leaving: bool = false
     quit: bool = false
     importing: bool = false // the Import dialog is up
+    settings: bool = false // the Settings dialog is up
     help: bool = false // the keyboard shortcuts are up
     fresh: Vec<str> = [] // copied in the last import, to open in the Film Lab
     into: u64 = 0 // the project imports go into
@@ -414,11 +416,18 @@ fn App.clear_wifi_previews(a: App) needs { std.sys.Fs } {
 
 fn App.on(mut a: App, msg: Msg) needs { Cam, Dark, std.sys.Fs } {
     match msg {
-        .Help => { a.help = !a.help; a.lab.loupe.covered = a.help || a.importing }
+        .Help => { a.help = !a.help; a.lab.loupe.covered = a.help || a.importing || a.settings }
+        .Settings { open } => {
+            if open && a.lab.naming { a.lab.on(LabMsg.Named) }
+            a.settings = open
+            if open { a.help = false } else { a.lab.save() }
+            a.lab.loupe.covered = a.importing || open
+        }
+        .Glow { value } => { a.lab.glow = std.f32.clamp(value, 0.0, 1.0); a.lab.unsaved = true }
         .Dialog { open } => {
             if open && a.lab.naming { a.lab.on(LabMsg.Named) }
             a.importing = open
-            a.lab.loupe.covered = a.help || open
+            a.lab.loupe.covered = a.help || a.settings || open
             if open { a.lab.save() } else { a.lab.open() }
         }
         .Lab { m } => a.lab.on(m)
@@ -495,8 +504,8 @@ fn draw_welcome(a: App, mut v: ui.View<Msg>) {
         _ => "This takes a few seconds."
     }
     v.col("welcome", ui.Box { h: .Fill, gap: 8.0, align: .Center, justify: .Center }) { mut v =>
-        if busy { ui.kit.spinner(mut v, "spin", 30.0, rgb(0xb0b0b0)) }
-        else { v.system_symbol("cam", if a.phase == .Failed { "exclamationmark.triangle" } else { "camera" }, 72.0, 52.0, 0u8, .Color { color: rgb(0x6a6a6a) }) }
+        if busy { ui.kit.spinner(mut v, "spin", 30.0, rgb(pen(v, 0xb0b0b0))) }
+        else { v.system_symbol("cam", if a.phase == .Failed { "exclamationmark.triangle" } else { "camera" }, 72.0, 52.0, 0u8, .Color { color: rgb(pen(v, 0x6a6a6a)) }) }
         v.spacer("s0", .Fill, .Fixed(6.0))
         v.text_box("head", head, .Hug, .Hug, title)
         for line in detail.replace(". ", ".\n").lines() { v.text_box(line, line, .Hug, .Hug, body) }
@@ -514,14 +523,14 @@ fn draw_tile(a: App, mut v: ui.View<Msg>, i: u64, long: f32, high: f32) {
     let s = a.shots[at]
     let t = a.thumbs[i]
     let (w, h) = small_size(t.shape, long, long)
-    let name = text_style(mut v, 11.0, ui.FACE_REGULAR, if s.selected { WHITE } else { SOFT })
-    let kind = text_style(mut v, 11.0, ui.FACE_REGULAR, FAINT)
+    let name = bed_style(mut v, 11.0, ui.FACE_REGULAR, if s.selected { WHITE } else { SOFT })
+    let kind = bed_style(mut v, 11.0, ui.FACE_REGULAR, FAINT)
     v.stack(s.base, ui.Box { w: .Fixed(long), h: .Fixed(high + 20.0) }) { mut v =>
         v.col("c", ui.Box { h: .Fill, gap: 5.0, align: .Center, justify: .Center }) { mut v =>
-            framed(mut v, Tile { image: if t.state == .Shown { t.image } else { ui.ImageId.none() } }, w, h, if s.selected { WHITE } else { 0x262626 })
+            framed(mut v, Tile { image: if t.state == .Shown { t.image } else { ui.ImageId.none() } }, w, h, if s.selected { WHITE } else { bed(v, 0x262626) })
             v.row("cap", ui.Box { w: .Fixed(std.num.max(w, 110.0f32)), justify: .SpaceBetween, align: .Center, pad: ui.Insets.xy(2.0, 0.0) }) { mut v =>
                 v.text_box("name", s.base, .Hug, .Hug, name)
-                if s.saved { v.system_symbol("saved", "checkmark.circle.fill", 13.0, 11.0, 1u8, .Color { color: rgb(0x8fae8b) }) }
+                if s.saved { v.system_symbol("saved", "checkmark.circle.fill", 13.0, 11.0, 1u8, .Color { color: rgb(pen_at(v, 0x8fae8b)) }) }
                 else { v.text_box("kind", s.kind_label(), .Hug, .Hug, kind) }
             }
         }
@@ -559,7 +568,7 @@ fn draw_library(a: App, mut v: ui.View<Msg>, wide: f32) {
             let all = a.jobs.len()
             let done = all - active
             let size = megabytes(a.bytes_done + a.bytes_now)
-            let groove = v.style(ui.Style { radius: 3.0, gradient: ramp(0x0c0c0c, 0x202020), clip_children: true })
+            let groove = v.style(ui.Style { radius: 3.0, gradient: ramp(sunken(v, 0x0c0c0c), sunken(v, 0x202020)), clip_children: true })
             let bar = v.style(ui.Style { radius: 3.0, gradient: ramp(0xe0694a, 0xb2391e) })
             v.text_box("prog", "Copying $done of $all", .Hug, .Hug, dim)
             v.row("bar", ui.Box { w: .Fixed(240.0), h: .Fixed(6.0), style: groove }) { mut v => v.rect("b", ui.Box { w: .Fixed(240.0f32 * done.to_f64().to_f32() / all.to_f64().to_f32()), h: .Fill, style: bar }) }
@@ -589,7 +598,7 @@ fn draw_import(a: App, mut v: ui.View<Msg>) {
     let guard = v.style(ui.Style { overlay: true })
     let shade = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x000000, 0.42)), fade_enter: true })
     let panel = v.style(ui.Style {
-        overlay: true, radius: 10.0, bg: .Some(rgb(PANEL)), border_w: 1.0, border: .Some(rgb(0x5a5a5a)), clip_children: true
+        overlay: true, radius: 10.0, bg: .Some(rgb(metal(v, PANEL))), border_w: 1.0, border: .Some(rgb(if level(v) == 0.0 { 0x5a5a5a } else { metal(v, EDGE) })), clip_children: true
         shadow_blur: 44.0, shadow_dy: 14.0, shadow_alpha: 0.6, fade_enter: true
     })
     let bar = sloped(mut v, 0x4a4a4a, 0x363636)
@@ -600,6 +609,7 @@ fn draw_import(a: App, mut v: ui.View<Msg>) {
     v.stack("import", ui.Box { w: .Fill, h: .Fill, style: guard }) { mut v =>
         v.rect("shade", ui.Box { w: .Fill, h: .Fill, style: shade })
         v.on_input(|move e| match e.kind { .Down { .. } | .Wheel { .. } => .Take, _ => .Pass })
+        settings_key(mut v)
         if !a.help { help_key(mut v) } // keys stop at this layer, so it has its own
         v.key(.Escape, ui.Mods {}, Msg.Dialog { open: false })
         if ready && picked > 0 && !active { v.key(.Enter, ui.Mods {}, Msg.Import) }
@@ -634,13 +644,15 @@ fn draw_import(a: App, mut v: ui.View<Msg>) {
 }
 
 fn draw(a: App, mut v: ui.View<Msg>) {
-    let bg = fill(mut v, VIEWER)
-    v.stack("window", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+    let bg = v.style(ui.Style { bg: .Some(rgb(bed_at(VIEWER, a.lab.glow))) })
+    v.stack("window", lit_root(a.lab.glow)) { mut v =>
         v.col("root", ui.Box { h: .Fill, style: bg }) { mut v =>
             v.key(.Char { ch: 'i' }, ui.Mods { cmd: true }, Msg.Dialog { open: true })
+            settings_key(mut v)
             draw_lab(a.lab, mut v)
         }
         if a.importing { draw_import(a, mut v) }
+        draw_settings(a.lab, a.settings, mut v)
         // While a look's name is being typed, ? is just a character.
         if !a.lab.naming { draw_shortcuts(a.help, mut v) }
     }
@@ -847,7 +859,7 @@ fn turn(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, small: bool) -> bool
     r.next(
         mut a,
         |a, mut sh| {
-            sh.window_with(ui.app.MAIN, "GR Transfer", ui.app.WindowSpec { kind: .Standard {
+            sh.window_with(ui.app.MAIN, "GR Transfer", ui.app.WindowSpec { theme: if a.lab.is_light() { .Light } else { .Dark }, kind: .Standard {
                 initial_size: if small { ui.app.Size.new(1040.0, 680.0) } else { ui.app.Size.new(1360.0, 880.0) }, min: .Some(ui.app.Size.new(1040.0, 680.0))
                 toolbar: .Unified {} // its title bar is as tall as ours, so macOS centres the window buttons in it
             } })
@@ -869,7 +881,8 @@ fn turn(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, small: bool) -> bool
 fn after_turn(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut pixels: Vec<u8>) needs { Cam, Dark, std.sys.Fs, ui.WindowHost } {
     upload_thumbs(mut r, mut a, mut pixels)
     let click = Dark.right_click()
-    if click > 0 && !a.help && !a.importing { a.lab.right_clicked((click >> 32).to_f64().to_f32(), (click & 0xffffffff).to_f64().to_f32()); r.invalidate(ui.app.MAIN) }
+    if click > 0 && !a.help && !a.importing && !a.settings { a.lab.right_clicked((click >> 32).to_f64().to_f32(), (click & 0xffffffff).to_f64().to_f32()); r.invalidate(ui.app.MAIN) }
+    if Cam.asked_settings() == 1 && !a.settings { a.on(Msg.Settings { open: true }); r.invalidate(ui.app.MAIN) }
     let changed = false
     r.with_window(ui.app.MAIN, |mut sh| { changed = a.lab.pump(mut sh, mut pixels) })
     if changed { r.invalidate(ui.app.MAIN) }
@@ -907,6 +920,7 @@ pub fn main() -> u8 {
             if test_mode { autotest(mut r, mut a, mut step) }
             if Cam.is_sizetest() == 1 { sizetest(mut r, mut a, mut step) }
             if Cam.is_labtest() == 5 { walk_loupe(mut r, mut a, mut pixels); break }
+            if Cam.is_labtest() == 11 { walk_tone(mut r, mut a, mut pixels); break }
             if Cam.is_labtest() == 10 { walk_window(mut r, mut a, mut pixels); break }
             if Cam.is_labtest() == 9 { walk_nav(mut r, mut a, mut pixels); break }
             if Cam.is_labtest() == 8 { walk_table(mut r, mut a, mut pixels); break }

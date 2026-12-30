@@ -40,7 +40,7 @@ pub fn shortcut_columns() -> Vec<Vec<ShortcutGroup>> {
         plain("Move a little", "← → ↑ ↓", .Left), shifted("Move more", "⇧ →", .Right, false), plain("Put back", "⌫", .Backspace), plain("Show all", "F", .Char { ch: 'f' })
     ]
     let app: Vec<Shortcut> = [
-        cmd("Import", "⌘ I", .Char { ch: 'i' }), plain("Close or cancel", "esc", .Escape)
+        cmd("Import", "⌘ I", .Char { ch: 'i' }), cmd("Settings", "⌘ ,", .Char { ch: ',' }), plain("Close or cancel", "esc", .Escape)
         plain("Keyboard shortcuts", "?", .Char { ch: '?' }), Shortcut { name: "Quit", sign: "⌘ Q", key: .None }
     ]
     [
@@ -61,16 +61,17 @@ pub fn draw_shortcuts(open: bool, mut v: ui.View<Msg>) {
     let guard = v.style(ui.Style { overlay: true, fade_exit: true })
     let shade = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x000000, 0.28)), fade_enter: true, fade_exit: true })
     let panel = v.style(ui.Style {
-        overlay: true, blocks_input: false, frost: 1.0, radius: 20.0, bg: .Some(ui.Color.from_rgb(0x2a2a2a, 0.80)), border_w: 1.0, border: .Some(ui.Color.from_rgb(0xffffff, 0.13))
+        overlay: true, blocks_input: false, frost: 1.0, radius: 20.0, bg: .Some(ui.Color.from_rgb(metal(v, 0x2a2a2a), 0.80 + 0.12 * level(v))), border_w: 1.0, border: .Some(ui.Color.from_rgb(0xffffff, 0.13))
         shadow_blur: 44.0, shadow_dy: 14.0, shadow_alpha: 0.5, fade_enter: true, fade_exit: true
     })
     let head = text_style(mut v, 13.0, ui.FACE_SEMIBOLD, WHITE)
     let name = text_style(mut v, 13.0, ui.FACE_REGULAR, 0xdedede)
-    let sign = v.style(ui.Style { font: ui.Font.aligned(13.0, ui.FACE_MEDIUM, .Right), color: .Some(rgb(0xb8b8b8)) })
-    let speck = v.style(ui.Style { font: ui.Font.aligned(19.0, ui.FACE_SEMIBOLD, .Right), color: .Some(rgb(0xd0d0d0)) }) // a dot or a backtick is easy to miss
+    let sign = v.style(ui.Style { font: ui.Font.aligned(13.0, ui.FACE_MEDIUM, .Right), color: .Some(rgb(pen(v, 0xb8b8b8))) })
+    let speck = v.style(ui.Style { font: ui.Font.aligned(19.0, ui.FACE_SEMIBOLD, .Right), color: .Some(rgb(pen(v, 0xd0d0d0))) }) // a dot or a backtick is easy to miss
     v.stack("shortcuts", ui.Box { w: .Fill, h: .Fill, style: guard }) { mut v =>
         v.rect("shade", ui.Box { w: .Fill, h: .Fill, style: shade })
         help_key(mut v)
+        settings_key(mut v)
         v.key(.Escape, ui.Mods {}, Msg.Help)
         v.col("mid", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
             v.row("panel", ui.Box { w: .Hug, h: .Hug, gap: 34.0, pad: ui.Insets.xy(30.0, 26.0), style: panel }) { mut v =>
@@ -95,6 +96,8 @@ pub fn draw_shortcuts(open: bool, mut v: ui.View<Msg>) {
         v.on_input(|move e| match e.kind { .Down { .. } => .Send(Msg.Help), _ => .Pass })
     }
 }
+
+fn settings_key(mut v: ui.View<Msg>) { v.key(.Char { ch: ',' }, ui.Mods { cmd: true }, Msg.Settings { open: true }) }
 
 /// Typed with Shift on most keyboards, without on some.
 fn help_key(mut v: ui.View<Msg>) {

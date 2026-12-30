@@ -1,0 +1,103 @@
+namespace gr_transfer
+
+test "at the dark end every colour is exactly as it was drawn" {
+    for c in [0u32, 0x121212, PANEL, BAR_HI, 0xc4c4c4, AMBER] { assert metal_at(c, 0.0) == c && bed_at(c, 0.0) == c && pen_over(c, PANEL, metal_at(PANEL, 0.0)) == c }
+}
+
+test "labels stay readable at every brightness, on every surface" {
+    for step in 0..101u64 {
+        let t = step.to_f64().to_f32() / 100.0
+        for was in [PANEL, 0x3b3b3b, 0x464646, 0x505050, 0x5a5a5a] {
+            let now = metal_at(was, t)
+            assert contrast(pen_over(TEXT, was, now), now) >= 3.9
+            assert contrast(pen_over(SOFT, was, now), now) >= std.num.min(contrast(SOFT, was) - 0.1, 3.3)
+            assert contrast(pen_over(FAINT, was, now), now) >= std.num.min(contrast(FAINT, was) - 0.1, 2.7)
+        }
+        let under = bed_at(VIEWER, t)
+        assert contrast(pen_over(TEXT, VIEWER, under), under) >= 4.4
+        assert contrast(pen_over(SOFT, VIEWER, under), under) >= 3.5
+        assert contrast(pen_over(AMBER, PANEL, metal_at(PANEL, t)), metal_at(PANEL, t)) >= 3.3
+        // What is lit because it is on never looks like the button beside it.
+        assert contrast(metal_at(0xcdcdcd, t), metal_at(0x505050, t)) >= 1.8
+    }
+}
+
+test "the light end has Aperture's greys" {
+    // Measured in a screenshot of Aperture 3: panel C8, toolbar C4 to B4, behind the photos 68.
+    assert metal_at(PANEL, 1.0) == 0xc8c8c8 && bed_at(VIEWER, 1.0) == 0x686868
+    assert contrast(metal_at(BAR_HI, 1.0), 0xc4c4c4) < 1.35 && contrast(metal_at(BAR_LO, 1.0), 0xb4b4b4) < 1.05
+    assert pen_over(TEXT, PANEL, 0xc8c8c8) & 0xff < 0x30
+}
+
+test "Settings opens, its slider changes the brightness, and nothing beneath hears it" {
+    provide { std.sys.Host } {
+        for size in [(1040.0f32, 680.0f32), (1360.0, 880.0)] {
+            let d = whole()?
+            let sh = ui.FakeShell {}
+            let w = ui.Scene.open<Msg>(8192, size.0, size.1)
+            w.step_with(d, mut sh, ui.OutlineText {}, look)
+            w.input_with(mut d, .Key { key: .Char { ch: ',' }, mods: ui.Mods { cmd: true } }, look, note)
+            assert d.asked.len() == 1 && d.asked[0] is .Settings { open: true }
+            d.asked.clear()
+            d.app.settings = true
+            w.invalidate()
+            w.step_with(d, mut sh, ui.OutlineText {}, look)
+            let panel = ui.key("window").child("settings").child("mid").child("panel")
+            let p = spot(w, panel)
+            assert p.x > 20.0 && right_edge(p) < size.0 - 20.0 && p.y > 20.0 && bottom(p) < size.1 - 20.0
+            let k = spot(w, panel.child("in").child("colour").child("Brightness").child("track"))
+            w.input_with(mut d, .Down { x: k.x + 6.5, y: k.y + 10.0 }, look, note)
+            w.input_with(mut d, .Move { x: right_edge(k) - 6.5, y: k.y + 10.0 }, look, note)
+            w.input_with(mut d, .Up { x: right_edge(k) - 6.5, y: k.y + 10.0 }, look, note)
+            let top = 0.0f32
+            for m in d.asked { if m is .Glow { value } { top = std.num.max(top, value) } else { assert false } }
+            assert top > 0.99
+            d.asked.clear()
+            w.input_with(mut d, .Key { key: .Char { ch: 'g' } }, look, note)
+            w.input_with(mut d, .Down { x: p.x + 10.0, y: p.y + 60.0 }, look, note)
+            w.input_with(mut d, .Up { x: p.x + 10.0, y: p.y + 60.0 }, look, note)
+            assert d.asked.is_empty()
+            w.input_with(mut d, .Down { x: 30.0, y: size.1 - 8.0 }, look, note)
+            assert d.asked.len() == 1 && d.asked[0] is .Settings { open: false }
+            d.asked.clear()
+            w.input_with(mut d, .Key { key: .Escape }, look, note)
+            assert d.asked.len() == 1 && d.asked[0] is .Settings { open: false }
+        }
+    }
+}
+
+test "the brightness moves nothing" {
+    provide { std.sys.Host } {
+        let was: Vec<ui.Rect> = []
+        for t in [0.0f32, 0.5, 1.0] {
+            let d = whole()?
+            d.app.lab.glow = t
+            let sh = ui.FakeShell {}
+            let w = ui.Scene.open<Msg>(8192, 1360.0, 880.0)
+            w.step_with(d, mut sh, ui.OutlineText {}, look)
+            let root = ui.key("window").child("root")
+            let now: Vec<ui.Rect> = [spot(w, root), spot(w, root.child("toolbar")), spot(w, root.child("lab").child("main").child("strip"))]
+            if !was.is_empty() { for i in 0..now.len() { assert now[i].x == was[i].x && now[i].y == was[i].y && now[i].w == was[i].w && now[i].h == was[i].h } }
+            was = now
+        }
+    }
+}
+
+priv fn probe(d: Whole, mut v: ui.View<Msg>) {
+    v.stack("window", lit_root(d.app.lab.glow)) { mut v =>
+        v.col("deep", ui.Box {}) { mut v => v.rect("told", ui.Box { w: .Fixed(level(v) * 100.0), h: .Fixed(10.0) }) }
+    }
+}
+
+test "every part of the window can look up the brightness" {
+    provide { std.sys.Host } {
+        for t in [0.0f32, 0.25, 1.0] {
+            let d = whole()?
+            d.app.lab.glow = t
+            let sh = ui.FakeShell {}
+            let w = ui.Scene.open<Msg>(64, 900.0, 700.0)
+            w.step_with(d, mut sh, ui.OutlineText {}, probe)
+            assert spot(w, ui.key("window").child("deep").child("told")).w == t * 100.0
+        }
+    }
+}

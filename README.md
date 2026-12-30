@@ -15,6 +15,7 @@ Written in [Blood](https://blood-lang.org), with Objective-C for macOS services 
                              # GR_LABTEST=shortcuts does the same for the ? panel, with /tmp/gr-keys-roll and /tmp/gr-keys-shots
                              # tools/shelf_roll.py PHOTOS..., then GR_LABTEST=shelf, works the library with clicks, drags and typing
                              # GR_LABTEST=window, on the same roll, turns photos, pulls the edges, opens Import and fills the screen
+                             # GR_LABTEST=tone opens Settings and looks at every screen from dark to light
 
 ## Film Lab
 
@@ -48,6 +49,9 @@ photo over its filmstrip) or Viewer (the photo alone), and show or hide labels a
 and Info. The bar above the small pictures sorts, filters, searches and sizes them. While a photo is dragged, the Library tab comes
 forward by itself. Pull the panel's right edge, or the top of the bar over the filmstrip, to resize them; a double-click on either edge
 brings back the usual size. The Rotate buttons, or [ and ], turn the selected photos a quarter, crop and all; the files stay as they are.
+
+Settings (Command-comma): one slider makes the whole window anything from dark to Aperture's light metal. Colours are written for the
+dark end and turned by tone.blood, which keeps every label readable on the way.
 
 Library:
 

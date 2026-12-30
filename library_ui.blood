@@ -78,7 +78,7 @@ fn takes(l: Lab, r: SideRow) -> bool {
 /// Text that turns into a field when clicked. Only one is ever live, so letters typed elsewhere stay shortcuts.
 fn typing_box(l: Lab, mut v: ui.View<Msg>, key: str, what: u64, label: str, text: str, empty: str, w: ui.Sizing, h: f32) {
     let live = l.naming && l.typing == what
-    let box = if live { v.style(ui.Style { radius: 4.0, bg: .Some(rgb(0x181818)), color: .Some(rgb(TEXT)), border_w: 1.0, border: .Some(rgb(0x8a8a8a)), pad: ui.Insets.xy(7.0, 2.0) }) } else { v.style(ui.Style { radius: 4.0 }) }
+    let box = if live { v.style(ui.Style { radius: 4.0, bg: .Some(rgb(paper(v, 0x181818))), color: .Some(rgb(pen(v, TEXT))), border_w: 1.0, border: .Some(rgb(pen(v, 0x8a8a8a))), pad: ui.Insets.xy(7.0, 2.0) }) } else { v.style(ui.Style { radius: 4.0 }) }
     if live { v.field(key, label, text, ui.FieldSpec { w, h: .Fixed(h), font: .Some(ui.Font.sized(11.5, ui.FACE_REGULAR)), style: box }, |move t| Msg.NameLook { text: t }); return }
     let ink = text_style(mut v, 11.5, ui.FACE_REGULAR, if text.is_empty() { FAINT } else { TEXT })
     v.stack(key, ui.Box { w, h: .Fixed(h), style: box }) { mut v =>
@@ -125,16 +125,16 @@ pub fn draw_side(l: Lab, mut v: ui.View<Msg>) {
                 }
                 let on = r.filter == l.filter && (r.filter != GROUP || r.group == l.group)
                 let aim = target is .Some(t) && !t.head && t.filter == r.filter && t.group == r.group && takes(l, r)
-                let bar = if aim { plate(mut v, 4.0, 0x5a6d83, 0x43536a, 0x1a222c) } else if on { plate(mut v, 4.0, 0x585858, 0x4a4a4a, 0x202020) } else { v.style(ui.Style { radius: 4.0, bg: .Some(ui.Color.clear()), hover_bg: .Some(rgb(0x343434)) }) }
+                let bar = if aim { plate(mut v, 4.0, 0x5a6d83, 0x43536a, 0x1a222c) } else if on { plate(mut v, 4.0, 0x585858, 0x4a4a4a, 0x202020) } else { v.style(ui.Style { radius: 4.0, bg: .Some(ui.Color.clear()), hover_bg: .Some(rgb(shift(0x343434, 160.0 * level(v)))) }) }
                 let ink = if on || aim { WHITE } else { 0xc8c8c8u32 }
-                let name = text_style(mut v, 11.5, if on { ui.FACE_MEDIUM } else { ui.FACE_REGULAR }, ink)
-                let num = v.style(ui.Style { font: ui.Font.aligned(10.5, ui.FACE_TABULAR_MONO, .Right), color: .Some(rgb(if on { 0xc8c8c8 } else { FAINT })) })
+                let name = raw_style(mut v, 11.5, if on { ui.FACE_MEDIUM } else { ui.FACE_REGULAR }, if aim { ink } else if on { pen_on(v, ink, 0x515151) } else { pen(v, ink) })
+                let num = v.style(ui.Style { font: ui.Font.aligned(10.5, ui.FACE_TABULAR_MONO, .Right), color: .Some(rgb(pen(v, if on { 0xc8c8c8 } else { FAINT }))) })
                 let renaming = l.naming && l.typing == TYPE_GROUP && r.filter == GROUP && r.group == l.renaming
                 v.row_ix(i, ui.Box { h: .Fixed(ROW_H), pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
                     v.row("r", ui.Box { h: .Fill, align: .Center, gap: 5.0, pad: ui.Insets { left: 4.0 + r.depth.to_f64().to_f32() * 14.0, right: 7.0 }, style: bar }) { mut v =>
                         v.stack("fold", ui.Box { w: .Fixed(12.0), h: .Fill }) { mut v =>
                             if r.folds {
-                                v.col("c", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => v.system_symbol("tri", if r.open { "chevron.down" } else { "chevron.right" }, 10.0, 7.5, 2u8, .Color { color: rgb(SOFT) }) }
+                                v.col("c", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => v.system_symbol("tri", if r.open { "chevron.down" } else { "chevron.right" }, 10.0, 7.5, 2u8, .Color { color: rgb(pen(v, SOFT)) }) }
                                 hit(mut v, if r.open { "Close ${r.label}" } else { "Open ${r.label}" }, 2.0, false, lib_msg(.Fold { id: r.group }))
                             }
                         }
@@ -176,7 +176,7 @@ fn draw_marks(l: Lab, mut v: ui.View<Msg>, i: u64, w: f32, h: f32) {
     let p = l.photos[i]
     if p.stars > 0 {
         let shade = v.style(ui.Style { radius: 3.0, bg: .Some(ui.Color.from_rgb(0x101010, 0.62)), pad: ui.Insets.xy(4.0, 1.0) })
-        let ink = text_style(mut v, 9.5, ui.FACE_MEDIUM, 0xf4f4f4)
+        let ink = raw_style(mut v, 9.5, ui.FACE_MEDIUM, 0xf4f4f4)
         v.col("stars", ui.Box { w: .Fixed(w), h: .Fixed(h), justify: .End, pad: ui.Insets.xy(5.0, 5.0) }) { mut v => v.row("b", ui.Box { w: .Hug, style: shade }) { mut v => v.text_box("t", if w < 88.0 && p.stars > 1 { "${p.stars}★" } else { star_row(p.stars) }, .Hug, .Hug, ink) } }
     }
     if p.stars == REJECTED {
@@ -225,7 +225,7 @@ fn Lab.pile_band(l: Lab, mut v: ui.View<Msg>, i: u64) -> ui.StyleId {
     if p.pile == 0 { return v.style(ui.Style {}) }
     let a: f32 = if p.pile_n > 0 { 6.0 } else { 0.0 }
     let b: f32 = if p.pile_end { 6.0 } else { 0.0 }
-    v.style(ui.Style { bg: .Some(rgb(0x363636)), radii: .Some(ui.CornerRadii { tl: a, bl: a, tr: b, br: b }) })
+    v.style(ui.Style { bg: .Some(rgb(bed(v, 0x363636))), radii: .Some(ui.CornerRadii { tl: a, bl: a, tr: b, br: b }) })
 }
 
 /// Clicks, drags and right-clicks on a small picture. Everything else is the Loupe's.
@@ -250,13 +250,14 @@ fn Lab.photo_hears(l: Lab, e: ui.InputEvent, i: u64, opens: bool, seat: Seat) ->
 // ------------------------------------------------------------------ The bar under the picture
 
 /// Five stars to click, and a cross to reject.
-fn draw_stars(mut v: ui.View<Msg>, now: i64, off: bool) {
+/// `bare` when they lie under a photo rather than on a bar or panel.
+fn draw_stars(mut v: ui.View<Msg>, now: i64, off: bool, bare: bool) {
     v.row("stars", ui.Box { w: .Hug, h: .Fill, align: .Center }) { mut v =>
         for i in 0..5u64 {
             let n = i.to_i64() + 1
             let lit = now >= n
             v.stack_ix(i, ui.Box { w: .Fixed(17.0), h: .Fixed(20.0) }) { mut v =>
-                v.col("c", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => v.system_symbol("s", if lit { "star.fill" } else { "star" }, 14.0, 11.0, 1u8, .Color { color: rgb(if off { 0x4c4c4c } else if lit { WHITE } else { 0x808080 }) }) }
+                v.col("c", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => v.system_symbol("s", if lit { "star.fill" } else { "star" }, 14.0, 11.0, 1u8, .Color { color: rgb(if bare { pen_at(v, if off { 0x4c4c4c } else if lit { WHITE } else { 0x808080 }) } else { pen(v, if off { 0x4c4c4c } else if lit { WHITE } else { 0x808080 }) }) }) }
                 // Clicking the last lit star takes the rating away.
                 hit(mut v, if n == 1 { "1 star" } else { "$n stars" }, 3.0, off, lib_msg(.Stars { n: if now == n { 0 } else { n } }))
             }
@@ -264,7 +265,7 @@ fn draw_stars(mut v: ui.View<Msg>, now: i64, off: bool) {
         v.spacer("g", .Fixed(4.0), .Fixed(1.0))
         v.stack("reject", ui.Box { w: .Fixed(18.0), h: .Fixed(20.0) }) { mut v =>
             let no = now == REJECTED
-            v.col("c", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => v.system_symbol("s", if no { "xmark.circle.fill" } else { "xmark.circle" }, 14.0, 11.0, 1u8, .Color { color: rgb(if off { 0x4c4c4c } else if no { SAFELIGHT } else { 0x808080 }) }) }
+            v.col("c", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => v.system_symbol("s", if no { "xmark.circle.fill" } else { "xmark.circle" }, 14.0, 11.0, 1u8, .Color { color: rgb(if bare { pen_at(v, if off { 0x4c4c4c } else if no { SAFELIGHT } else { 0x808080 }) } else { pen(v, if off { 0x4c4c4c } else if no { SAFELIGHT } else { 0x808080 }) }) }) }
             hit(mut v, if no { "Stop rejecting" } else { "Reject" }, 3.0, off, lib_msg(.Stars { n: if no { 0 } else { REJECTED } }))
         }
     }
@@ -274,14 +275,14 @@ fn draw_stars(mut v: ui.View<Msg>, now: i64, off: bool) {
 fn lit_button(mut v: ui.View<Msg>, label: str, on: bool, msg: Msg) {
     if !on { small_button(mut v, label, false, msg); return }
     let face = Metal { top: 0xc4c4c4, bottom: 0xd6d6d6, edge: 0x1c1c1c, light: 0.4 }
-    raised(mut v, label, label, 21.0, 4.0, 9.0, face, 11.0, ui.FACE_MEDIUM, 0x1a1a1a, true, false, msg)
+    raised(mut v, label, label, 21.0, 4.0, 9.0, face, 11.0, ui.FACE_MEDIUM, 0x1a1a1a, false, msg)
 }
 
 fn draw_progress(l: Lab, mut v: ui.View<Msg>) {
     let (doing, part) = l.progress()
     v.text_box("prog", doing, .Hug, .Hug, text_style(mut v, 11.0, ui.FACE_REGULAR, SOFT))
     v.spacer("pg", .Fixed(6.0), .Fixed(1.0))
-    let groove = v.style(ui.Style { radius: 3.0, gradient: ramp(0x0c0c0c, 0x202020), clip_children: true })
+    let groove = v.style(ui.Style { radius: 3.0, gradient: ramp(sunken(v, 0x0c0c0c), sunken(v, 0x202020)), clip_children: true })
     let bar = v.style(ui.Style { radius: 3.0, gradient: ramp(0xe0694a, 0xb2391e) })
     let done: f32 = 100.0f32 * part
     v.row("bar", ui.Box { w: .Fixed(100.0), h: .Fixed(6.0), style: groove }) { mut v => v.rect("b", ui.Box { w: .Fixed(done), h: .Fill, style: bar }) }
@@ -295,15 +296,15 @@ fn draw_size(l: Lab, mut v: ui.View<Msg>) {
     let at = std.f32.clamp(((if l.grid { l.grid_w } else { l.strip_w }) - lo) / (hi - lo), 0.0, 1.0)
     let width: f32 = 74.0
     let knob: f32 = 11.0
-    let groove = v.style(ui.Style { radius: 2.0, gradient: ramp(0x0c0c0c, 0x202020), border_w: 1.0, border: .Some(rgb(0x141414)) })
-    v.system_symbol("small", "photo", 12.0, 8.0, 1u8, .Color { color: rgb(SOFT) })
+    let groove = v.style(ui.Style { radius: 2.0, gradient: ramp(sunken(v, 0x0c0c0c), sunken(v, 0x202020)), border_w: 1.0, border: .Some(rgb(metal(v, 0x141414))) })
+    v.system_symbol("small", "photo", 12.0, 8.0, 1u8, .Color { color: rgb(pen(v, SOFT)) })
     v.stack("size", ui.Box { w: .Fixed(width), h: .Fixed(20.0) }) { mut v =>
         v.col("g", ui.Box { h: .Fill, justify: .Center }) { mut v => v.rect("line", ui.Box { h: .Fixed(4.0), style: groove }) }
         v.row("k", ui.Box { h: .Fill, align: .Center }) { mut v => v.spacer("s", .Fixed(on_pixel(at * (width - knob))), .Fixed(1.0)); ball(mut v, "dot", knob, false) }
         v.rect("hit", ui.Box { h: .Fill })
         v.on_drag(|e| if e.kind == .Cancel { .None } else { .Some(lib_msg(.Size { w: lo + std.f32.clamp((e.x - e.rect.x - knob / 2.0) / (width - knob), 0.0, 1.0) * (hi - lo), done: e.kind == .End })) })
     }
-    v.system_symbol("large", "photo", 16.0, 12.0, 1u8, .Color { color: rgb(SOFT) })
+    v.system_symbol("large", "photo", 16.0, 12.0, 1u8, .Color { color: rgb(pen(v, SOFT)) })
 }
 
 /// The browser's bar, over the small pictures: order and rating, how many, their size, and the search.
@@ -321,7 +322,7 @@ fn draw_status(l: Lab, mut v: ui.View<Msg>) {
                 menu_button(mut v, if more { "Filtered" } else if q.stars == 0 && l.shows_rejects() { "Any rating" } else { stars_name(q.stars) }, more || q.stars != 0, lib_msg(.RateMenu))
                 if l.table_group().is_some() && !l.at_table() && all > 0 { small_button(mut v, "Light table", false, table_msg(.Back)) }
                 // The stars are under the photo, unless there is no one photo with a caption.
-                if all > 0 && (l.grid || l.at_table() || l.comparing() || l.several() || l.caption_h() == 0.0) && l.batch.is_empty() && v.vp().w - l.viewer_x() > 740.0 { draw_stars(mut v, l.photos[l.focus].stars, false) }
+                if all > 0 && (l.grid || l.at_table() || l.comparing() || l.several() || l.caption_h() == 0.0) && l.batch.is_empty() && v.vp().w - l.viewer_x() > 740.0 { draw_stars(mut v, l.photos[l.focus].stars, false, false) }
             }
         }
         if !l.batch.is_empty() { v.row("run", ui.Box { w: .Hug, align: .Center }) { mut v => draw_progress(l, mut v) } } else {
@@ -353,10 +354,10 @@ fn draw_projects(l: Lab, mut v: ui.View<Msg>) {
     let gap: f32 = 22.0
     let cols = std.num.max(((room + gap) / (170.0f32 + gap)).to_f64().to_u64(), 2)
     let w = std.num.min((room - gap * (cols - 1).to_f64().to_f32()) / cols.to_f64().to_f32(), 230.0f32)
-    let title = v.style(ui.Style { font: ui.Font.aligned(12.0, ui.FACE_SEMIBOLD, .Center), color: .Some(rgb(TEXT)) })
-    let note = v.style(ui.Style { font: ui.Font.aligned(11.0, ui.FACE_REGULAR, .Center), color: .Some(rgb(SOFT)) })
+    let title = v.style(ui.Style { font: ui.Font.aligned(12.0, ui.FACE_SEMIBOLD, .Center), color: .Some(rgb(pen_at(v, TEXT))) })
+    let note = v.style(ui.Style { font: ui.Font.aligned(11.0, ui.FACE_REGULAR, .Center), color: .Some(rgb(pen_at(v, SOFT))) })
     if l.decks.is_empty() {
-        v.col("decks", ui.Box { h: .Fill, align: .Center, justify: .Center, style: bg }) { mut v => v.text_box("none", "No projects yet", .Hug, .Hug, text_style(mut v, 13.0, ui.FACE_REGULAR, SOFT)) }
+        v.col("decks", ui.Box { h: .Fill, align: .Center, justify: .Center, style: bg }) { mut v => v.text_box("none", "No projects yet", .Hug, .Hug, bed_style(mut v, 13.0, ui.FACE_REGULAR, SOFT)) }
         return
     }
     v.scroll("decks", ui.Box { h: .Fill, pad: ui.Insets.xy(24.0, 24.0), style: bg }) { mut v =>
@@ -367,11 +368,11 @@ fn draw_projects(l: Lab, mut v: ui.View<Msg>) {
                         let d = l.decks[i]
                         let n = d.photos.len()
                         let path = l.cover_of(d)
-                        let face = v.style(ui.Style { radius: 8.0, clip_children: true, bg: .Some(rgb(0x262626)), border_w: 1.0, border: .Some(rgb(0x3c3c3c)), shadow_blur: 12.0, shadow_dy: 4.0, shadow_alpha: 0.4 })
+                        let face = v.style(ui.Style { radius: 8.0, clip_children: true, bg: .Some(rgb(bed(v, 0x262626))), border_w: 1.0, border: .Some(rgb(bed(v, 0x3c3c3c))), shadow_blur: 12.0, shadow_dy: 4.0, shadow_alpha: 0.4 })
                         v.col_ix(i, ui.Box { w: .Fixed(w), gap: 3.0 }) { mut v =>
                             v.stack("face", ui.Box { w: .Fixed(w), h: .Fixed(w), style: face }) { mut v =>
                                 if (l.covers.find_index { c => c.path == path }) is .Some(c) { if !l.covers[c].tile.image.is_none() { v.image("i", ui.Size { w, h: w }, l.covers[c].tile.image) } }
-                                if n == 0 { v.col("e", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => v.system_symbol("s", "archivebox", 44.0, 34.0, 0u8, .Color { color: rgb(0x555555) }) } }
+                                if n == 0 { v.col("e", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => v.system_symbol("s", "archivebox", 44.0, 34.0, 0u8, .Color { color: rgb(pen_at(v, 0x555555)) }) } }
                             }
                             v.spacer("g", .Fill, .Fixed(4.0))
                             v.text_box("t", ui.tokens.fit(d.name, 26, .Right), .Fill, .Hug, title)
@@ -411,17 +412,17 @@ fn draw_compare(l: Lab, mut v: ui.View<Msg>, width: f32, height: f32) {
             let k = std.num.min(w / t.w.to_f64().to_f32(), h / t.h.to_f64().to_f32())
             let iw = t.w.to_f64().to_f32() * k
             let ih = t.h.to_f64().to_f32() * k
-            let edge = v.style(ui.Style { border_w: 2.0, border: .Some(rgb(if held { HELD } else { WHITE })), bg: .Some(rgb(0x101010)), pad: ui.Insets.xy(2.0, 2.0) })
-            let name = v.style(ui.Style { font: ui.Font.aligned(11.0, ui.FACE_MEDIUM, .Center), color: .Some(rgb(if held { HELD } else { TEXT })) })
+            let edge = v.style(ui.Style { border_w: 2.0, border: .Some(rgb(bed(v, if held { HELD } else { WHITE }))), bg: .Some(rgb(bed(v, 0x101010))), pad: ui.Insets.xy(2.0, 2.0) })
+            let name = v.style(ui.Style { font: ui.Font.aligned(11.0, ui.FACE_MEDIUM, .Center), color: .Some(rgb(pen_at(v, if held { HELD } else { TEXT }))) })
             v.col_ix(side, ui.Box { w: .Fixed(w), h: .Fill, align: .Center, justify: .Center, gap: 8.0 }) { mut v =>
                 if ready { v.stack("p", ui.Box { w: .Fixed(iw), h: .Fixed(ih), style: edge }) { mut v => v.image("i", ui.Size { w: iw - 4.0, h: ih - 4.0 }, t.image) } }
-                else { v.col("p", ui.Box { w: .Fixed(w), h: .Fixed(w * 0.66), align: .Center, justify: .Center }) { mut v => if l.waited > 12 || held { ui.kit.spinner(mut v, "spin", 22.0, rgb(0x9a9a9a)) } } }
+                else { v.col("p", ui.Box { w: .Fixed(w), h: .Fixed(w * 0.66), align: .Center, justify: .Center }) { mut v => if l.waited > 12 || held { ui.kit.spinner(mut v, "spin", 22.0, rgb(pen_at(v, 0x9a9a9a))) } } }
                 let s = l.stars(path)
                 v.text_box("n", if s > 0 { "${stem(path)}  ${star_row(s)}" } else { stem(path) }, .Fill, .Hug, name)
             }
         }
     }
-    let hint = v.style(ui.Style { font: ui.Font.aligned(11.0, ui.FACE_REGULAR, .Center), color: .Some(rgb(FAINT)) })
+    let hint = v.style(ui.Style { font: ui.Font.aligned(11.0, ui.FACE_REGULAR, .Center), color: .Some(rgb(pen_at(v, FAINT))) })
     v.col("keys", ui.Box { h: .Fill, justify: .End, pad: ui.Insets { bottom: 12.0 } }) { mut v => v.text_box("t", "Arrow keys change the right photo. Return keeps it on the left instead. Esc stops comparing.", .Fill, .Hug, hint) }
 }
 
@@ -431,7 +432,7 @@ fn size_name(bytes: u64) -> str { let tenth = bytes / 100000; "${tenth / 10}.${t
 
 /// The name at the start of a line of the form, on the right of its column so the names and what they name meet.
 fn form_name(mut v: ui.View<Msg>, name: str, line: f32) {
-    let left = v.style(ui.Style { font: ui.Font.aligned(11.0, ui.FACE_REGULAR, .Right), color: .Some(rgb(SOFT)) })
+    let left = v.style(ui.Style { font: ui.Font.aligned(11.0, ui.FACE_REGULAR, .Right), color: .Some(rgb(pen(v, SOFT))) })
     v.row("n", ui.Box { w: .Fixed(56.0), h: .Fixed(line), align: .Center }) { mut v => v.text_box("t", name, .Fill, .Hug, left) }
 }
 
@@ -451,14 +452,14 @@ fn megapixels(f: Facts) -> str { let tenth = (f.w * f.h + 50000) / 100000; if te
 
 /// Everything the camera recorded, set out like the display on its back: what took it, how, and what you thought of it.
 fn draw_display(l: Lab, mut v: ui.View<Msg>, p: Photo, f: Facts) {
-    let glass = v.style(ui.Style { gradient: .Some(ui.Gradient { from: lighten(0.07), to: lighten(0.0), vertical: true }), radius: 6.0 })
-    let rule = v.style(ui.Style { bg: .Some(lighten(0.06)) })
+    let glass = v.style(ui.Style { gradient: .Some(ui.Gradient { from: glint(v, 0.07), to: lighten(0.0), vertical: true }), radius: 6.0 })
+    let rule = v.style(ui.Style { bg: .Some(wash(v, 0.08)) })
     let camera = text_style(mut v, 12.0, ui.FACE_SEMIBOLD, WHITE)
     let soft = text_style(mut v, 10.5, ui.FACE_REGULAR, SOFT)
-    let chip = v.style(ui.Style { radius: 3.0, bg: .Some(lighten(0.16)), pad: ui.Insets.xy(5.0, 1.0) })
+    let chip = v.style(ui.Style { radius: 3.0, bg: .Some(wash(v, 0.16)), pad: ui.Insets.xy(5.0, 1.0) })
     let kind = text_style(mut v, 9.5, ui.FACE_SEMIBOLD, 0xe0e0e0)
-    let big = v.style(ui.Style { font: ui.Font.aligned(13.0, ui.FACE_MEDIUM, .Center), color: .Some(rgb(WHITE)) })
-    let unit = v.style(ui.Style { font: ui.Font.aligned(9.5, ui.FACE_REGULAR, .Center), color: .Some(rgb(SOFT)) })
+    let big = v.style(ui.Style { font: ui.Font.aligned(13.0, ui.FACE_MEDIUM, .Center), color: .Some(rgb(pen(v, WHITE))) })
+    let unit = v.style(ui.Style { font: ui.Font.aligned(9.5, ui.FACE_REGULAR, .Center), color: .Some(rgb(pen(v, SOFT))) })
     v.stack("plate", ui.Box {}) { mut v =>
         well(mut v, 6.0)
         v.col("glass", ui.Box { h: .Fill, pad: ui.Insets.all(1.0) }) { mut v => v.rect("g", ui.Box { h: .Fixed(26.0), style: glass }) }
@@ -483,7 +484,7 @@ fn draw_display(l: Lab, mut v: ui.View<Msg>, p: Photo, f: Facts) {
                 }
             }
             v.rect("r2", ui.Box { h: .Fixed(1.0), style: rule })
-            v.row("rate", ui.Box { h: .Fixed(22.0), justify: .Center }) { mut v => draw_stars(mut v, p.stars, false) }
+            v.row("rate", ui.Box { h: .Fixed(22.0), justify: .Center }) { mut v => draw_stars(mut v, p.stars, false, false) }
         }
     }
 }
@@ -521,7 +522,7 @@ pub fn draw_info(l: Lab, mut v: ui.View<Msg>) {
                                     v.row_ix(i, ui.Box { w: .Hug, h: .Fixed(19.0), align: .Center, pad: ui.Insets { left: 8.0, right: 2.0 }, style: chip }) { mut v =>
                                         v.text_box("t", ui.tokens.fit(word, 22, .Right), .Hug, .Hug, ink)
                                         v.stack("x", ui.Box { w: .Fixed(17.0), h: .Fill }) { mut v =>
-                                            v.col("c", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => v.system_symbol("s", "xmark", 9.0, 7.0, 2u8, .Color { color: rgb(SOFT) }) }
+                                            v.col("c", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => v.system_symbol("s", "xmark", 9.0, 7.0, 2u8, .Color { color: rgb(pen(v, SOFT)) }) }
                                             hit(mut v, "Take off $word", 8.0, false, lib_msg(.WordOff { ix: i }))
                                         }
                                     }
@@ -555,7 +556,7 @@ fn draw_words(l: Lab, mut v: ui.View<Msg>) {
     let n = l.marked()
     typing_box(l, mut v, "word", TYPE_WORD, "Find or add a keyword", l.word, "Find or add a keyword", .Fill, 25.0)
     let shown = l.words_shown()
-    let list = v.style(ui.Style { radius: 4.0, bg: .Some(ui.Color.from_rgb(0x121212, 0.55)) })
+    let list = v.style(ui.Style { radius: 4.0, bg: .Some(ui.Color.from_rgb(paper(v, 0x121212), 0.55)) })
     let soft = text_style(mut v, 11.0, ui.FACE_REGULAR, SOFT)
     v.scroll("list", ui.Box { h: .Fixed(230.0), style: list }) { mut v =>
         v.col("rows", ui.Box {}) { mut v =>
@@ -564,18 +565,18 @@ fn draw_words(l: Lab, mut v: ui.View<Msg>) {
                 let w = l.vocab[i]
                 let have: u64 = 0
                 for p in l.photos { if p.marked && l.has_word(p.path, w) { have += 1 } }
-                let band = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0xffffff, if r % 2 == 1 { 0.04 } else { 0.0 })) })
+                let band = v.style(ui.Style { bg: .Some(wash(v, if r % 2 == 1 { 0.04 } else { 0.0 })) })
                 let ink = text_style(mut v, 11.5, if have > 0 { ui.FACE_MEDIUM } else { ui.FACE_REGULAR }, if have > 0 { WHITE } else { 0xc4c4c4 })
                 v.stack_ix(i, ui.Box { h: .Fixed(21.0), style: band }) { mut v =>
                     v.row("r", ui.Box { h: .Fill, align: .Center, gap: 6.0, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
-                        v.col("tick", ui.Box { w: .Fixed(13.0), h: .Fill, align: .Center, justify: .Center }) { mut v => if have > 0 { v.system_symbol("s", if have == n { "checkmark" } else { "minus" }, 11.0, 9.0, 2u8, .Color { color: rgb(WHITE) }) } }
+                        v.col("tick", ui.Box { w: .Fixed(13.0), h: .Fill, align: .Center, justify: .Center }) { mut v => if have > 0 { v.system_symbol("s", if have == n { "checkmark" } else { "minus" }, 11.0, 9.0, 2u8, .Color { color: rgb(pen(v, WHITE)) }) } }
                         v.text_box("t", ui.tokens.fit(w, 30, .Right), .Fill, .Hug, ink)
                     }
                     hit(mut v, w, 0.0, l.photos.is_empty(), lib_msg(.Word { ix: i }))
                     // Out of the way of the word itself; the photos that have it keep it.
                     v.row("del", ui.Box { h: .Fill, align: .Center, justify: .End, pad: ui.Insets { right: 6.0 } }) { mut v =>
                         v.stack("x", ui.Box { w: .Fixed(18.0), h: .Fixed(18.0) }) { mut v =>
-                            v.col("c", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => v.system_symbol("s", "minus.circle", 11.0, 9.0, 1u8, .Color { color: rgb(0x6c6c6c) }) }
+                            v.col("c", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => v.system_symbol("s", "minus.circle", 11.0, 9.0, 1u8, .Color { color: rgb(pen(v, 0x6c6c6c)) }) }
                             hit(mut v, "Take $w off the list", 9.0, false, lib_msg(.WordDrop { ix: i }))
                         }
                     }
@@ -623,8 +624,8 @@ pub fn Lab.hud_on(l: Lab) -> bool { l.hud > 0 && !l.full && !l.cropping && !l.ex
 pub fn draw_floating(l: Lab, mut v: ui.View<Msg>) {
     let over = v.style(ui.Style { overlay: true, blocks_input: false, transition: .Snap })
     if l.hud_on() {
-        let panel = v.style(ui.Style { overlay: true, frost: 1.0, radius: 9.0, bg: .Some(ui.Color.from_rgb(0x222222, 0.88)), border_w: 1.0, border: .Some(ui.Color.from_rgb(0xffffff, 0.16)), shadow_blur: 26.0, shadow_dy: 9.0, shadow_alpha: 0.5, clip_children: true })
-        let title = v.style(ui.Style { font: ui.Font.aligned(11.5, ui.FACE_SEMIBOLD, .Center), color: .Some(rgb(0xdadada)) })
+        let panel = v.style(ui.Style { overlay: true, frost: 1.0, radius: 9.0, bg: .Some(ui.Color.from_rgb(if level(v) == 0.0 { 0x222222 } else { metal(v, PANEL) }, 0.88 + 0.08 * level(v))), border_w: 1.0, border: .Some(ui.Color.from_rgb(0xffffff, 0.16)), shadow_blur: 26.0, shadow_dy: 9.0, shadow_alpha: 0.5, clip_children: true })
+        let title = v.style(ui.Style { font: ui.Font.aligned(11.5, ui.FACE_SEMIBOLD, .Center), color: .Some(rgb(pen(v, 0xdadada))) })
         let left = std.f32.clamp(l.hud_x, 0.0, std.num.max(v.vp().w - HUD_W, 0.0f32))
         let top = std.f32.clamp(l.hud_y, TOOLBAR_H, std.num.max(v.vp().h - 60.0, TOOLBAR_H))
         v.stack("hud", ui.Box { w: .Fixed(0.0), h: .Fixed(0.0) }) { mut v =>
@@ -637,7 +638,7 @@ pub fn draw_floating(l: Lab, mut v: ui.View<Msg>) {
                             v.on_drag(|e| { let kind = e.kind; .Some(lib_msg(.HudDrag { kind, dx: e.x - e.start_x, dy: e.y - e.start_y })) })
                             v.row("x", ui.Box { w: .Hug, h: .Fill, align: .Center, pad: ui.Insets { left: 7.0 } }) { mut v =>
                                 v.stack("b", ui.Box { w: .Fixed(18.0), h: .Fixed(18.0) }) { mut v =>
-                                    v.col("c", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => v.system_symbol("s", "xmark.circle.fill", 14.0, 11.5, 1u8, .Color { color: rgb(0x9a9a9a) }) }
+                                    v.col("c", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => v.system_symbol("s", "xmark.circle.fill", 14.0, 11.5, 1u8, .Color { color: rgb(pen(v, 0x9a9a9a)) }) }
                                     hit(mut v, "Close panel", 9.0, false, lib_msg(.Hud { ix: l.hud }))
                                 }
                             }
@@ -652,7 +653,7 @@ pub fn draw_floating(l: Lab, mut v: ui.View<Msg>) {
     }
     if l.carry.moving {
         let pill = v.style(ui.Style { radius: 10.0, bg: .Some(ui.Color.from_rgb(0xe9e9e9, 0.95)), pad: ui.Insets.xy(9.0, 3.0), shadow_blur: 10.0, shadow_dy: 3.0, shadow_alpha: 0.5 })
-        let ink = text_style(mut v, 11.0, ui.FACE_SEMIBOLD, 0x1a1a1a)
+        let ink = raw_style(mut v, 11.0, ui.FACE_SEMIBOLD, 0x1a1a1a)
         let what = if l.carry.row > 0 { if l.group_at(l.carry.row) is .Some(ix) { l.shelf.groups[ix].name.clone() } else { "" } } else { things(l.chosen().len()) }
         v.stack("carry", ui.Box { w: .Fixed(0.0), h: .Fixed(0.0) }) { mut v =>
             v.stack("over", ui.Box { w: .Fixed(v.vp().w), h: .Fixed(v.vp().h), style: over }) { mut v =>
