@@ -136,7 +136,6 @@ fn adjust(mut v: ui.View<Msg>, name: str, value: f64, shown: str, lo: f64, hi: f
             let groove = v.style(ui.Style { radius: 2.5, gradient: ramp(0x0c0c0c, 0x202020), border_w: 1.0, border: .Some(rgb(0x0f0f0f)) })
             let under = v.style(ui.Style { radius: 2.5, bg: .Some(lighten(0.09)) })
             let bar = v.style(ui.Style { radius: 1.5, gradient: ramp(0x8a8a8a, 0xb4b4b4) })
-            let dot = v.style(ui.Style { radius: 6.5, gradient: if off { ramp(0x606060, 0x484848) } else { ramp(0xf4f4f4, 0xa2a2a2) }, border_w: 1.0, border: .Some(rgb(0x121212)), shadow_blur: 2.5, shadow_dy: 1.0, shadow_alpha: if off { 0.2 } else { 0.55 } })
             v.col("e", ui.Box { h: .Fill, justify: .Center, pad: ui.Insets { top: 1.0 } }) { mut v => v.rect("line", ui.Box { h: .Fixed(5.0), style: under }) }
             v.col("g", ui.Box { h: .Fill, justify: .Center }) { mut v => v.rect("line", ui.Box { h: .Fixed(5.0), style: groove }) }
             if moved && !off {
@@ -146,8 +145,8 @@ fn adjust(mut v: ui.View<Msg>, name: str, value: f64, shown: str, lo: f64, hi: f
                 }
             }
             v.row("k", ui.Box { h: .Fill, align: .Center }) { mut v =>
-                v.spacer("s", .Fixed(at - knob / 2.0), .Fixed(3.0))
-                v.rect("dot", ui.Box { w: .Fixed(knob), h: .Fixed(knob), style: dot })
+                v.spacer("s", .Fixed(on_pixel(at - knob / 2.0)), .Fixed(3.0))
+                ball(mut v, "dot", knob, off)
             }
             v.rect("hit", ui.Box { h: .Fill })
             if !off {

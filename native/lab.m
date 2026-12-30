@@ -176,6 +176,38 @@ static id<MTLTexture> load(NSString *path, uint32_t edge) {
     @try { return load_now(path, edge); } @catch (NSException *e) { NSLog(@"lab: %@", e); return nil; }
 }
 
+// The full-size photo at a half or a quarter, for pictures that will be shrunk at least that much anyway.
+static id<MTLTexture> load_part(NSString *path, uint32_t part) {
+    if (part < 2) return load(path, 0);
+    NSString *key = cache_key(path, UINT32_MAX - part, [NSFileManager.defaultManager attributesOfItemAtPath:path error:nil][NSFileModificationDate]);
+    id<MTLTexture> t = [cache objectForKey:key];
+    if (t) return t;
+    id<MTLTexture> all = load(path, 0);
+    if (!all) return nil;
+    @try {
+        t = texture(MAX(1, all.width / part), MAX(1, all.height / part), all.pixelFormat, MTLStorageModePrivate);
+        id<MTLCommandBuffer> cb = [queue commandBuffer];
+        MPSImageLanczosScale *z = [[MPSImageLanczosScale alloc] initWithDevice:dev];
+        z.edgeMode = MPSImageEdgeModeClamp;
+        [z encodeToCommandBuffer:cb sourceTexture:all destinationTexture:t];
+        [cb commit]; [cb waitUntilCompleted];
+        if (cb.error) { NSLog(@"lab: gpu %@", cb.error); return nil; }
+    } @catch (NSException *e) { NSLog(@"lab: %@", e); return nil; }
+    [cache setObject:t forKey:key cost:t.width * t.height * 8];
+    return t;
+}
+
+// Decodes a photo at full size once it has been on show for a moment, so zooming into it needn't wait.
+static _Atomic uint32_t ready_gen;
+void lab_ready(const uint8_t *path, size_t pn) {
+    NSString *file = str(path, pn);
+    uint32_t gen = ++ready_gen;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 350 * NSEC_PER_MSEC), loupe_q, ^{
+        if (gen != ready_gen) return;
+        @autoreleasepool { loupe_visit(file); load(file, 0); }
+    });
+}
+
 static void run(id<MTLCommandBuffer> cb, NSString *pipe, NSArray<id<MTLTexture>> *tex, const void *p, size_t pn, const void *r, size_t rn) {
     id<MTLComputeCommandEncoder> c = [cb computeCommandEncoder];
     id<MTLComputePipelineState> s = pipes[pipe];
@@ -324,14 +356,6 @@ void lab_cancel(uint32_t id) {
 }
 static NSData *copy_params(const float *p, size_t n) { return n >= PARAMS ? [NSData dataWithBytes:p length:n * sizeof(float)] : nil; }
 
-static NSData *shrink(NSData *d, uint32_t *w, uint32_t *h, uint32_t percent) {
-    uint32_t nw = MAX(1, (uint32_t)lround(*w * percent / 100.0)), nh = MAX(1, (uint32_t)lround(*h * percent / 100.0));
-    NSMutableData *out = [NSMutableData dataWithLength:(size_t)nw * nh * 4];
-    vImage_Buffer from = { (void *)d.bytes, *h, *w, (size_t)*w * 4 }, to = { out.mutableBytes, nh, nw, (size_t)nw * 4 };
-    if (!out || vImageScale_ARGB8888(&from, &to, NULL, kvImageHighQualityResampling)) return nil;
-    *w = nw; *h = nh;
-    return out;
-}
 // kind 0: main preview, only the newest matters. kind 1: thumbnails. kind 2: the Loupe's close-up, newest only.
 // For a preview, w x h > 0 shows that window of the full-size crop centred on (cx, cy), in 0...1. `edge` is then the
 // percentage to shrink it to, or 0.
@@ -348,15 +372,25 @@ uint32_t lab_render(int32_t kind, const uint8_t *path, size_t pn, const float *p
             const float *g = shape.bytes;
             // A tight crop needs a bigger decode to stay sharp; the second decode size is cached like the first.
             uint32_t need = g && !zoom && MAX(g[G_W], g[G_H]) < 0.55f ? edge * 2 : edge;
-            id<MTLTexture> t = g ? load(file, zoom ? 0 : need) : nil;
+            uint32_t part = !zoom || edge == 0 || edge > 50 ? 1 : edge > 25 ? 2 : 4;
+            id<MTLTexture> t = !g ? nil : zoom ? load_part(file, part) : load(file, need);
             CGRect view = CGRectZero;
-            if (t && zoom) {
-                double W = round(g[G_W] * t.width), H = round(g[G_H] * t.height), vw = MIN(w, W), vh = MIN(h, H);
-                view = CGRectMake(floor(MIN(MAX(cx * W - vw / 2, 0), W - vw)), floor(MIN(MAX(cy * H - vh / 2, 0), H - vh)), vw, vh);
+            float shot[GEOMETRY];
+            if (t && zoom) { // the window is reckoned at full size, in steps of `part`: Lab.window_at in navigator.blood does the same
+                id<MTLTexture> all = part > 1 ? load(file, 0) : t;
+                double fw = all ? all.width : t.width * part, fh = all ? all.height : t.height * part, kx = t.width / fw, ky = t.height / fh;
+                double W = round(g[G_W] * fw), H = round(g[G_H] * fh), vw = MIN(w, W), vh = MIN(h, H);
+                double x = floor(MIN(MAX(cx * W - vw / 2, 0), W - vw)), y = floor(MIN(MAX(cy * H - vh / 2, 0), H - vh));
+                x = floor(x / part) * part; y = floor(y / part) * part;
+                view = CGRectMake(round(x * kx), round(y * ky), MAX(1, round(vw * kx)), MAX(1, round(vh * ky)));
+                if (edge > 0 && edge < 100) {
+                    memcpy(shot, g, sizeof shot);
+                    shot[G_OUTW] = MAX(1, round(vw * edge / 100)); shot[G_OUTH] = MAX(1, round(vh * edge / 100));
+                    g = shot;
+                }
             }
             uint32_t rw = 0, rh = 0;
             NSData *d = t ? safely(t, params.bytes, g, view, &TO_SRGB, &rw, &rh) : nil;
-            if (d && zoom && edge > 0 && edge < 100) d = shrink(d, &rw, &rh, edge);
             if (d && kind == 0) measure(d);
             finish_job(s, d ? 1 : -1, d, rw, rh);
         }

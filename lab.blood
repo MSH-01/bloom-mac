@@ -6,6 +6,7 @@ extern service Dark {
     fn resource(name: [u8], mut out: [u8]) -> u64 = "lab_resource"
     fn render(kind: i32, path: [u8], p: [f32], geo: [f32], edge: u32, w: u32, h: u32, cx: f32, cy: f32) -> u32 = "lab_render"
     fn cancel(job: u32) = "lab_cancel"
+    fn ready(path: [u8]) = "lab_ready"
     fn icon(name: [u8], px: u32, mut out: [u8]) -> i32 = "lab_icon"
     fn wait(job: u32) -> i32 = "lab_wait"
     fn state(job: u32) -> i32 = "lab_state"
@@ -122,6 +123,12 @@ pub struct Lab {
     level: f64 = 1.0 // screen pixels for each photo pixel while zoomed
     asked_level: f64 = 0.0
     main_level: f64 = 0.0 // the level the picture on show was made at, 0 when it is the whole photo
+    asked_at: Patch = Patch {}
+    main_at: Patch = Patch {} // and which part of the crop it shows, in photo pixels
+    asked_look: Look = Look {}
+    main_look: Look = Look {}
+    base: Print = Print { path: "", tile: Tile.empty(), edge: 0, look: Look {} } // the whole photo, kept under the sharp part while zoomed
+    readied: str = "" // the photo already decoded at full size
     nav: Nav = Nav {}
     icons: Vec<ui.ImageId> = []
     tool_icons: Vec<ui.ImageId> = []
@@ -490,7 +497,7 @@ pub fn Lab.marked(l: Lab) -> u64 {
 pub fn Lab.busy(l: Lab) -> bool {
     if l.photos.is_empty() { return l.main_busy || !l.batch.is_empty() || !l.stale.is_empty() || l.unknown > 0 || l.covers_due() }
     l.main_dirty || l.main_busy || l.settle > 0 || l.resized > 0 || !l.batch.is_empty()
-        || l.tiles_due() || l.loupe_busy() || l.unknown > 0 || l.covers_due() || l.held_due() || l.prints_busy() || l.map_busy()
+        || l.tiles_due() || l.loupe_busy() || l.unknown > 0 || l.covers_due() || l.held_due() || l.prints_busy() || l.map_busy() || l.base_busy()
 }
 
 fn Lab.on_strip(l: Lab, i: u64) -> bool {
@@ -1154,11 +1161,18 @@ pub fn Lab.pump(mut l: Lab, mut sh: ui.Window, mut pixels: Vec<u8>) -> bool need
     if l.pump_map(mut sh, mut pixels) { changed = true }
     if l.pump_icons(mut sh, mut pixels) { changed = true }
 
+    if l.pump_base(mut sh, mut pixels) { changed = true }
     if l.main_busy {
         l.main.state = .Loading
+        // The first close-up goes on top of the whole photo instead of taking its place.
+        if l.asked_level > 0.0 && l.main_level == 0.0 && !l.main_whole && l.shown == l.asked && !l.main.image.is_none() && Dark.state(l.main.req) == 1 {
+            l.drop_base()
+            l.base = Print { path: l.shown.clone(), tile: Tile { image: l.main.image, w: l.main.w, h: l.main.h, state: .Ready }, edge: l.edge, look: l.main_look.clone() }
+            l.main.image = ui.ImageId.none()
+        }
         if collect_tile(mut l.main, mut sh, mut pixels) {
             l.main_busy = false
-            if l.main.state == .Ready || l.main.state == .Failed { l.main_whole = l.asked_whole; l.main_level = l.asked_level; l.shown = l.asked.clone(); l.waited = 0 }
+            if l.main.state == .Ready || l.main.state == .Failed { l.main_whole = l.asked_whole; l.main_level = l.asked_level; l.main_at = l.asked_at; l.main_look = l.asked_look.clone(); l.shown = l.asked.clone(); l.waited = 0 }
             changed = true
             if l.focus < l.photos.len() && l.shown != l.photos[l.focus].path { l.main_dirty = true }
             if Dark.histogram(mut pixels, HIST_W.to_u32(), HIST_H.to_u32()) == 1 { l.hist = sh.replace_image(l.hist, pixels.view_of()[0..HIST_W * HIST_H * 4], HIST_W, HIST_H) }
@@ -1181,6 +1195,8 @@ pub fn Lab.pump(mut l: Lab, mut sh: ui.Window, mut pixels: Vec<u8>) -> bool need
         let size = if l.zoom { std.f64.round(shrink * 100.0).to_u64() } else { l.edge }
         l.asked_level = if l.zoom { l.level } else { 0.0 }
         if l.info_for != l.photos[l.focus].path { l.read_info() }
+        l.asked_at = l.window_at(w.to_f64(), h.to_f64(), size)
+        l.asked_look = l.nav_look()
         l.main.req = Dark.render(0, l.photos[l.focus].path, p, shape, size.to_u32(), w, h, l.cx.to_f32(), l.cy.to_f32())
         l.main_busy = true
         l.main_dirty = false
@@ -1600,13 +1616,36 @@ fn draw_original(mut v: ui.View<Msg>) {
     }
 }
 
+/// The zoomed photo: the whole of it, already where it belongs, and the sharp part on top as soon as that is developed.
+fn draw_zoomed(l: Lab, mut v: ui.View<Msg>, width: f32, height: f32) {
+    let r = l.crop_rect(width, height)
+    let none = v.style(ui.Style {})
+    v.col("mid", ui.Box { w: .Fixed(std.num.max(r.x + r.w, 0.5f32)), h: .Fixed(std.num.max(r.y + r.h, 0.5f32)), align: .End, justify: .End }) { mut v =>
+        v.stack("print", ui.Box { w: .Fixed(r.w), h: .Fixed(r.h), style: none }) { mut v =>
+            let whole = l.whole_tile()
+            if l.main_level == 0.0 || l.base_fits() { v.image("whole", ui.Size { w: r.w, h: r.h }, whole.image) }
+            if l.main_level > 0.0 && !l.main.image.is_none() {
+                let s = l.sharp_rect(width, height)
+                v.col("at", ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left: std.num.max(s.x - r.x, 0.0f32), top: std.num.max(s.y - r.y, 0.0f32) } }) { mut v => v.image("main", ui.Size { w: s.w, h: s.h }, l.main.image) }
+            }
+            v.rect("hit", ui.Box { h: .Fill })
+            v.on_drag(|e| {
+                let kind = e.kind
+                .Some(lab_msg(LabMsg.Drag { kind, x: (e.x - e.rect.x) / e.rect.w, y: (e.y - e.rect.y) / e.rect.h, dx: e.x - e.start_x, dy: e.y - e.start_y }))
+            })
+            v.on_input(|move e| l.loupe_hears(e, .View))
+        }
+    }
+}
+
 fn draw_picture(l: Lab, mut v: ui.View<Msg>) {
     // Sizes come from the window being drawn, and the boxes fill it, so dragging an edge keeps everything in place.
     let (width, height) = l.viewer_in(v.vp().w, v.vp().h)
     let bg = v.style(ui.Style { bg: .Some(rgb(VIEWER)), clip_children: true })
     let room = if l.cropping { height - CROP_BAR } else { height }
-    let iw = l.main.w.to_f64().to_f32()
-    let ih = l.main.h.to_f64().to_f32()
+    let whole = l.whole_tile()
+    let iw = whole.w.to_f64().to_f32()
+    let ih = whole.h.to_f64().to_f32()
     let cap = l.caption_h()
     let k = l.print_scale(width, room - cap)
     let bad = text_style(mut v, 13.0, ui.FACE_REGULAR, SOFT)
@@ -1618,17 +1657,26 @@ fn draw_picture(l: Lab, mut v: ui.View<Msg>) {
         v.stack("viewer", ui.Box { h: .Fill, style: bg }) { mut v => draw_several(l, mut v, width, height); if l.before { draw_original(mut v) } }
         return
     }
+    if l.zoom && l.shown == l.photos[l.focus].path && l.info_for == l.shown && l.main.state != .Failed && !whole.image.is_none() {
+        v.stack("viewer", ui.Box { h: .Fill, style: bg }) { mut v =>
+            draw_zoomed(l, mut v, width, height)
+            if l.before { draw_original(mut v) }
+            draw_nav(l, mut v)
+        }
+        v.on_input(|move e| l.loupe_hears(e, .View))
+        return
+    }
     v.stack("viewer", ui.Box { h: .Fill, style: bg }) { mut v =>
         v.col("mid", ui.Box { h: .Fill, pad: ui.Insets { bottom: height - room }, align: .Center, justify: .Center }) { mut v =>
             let current = l.shown == l.photos[l.focus].path
             if current && l.main.state == .Failed { v.text_box("bad", "This photo couldn't be opened.", .Hug, .Hug, bad) }
-            else if l.main.image.is_none() || !current {
+            else if whole.image.is_none() || !current {
                 // Never show one photo while another is being edited. Most appear at once; slow ones get a spinner.
                 if l.waited > 12 { ui.kit.spinner(mut v, "spin", 24.0, rgb(0x9a9a9a)) }
             } else {
-                let shade = v.style(ui.Style { shadow_blur: if l.zoom { 0.0 } else { 18.0 }, shadow_dy: 4.0, shadow_alpha: if l.zoom { 0.0 } else { 0.45 }, bg: .Some(rgb(0x101010)) })
+                let shade = v.style(ui.Style { shadow_blur: 18.0, shadow_dy: 4.0, shadow_alpha: 0.45, bg: .Some(rgb(0x101010)) })
                 v.stack("print", ui.Box { w: .Fixed(iw * k), h: .Fixed(ih * k), style: shade }) { mut v =>
-                    v.image("main", ui.Size { w: iw * k, h: ih * k }, l.main.image)
+                    v.image("main", ui.Size { w: iw * k, h: ih * k }, whole.image)
                     if l.brushing() {
                         draw_rings(l, mut v, iw * k, ih * k)
                         v.rect("dab", ui.Box { h: .Fill })

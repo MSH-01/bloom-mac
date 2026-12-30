@@ -148,8 +148,10 @@ pub fn Patch.covers(p: Patch, cx: f64, cy: f64, foot: f64, cw: f64, ch: f64) -> 
 /// Where the main picture is drawn, in window points. Follows draw_picture.
 pub fn Lab.print_rect(l: Lab) -> ui.Rect {
     let (vw, vh) = l.viewer()
-    let iw = l.main.w.to_f64().to_f32()
-    let ih = l.main.h.to_f64().to_f32()
+    if l.zoom { let r = l.crop_rect(vw, vh); return ui.Rect { x: l.viewer_x() + r.x, y: TOOLBAR_H + r.y, w: r.w, h: r.h } } // most of it out of sight
+    let t = l.whole_tile()
+    let iw = t.w.to_f64().to_f32()
+    let ih = t.h.to_f64().to_f32()
     let room = vh - l.caption_h()
     let k = l.print_scale(vw, room)
     ui.Rect { x: l.viewer_x() + (vw - iw * k) / 2.0, y: TOOLBAR_H + (room - ih * k) / 2.0, w: iw * k, h: ih * k }
@@ -191,15 +193,7 @@ pub fn Lab.loupe_spot(l: Lab) -> Option<LoupeSpot> {
             let fx = (p.x - r.x.to_f64()) / r.w.to_f64()
             let fy = (p.y - r.y.to_f64()) / r.h.to_f64()
             if !unit(fx) || !unit(fy) { return .None }
-            if !l.zoom { return .Some(LoupeSpot { at: l.focus, x: fx, y: fy }) }
-            // At actual size the picture is only a window onto the crop.
-            let k = l.photos[l.focus].look
-            let cw = std.f64.round(l.photo_w * k.crop_w)
-            let ch = std.f64.round(l.photo_h * k.crop_h)
-            let shrink = if l.main_level > 0.0 { std.f64.min(l.main_level, 1.0) } else { 1.0 }
-            let w = std.f64.min(l.main.w.to_f64() / shrink, cw)
-            let h = std.f64.min(l.main.h.to_f64() / shrink, ch)
-            .Some(LoupeSpot { at: l.focus, x: (view_start(l.cx, w, cw) + fx * w) / cw, y: (view_start(l.cy, h, ch) + fy * h) / ch })
+            .Some(LoupeSpot { at: l.focus, x: fx, y: fy })
         }
     }
 }
@@ -256,10 +250,10 @@ pub fn Lab.loupe_on(mut l: Lab, m: LoupeMsg, pointer: u64) {
             l.loupe.x = x
             l.loupe.y = y
             if l.loupe.seat == .Nowhere && !l.grid {
-                let r = l.print_rect()
+                let (vw, vh) = l.viewer()
                 l.loupe.seat = .View
-                l.loupe.x = (r.x + r.w / 2.0).to_f64()
-                l.loupe.y = (r.y + r.h / 2.0).to_f64()
+                l.loupe.x = (l.viewer_x() + vw / 2.0).to_f64()
+                l.loupe.y = (TOOLBAR_H + (vh - l.caption_h()) / 2.0).to_f64()
             }
         }
         .Close => l.loupe_close()
@@ -380,7 +374,7 @@ fn Lab.loupe_soft(mut l: Lab, at: u64) needs { Dark } {
     let had = l.loupe.base_req
     // While the viewer redraws, its last picture still beats a thumbnail.
     if at == l.focus && l.main_busy && l.loupe.base_on { return }
-    if at == l.focus && !l.zoom && !l.main_whole && l.shown == l.photos[at].path && l.main.state == .Ready && Dark.loupe_base(l.main.req) == 1 {
+    if at == l.focus && !l.zoom && l.main_level == 0.0 && !l.main_whole && l.shown == l.photos[at].path && l.main.state == .Ready && Dark.loupe_base(l.main.req) == 1 {
         l.loupe.base = Patch { w: cw, h: ch }
         l.loupe.base_req = l.main.req
         l.loupe.base_on = true

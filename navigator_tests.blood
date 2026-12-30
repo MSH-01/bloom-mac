@@ -106,14 +106,17 @@ test "the rectangle marks what the picture shows, and the lens agrees, at every 
         let v = l.in_view()
         let shrink = std.f64.min(level, 1.0)
         l.main = Tile { image: ui.ImageId { raw: 1 }, w: (v.w * 6000.0 * shrink).to_u64(), h: (v.h * 4000.0 * shrink).to_u64(), state: .Ready }
-        let r = l.print_rect()
         let (vw, vh) = l.viewer()
-        assert std.f32.abs(r.w - std.num.min(vw, (6000.0 * level / 2.0).to_f32())) < 3.0 && std.f32.abs(r.h - std.num.min(vh, (4000.0 * level / 2.0).to_f32())) < 3.0
+        let r = l.crop_rect(vw, vh)
+        assert std.f32.abs(r.w - (6000.0 * level / 2.0).to_f32()) < 0.1 && std.f32.abs(r.h - (4000.0 * level / 2.0).to_f32()) < 0.1
+        // The rectangle on the map and the photo on screen agree.
+        assert std.f32.abs(-r.x / r.w - v.x.to_f32()) < 0.001 || (v.w == 1.0 && r.x >= 0.0)
+        assert std.f32.abs(-r.y / r.h - v.y.to_f32()) < 0.001 || (v.h == 1.0 && r.y >= 0.0)
         l.loupe.open = true
         l.loupe.seat = .View
-        l.loupe.x = (r.x + r.w / 4.0).to_f64()
-        l.loupe.y = (r.y + r.h / 4.0).to_f64()
-        if l.loupe_spot() is .Some(s) { assert about(s.x, v.x + v.w / 4.0) && about(s.y, v.y + v.h / 4.0) } else { assert false }
+        l.loupe.x = (l.viewer_x() + vw / 2.0).to_f64()
+        l.loupe.y = (TOOLBAR_H + vh / 2.0).to_f64()
+        if l.loupe_spot() is .Some(s) { assert about(s.x, v.x + v.w / 2.0) && about(s.y, v.y + v.h / 2.0) } else { assert false }
     }
 }
 
@@ -177,5 +180,82 @@ test "the Favourite button answers near its edges, off and on" {
                 assert hits == 1
             }
         }
+    }
+}
+
+/// Asks for the close-up the pump would, and puts it on show.
+priv fn develop(mut l: Lab) {
+    let (vw, vh) = l.viewer()
+    let shrink = std.f64.min(l.level, 1.0)
+    let w = std.f64.floor((vw * l.scale).to_f64() / l.level)
+    let h = std.f64.floor((vh * l.scale).to_f64() / l.level)
+    l.main_at = l.window_at(w, h, std.f64.round(shrink * 100.0).to_u64())
+    l.main_level = l.level
+    l.main = Tile { image: ui.ImageId { raw: 2 }, w: std.f64.round(l.main_at.w * shrink).to_u64(), h: std.f64.round(l.main_at.h * shrink).to_u64(), state: .Ready }
+}
+
+test "a close-up lies exactly on the photo beneath and fills the viewer, at every zoom and in every corner" {
+    for level in [0.2f64, 0.3, 0.5, 0.7, 1.0, 1.5, 4.0] { for at in [(0.0f64, 0.0f64), (0.5, 0.5), (0.31, 0.77), (1.0, 1.0)] {
+        let l = zoomed()
+        l.level = level
+        l.aim(at.0, at.1)
+        develop(mut l)
+        let (vw, vh) = l.viewer()
+        let r = l.crop_rect(vw, vh)
+        let s = l.sharp_rect(vw, vh)
+        let k = (level / 2.0).to_f32()
+        assert std.f32.abs(s.x - r.x - l.main_at.x.to_f32() * k) < 0.3 && std.f32.abs(s.y - r.y - l.main_at.y.to_f32() * k) < 0.3
+        // At rest nothing soft shows, beyond the odd pixel lost to rounding.
+        let slack = std.num.max(k * 4.0, 1.0f32)
+        assert s.x <= std.num.max(r.x, 0.0f32) + slack && s.y <= std.num.max(r.y, 0.0f32) + slack
+        assert s.x + s.w >= std.num.min(r.x + r.w, vw) - slack && s.y + s.h >= std.num.min(r.y + r.h, vh) - slack
+        // Whole screen pixels, or the close-up would blur.
+        assert std.f32.abs(s.x * 2.0 - std.f32.round(s.x * 2.0)) < 0.01 && std.f32.abs(s.y * 2.0 - std.f32.round(s.y * 2.0)) < 0.01
+    } }
+}
+
+test "zooming and dragging show at once, before anything new is developed" {
+    provide { std.sys.Host, Dark } {
+        let d = desk()?
+        let l = zoomed()
+        l.pack = d.lab.pack.clone()
+        for _ in 0..l.pack.films.len() { l.films.push(Tile.empty()) }
+        l.zoom = false
+        l.main = Tile { image: ui.ImageId { raw: 1 }, w: 1800, h: 1200, state: .Ready }
+        d.lab = move l
+        let sh = ui.FakeShell {}
+        let w = ui.Scene.open<Msg>(8192, 1360.0, 880.0)
+        let print = ui.key("root").child("lab").child("main").child("viewer").child("mid").child("print")
+        w.step_with(d, mut sh, ui.OutlineText {}, show)
+        assert spot(w, print).w < 1100.0
+        // Only the whole picture is there yet, already at the new size.
+        d.lab.on(LabMsg.Zoom)
+        w.invalidate()
+        w.step_with(d, mut sh, ui.OutlineText {}, show)
+        assert near_enough(spot(w, print).w, 3000.0) && w.rect_of(print.child("at")).is_none()
+        // The close-up arrives on top of it.
+        d.lab.base = Print { path: d.lab.shown.clone(), tile: d.lab.main, edge: 2600, look: Look {} }
+        develop(mut d.lab)
+        w.invalidate()
+        w.step_with(d, mut sh, ui.OutlineText {}, show)
+        let was = spot(w, print)
+        let sharp = spot(w, print.child("at"))
+        assert near_enough(was.w, 3000.0)
+        // Both follow the pointer by the same amount while the close-up is still the old one.
+        d.lab.on(LabMsg.Drag { kind: .Start, x: 0.5, y: 0.5, dx: 0.0, dy: 0.0 })
+        d.lab.on(LabMsg.Drag { kind: .Move, x: 0.5, y: 0.5, dx: 120.0, dy: -80.0 })
+        w.invalidate()
+        w.step_with(d, mut sh, ui.OutlineText {}, show)
+        let now = spot(w, print)
+        let after = spot(w, print.child("at"))
+        assert near_enough(now.x - was.x, 120.0) && near_enough(now.y - was.y, -80.0)
+        assert near_enough(after.x - sharp.x, 120.0) && near_enough(after.y - sharp.y, -80.0)
+        // Zooming out shows the whole photo straight away, not the close-up squeezed into its place.
+        d.lab.on(LabMsg.Zoom)
+        assert d.lab.whole_tile().image == d.lab.base.tile.image
+        w.invalidate()
+        w.step_with(d, mut sh, ui.OutlineText {}, show)
+        let out = spot(w, print)
+        assert out.w < 1100.0 && std.f32.abs(out.w / out.h - 1.5) < 0.01
     }
 }

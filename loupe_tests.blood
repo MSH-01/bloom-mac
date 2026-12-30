@@ -148,19 +148,17 @@ test "cropped, straightened and portrait photos map to the right place" {
     l.loupe.x = (r.x + r.w * 0.9).to_f64()
     l.loupe.y = (r.y + r.h * 0.1).to_f64()
     if l.loupe_spot() is .Some(s) { assert close_to(s.x, 0.9, 0.001) && close_to(s.y, 0.1, 0.001) } else { assert false }
-    // At actual size the viewer holds a window onto the crop, pushed against its far corner here.
+    // Zoomed in, the crop reaches past the viewer; pushed against its far corner here, that corner is in the viewer's.
     l.photo_w = 6000.0
     l.photo_h = 4000.0
     l.zoom = true
     l.main_level = 1.0
     l.cx = 1.0
     l.cy = 1.0
-    l.main.w = 1000
-    l.main.h = 800
-    let z = l.print_rect()
-    l.loupe.x = (z.x + z.w).to_f64() - 0.01
-    l.loupe.y = z.y.to_f64() + 0.01
-    if l.loupe_spot() is .Some(s) { assert close_to(s.x, 1.0, 0.001) && close_to(s.y, (ch - 800.0) / ch, 0.001) } else { assert false }
+    let (vw, vh) = l.viewer()
+    l.loupe.x = (l.viewer_x() + vw).to_f64() - 0.6
+    l.loupe.y = (TOOLBAR_H + vh).to_f64() - 0.6
+    if l.loupe_spot() is .Some(s) { assert close_to(s.x, 1.0, 0.001) && close_to(s.y, 1.0, 0.001) } else { assert false }
 }
 
 test "the lens keeps its distance, stays in the window and changes sides at the edge" {

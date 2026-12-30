@@ -2,6 +2,17 @@
 /// tools/shelf_roll.py. Pictures go to /tmp/gr-nav-shots.
 namespace gr_transfer
 
+/// The very next picture of the window, before anything more is developed.
+fn nav_now(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, name: str) needs { Cam, Dark, std.sys.Fs, ui.WindowHost } {
+    for _ in 0..5 {
+        r.invalidate(ui.app.MAIN)
+        let _ = turn(mut r, mut a, false)
+        let ok = false
+        r.with_window(ui.app.MAIN, |mut sh| { ok = sh.screenshot("/tmp/gr-nav-shots/$name.png") })
+        if ok { return }
+    }
+    wrong(false, "no picture of $name")
+}
 fn nav_shot(mut r: ui.app.Runner<ui.app.Main, Msg>, name: str) needs { ui.WindowHost } { let _ = r.with_window(ui.app.MAIN, |mut sh| { let _ = sh.screenshot("/tmp/gr-nav-shots/$name.png") }) }
 /// A point of the map, in the window.
 fn Lab.map_point(l: Lab, x: f32, y: f32) -> (f32, f32) {
@@ -25,8 +36,17 @@ pub fn walk_nav(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut pixels: 
     for id in a.lab.tool_icons { wrong(!id.is_none(), "a toolbar icon is missing") }
     a.on(lab_msg(LabMsg.Click { at: 1, cmd: false, shift: false }))
     settle(mut r, mut a, mut pixels)
+    nav_shot(mut r, "00-whole")
     Hand.press("z", 6)
+    let from = Hand.us()
+    for _ in 0..200 { let _ = turn(mut r, mut a, false); after_turn(mut r, mut a, mut pixels); if a.lab.zoom { break } }
+    nav_now(mut r, mut a, "00-first")
+    wrong(a.lab.main_level == 0.0, "the close-up was there before the first picture of it")
+    for _ in 0..200 { if a.lab.main_level > 0.0 { break }; let _ = turn(mut r, mut a, false); after_turn(mut r, mut a, mut pixels) }
+    let took = (Hand.us() - from) / 1000
+    Cam.log("nav: zoomed in, sharp after $took ms with two screenshots")
     settle(mut r, mut a, mut pixels)
+    wrong(!a.lab.base.tile.image.is_none(), "no whole photo beneath the close-up")
     wrong(a.lab.nav_on_show() && !a.lab.map.tile.image.is_none(), "zooming in showed no map")
     nav_shot(mut r, "01-small")
     let (x, y) = a.lab.map_point(0.5, 0.5)
@@ -52,15 +72,22 @@ pub fn walk_nav(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut pixels: 
     Hand.mouse(0, 500.0, 500.0)
     run_for(mut r, mut a, mut pixels, 300)
     wrong(!a.lab.nav.over, "the box stayed grown")
-    let from = a.lab.cx
-    pull(mut r, mut a, mut pixels, 500.0, 500.0, 400.0, 460.0, false)
+    let was = a.lab.cx
+    pull(mut r, mut a, mut pixels, 500.0, 500.0, 400.0, 460.0, true)
+    nav_now(mut r, mut a, "05b-dragging")
+    Hand.mouse(4, 400.0, 460.0)
     settle(mut r, mut a, mut pixels)
-    wrong(a.lab.cx > from, "dragging the photo did not move the view")
+    wrong(a.lab.cx > was, "dragging the photo did not move the view")
     a.lab.set_level(0.2)
     settle(mut r, mut a, mut pixels)
     nav_shot(mut r, "06-twenty")
+    a.lab.set_level(1.0)
+    settle(mut r, mut a, mut pixels)
     // A tall, narrow crop at the smallest window.
     a.on(lab_msg(LabMsg.Zoom))
+    nav_now(mut r, mut a, "06b-out")
+    settle(mut r, mut a, mut pixels)
+    wrong(a.lab.main_level == 0.0 && a.lab.base.path.is_empty(), "the picture beneath was kept after zooming out")
     a.lab.photos[a.lab.focus].look.set_frame(Frame { x: 0.4, y: 0.0, w: 0.2, h: 1.0 })
     a.lab.main_dirty = true
     Cam.test_resize(1040, 680)

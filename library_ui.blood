@@ -295,11 +295,10 @@ fn draw_size(l: Lab, mut v: ui.View<Msg>) {
     let width: f32 = 74.0
     let knob: f32 = 11.0
     let groove = v.style(ui.Style { radius: 2.0, gradient: ramp(0x0c0c0c, 0x202020), border_w: 1.0, border: .Some(rgb(0x141414)) })
-    let dot = v.style(ui.Style { radius: 5.5, gradient: ramp(0xe4e4e4, 0x9a9a9a), border_w: 1.0, border: .Some(rgb(0x161616)), shadow_blur: 2.0, shadow_dy: 1.0, shadow_alpha: 0.4 })
     v.system_symbol("small", "photo", 12.0, 8.0, 1u8, .Color { color: rgb(SOFT) })
     v.stack("size", ui.Box { w: .Fixed(width), h: .Fixed(20.0) }) { mut v =>
         v.col("g", ui.Box { h: .Fill, justify: .Center }) { mut v => v.rect("line", ui.Box { h: .Fixed(4.0), style: groove }) }
-        v.row("k", ui.Box { h: .Fill, align: .Center }) { mut v => v.spacer("s", .Fixed(at * (width - knob)), .Fixed(1.0)); v.rect("dot", ui.Box { w: .Fixed(knob), h: .Fixed(knob), style: dot }) }
+        v.row("k", ui.Box { h: .Fill, align: .Center }) { mut v => v.spacer("s", .Fixed(on_pixel(at * (width - knob))), .Fixed(1.0)); ball(mut v, "dot", knob, false) }
         v.rect("hit", ui.Box { h: .Fill })
         v.on_drag(|e| if e.kind == .Cancel { .None } else { .Some(lib_msg(.Size { w: lo + std.f32.clamp((e.x - e.rect.x - knob / 2.0) / (width - knob), 0.0, 1.0) * (hi - lo), done: e.kind == .End })) })
     }
@@ -405,7 +404,7 @@ fn draw_compare(l: Lab, mut v: ui.View<Msg>, width: f32, height: f32) {
     v.row("two", ui.Box { h: .Fill, align: .Center, gap, pad: ui.Insets.xy(gap, 0.0) }) { mut v =>
         for side in 0..2u64 {
             let held = side == 0
-            let t = if held { l.held_tile } else { l.main }
+            let t = if held { l.held_tile } else { l.whole_tile() }
             let path = if held { l.held } else { l.photos[l.focus].path }
             let ready = !t.image.is_none() && (held || current)
             let k = std.num.min(w / t.w.to_f64().to_f32(), h / t.h.to_f64().to_f32())

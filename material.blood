@@ -35,6 +35,19 @@ fn skin(mut v: ui.View<Msg>, radius: f32, inset: f32, m: Metal) {
     v.col("rim", ui.Box { h: .Fill, pad: ui.Insets.all(inset) }) { mut v => v.rect("l", ui.Box { h: .Fill, style: rim }) }
     v.col("face", ui.Box { h: .Fill, pad: ui.Insets { left: inset, top: inset + 0.5, right: inset, bottom: inset } }) { mut v => v.rect("l", ui.Box { h: .Fill, style: face }) }
 }
+/// A slider's round knob. Each circle lies inside the last, so no light shows past the dark edge.
+fn ball(mut v: ui.View<Msg>, key: str, size: f32, off: bool) {
+    let disc = v.style(ui.Style { radius: size / 2.0, bg: .Some(rgb(0x101010)), shadow_blur: 2.5, shadow_dy: 1.0, shadow_alpha: if off { 0.2 } else { 0.45 } })
+    let rim = v.style(ui.Style { radius: size / 2.0 - 1.0, gradient: if off { ramp(0x747474, 0x484848) } else { ramp(0xffffff, 0xa4a4a4) } })
+    let face = v.style(ui.Style { radius: size / 2.0 - 1.5, gradient: if off { ramp(0x626262, 0x4c4c4c) } else { ramp(0xeeeeee, 0xb2b2b2) } })
+    v.stack(key, ui.Box { w: .Fixed(size), h: .Fixed(size), style: disc }) { mut v =>
+        v.col("r", ui.Box { h: .Fill, pad: ui.Insets.all(1.0) }) { mut v => v.rect("c", ui.Box { h: .Fill, style: rim }) }
+        v.col("f", ui.Box { h: .Fill, pad: ui.Insets.all(1.5) }) { mut v => v.rect("c", ui.Box { h: .Fill, style: face }) }
+    }
+}
+/// Halves of a point are whole pixels on a Retina screen; anything between blurs one side of a small shape.
+fn on_pixel(x: f32) -> f32 { std.f32.round(x * 2.0) / 2.0 }
+
 /// Something cut into the surface, drawn first in its stack, from the same nested shapes: light on the lower lip, the shaded wall, the floor.
 fn well(mut v: ui.View<Msg>, radius: f32) {
     let lip = v.style(ui.Style { radius, gradient: .Some(ui.Gradient { from: lighten(0.0), to: lighten(0.10), vertical: true }) })

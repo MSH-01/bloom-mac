@@ -61,11 +61,53 @@ fn Lab.set_level(mut l: Lab, to: f64) {
     l.aim(x, y)
 }
 
-/// Points on screen for each pixel of the picture on show. Zoomed pictures at once follow the level, before the sharp one arrives.
+/// Points on screen for each pixel of the whole picture, when all of it is in view.
 pub fn Lab.print_scale(l: Lab, width: f32, height: f32) -> f32 {
-    if l.zoom && l.main_level > 0.0 { return (l.level / std.f64.min(l.main_level, 1.0)).to_f32() / l.scale }
-    let margin: f32 = if l.zoom { 0.0 } else if l.full { 20.0 } else { 28.0 }
-    std.num.min((width - margin) / l.main.w.to_f64().to_f32(), (height - margin) / l.main.h.to_f64().to_f32())
+    let margin: f32 = if l.full { 20.0 } else { 28.0 }
+    let t = l.whole_tile()
+    std.num.min((width - margin) / t.w.to_f64().to_f32(), (height - margin) / t.h.to_f64().to_f32())
+}
+
+/// Where a crop this long starts in the room for it. As aim does: the view stops at the edges, and a smaller photo sits in the middle.
+fn starts(middle: f64, size: f64, room: f64) -> f64 {
+    let half = std.f64.min(room / size, 1.0) / 2.0
+    std.f64.round(room / 2.0 - std.f64.clamp(middle, half, 1.0 - half) * size)
+}
+
+/// Where the whole crop lies while zoomed, from the viewer's corner, on whole screen pixels. Most of it may be out of sight.
+pub fn Lab.crop_rect(l: Lab, width: f32, height: f32) -> ui.Rect {
+    let (cw, ch) = l.crop_size()
+    let s = l.scale.to_f64()
+    let w = cw * l.level
+    let h = ch * l.level
+    ui.Rect { x: (starts(l.cx, w, width.to_f64() * s) / s).to_f32(), y: (starts(l.cy, h, height.to_f64() * s) / s).to_f32(), w: (w / s).to_f32(), h: (h / s).to_f32() }
+}
+
+/// Where the sharp part goes. It keeps its place on the photo while the view moves on.
+pub fn Lab.sharp_rect(l: Lab, width: f32, height: f32) -> ui.Rect {
+    let r = l.crop_rect(width, height)
+    let s = l.scale.to_f64()
+    let k = l.level / std.f64.min(l.main_level, 1.0) / s
+    ui.Rect { x: r.x + (std.f64.round(l.main_at.x * l.level) / s).to_f32(), y: r.y + (std.f64.round(l.main_at.y * l.level) / s).to_f32(), w: (l.main.w.to_f64() * k).to_f32(), h: (l.main.h.to_f64() * k).to_f32() }
+}
+
+/// The part of the crop a close-up of this size will show, as lab_render works it out.
+pub fn Lab.window_at(l: Lab, w: f64, h: f64, size: u64) -> Patch {
+    let (cw, ch) = l.crop_size()
+    let part: f64 = if size > 50 { 1.0 } else if size > 25 { 2.0 } else { 4.0 }
+    let pw = std.f64.min(w, cw)
+    let ph = std.f64.min(h, ch)
+    Patch { x: std.f64.floor(view_start(l.cx, pw, cw) / part) * part, y: std.f64.floor(view_start(l.cy, ph, ch) / part) * part, w: pw, h: ph }
+}
+
+/// The picture of the whole photo: the main one, or the one kept beneath it while zoomed.
+pub fn Lab.whole_tile(l: Lab) -> Tile { if l.main_level > 0.0 && l.base.path == l.shown && !l.base.tile.image.is_none() { l.base.tile } else { l.main } }
+
+/// False when the crop has changed shape since the picture beneath was made.
+fn Lab.base_fits(l: Lab) -> bool {
+    if l.base.path != l.shown || l.base.tile.image.is_none() { return false }
+    let (cw, ch) = l.crop_size()
+    std.f64.abs(l.base.tile.w.to_f64() / l.base.tile.h.to_f64() / (cw / ch) - 1.0) < 0.02
 }
 
 /// Size of the map itself, inside its box.
@@ -128,6 +170,28 @@ fn Lab.drop_map(mut l: Lab) {
     if l.map.tile.state == .Loading { l.dropped.push(l.map.tile.req) }
     if !l.map.tile.image.is_none() { l.stale.push(l.map.tile.image) }
     l.map = Print { path: "", tile: Tile.empty(), edge: 0, look: Look {} }
+}
+
+fn Lab.drop_base(mut l: Lab) {
+    if l.base.tile.state == .Loading { l.dropped.push(l.base.tile.req) }
+    if !l.base.tile.image.is_none() { l.stale.push(l.base.tile.image) }
+    l.base = Print { path: "", tile: Tile.empty(), edge: 0, look: Look {} }
+}
+
+fn Lab.base_due(l: Lab) -> bool { l.zoom && !l.base.path.is_empty() && !l.main_busy && !l.main_dirty && l.base.tile.state != .Loading && l.focus < l.photos.len() && l.base.path == l.photos[l.focus].path && l.base.look != l.nav_look() }
+pub fn Lab.base_busy(l: Lab) -> bool { l.base.tile.state == .Loading || l.base_due() }
+
+/// Lets go of the picture beneath once nothing needs it, and redoes it when the look has changed.
+fn Lab.pump_base(mut l: Lab, mut sh: ui.Window, mut pixels: Vec<u8>) -> bool needs { Dark, ui.WindowHost } {
+    // Zooming in should not have to wait for the photo to be read at full size.
+    if !l.main_busy && !l.grid && l.filter != PROJECTS && l.focus < l.photos.len() && l.main.state == .Ready && l.shown == l.photos[l.focus].path && l.readied != l.shown { l.readied = l.shown.clone(); Dark.ready(l.readied) }
+    if !l.base.path.is_empty() && (l.main_level == 0.0 || l.base.path != l.shown) { l.drop_base(); return true }
+    let changed = l.base.tile.state == .Loading && collect_tile(mut l.base.tile, mut sh, mut pixels)
+    if !l.base_due() { return changed }
+    l.base.look = l.nav_look()
+    l.base.tile.req = Dark.render(1, l.base.path, l.recipe(l.photos[l.focus], l.base.look.film), geometry(l.base.look, 0.0, 0, 0, 0, false, false), l.edge.to_u32(), 0u32, 0u32, 0.5f32, 0.5f32)
+    l.base.tile.state = .Loading
+    changed
 }
 
 pub fn Lab.pump_map(mut l: Lab, mut sh: ui.Window, mut pixels: Vec<u8>) -> bool needs { Dark, ui.WindowHost } {
