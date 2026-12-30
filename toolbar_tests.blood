@@ -46,3 +46,20 @@ test "with no bar below, questions and progress float over the picture" {
         }
     }
 }
+
+test "the pictures on the joined strip are in the middle of their keys" {
+    provide { std.sys.Host, Dark } {
+        let d = desk()?
+        let sh = ui.FakeShell {}
+        let w = ui.Scene.open<Msg>(4096, 1360.0, 700.0)
+        w.step_with(d, mut sh, ui.OutlineText {}, show)
+        for n in ["Compare", "Crop", "Original", "Loupe", "Zoom"] {
+            let id = ui.key("root").child("toolbar").child("right").child("tools").child("r").child(n)
+            let r = spot(w, id)
+            let s = spot(w, id.child("c").child("s").child("o").child("s"))
+            let from = r.x + (if n != "Compare" { 2.0 } else { 0.0 })
+            assert std.f32.abs(s.x + s.w / 2.0 - (from + right_edge(r)) / 2.0) < 0.3
+            assert std.f32.abs(s.y + s.h / 2.0 - (r.y + r.h / 2.0)) < 0.3
+        }
+    }
+}

@@ -63,8 +63,9 @@ fn carved(mut v: ui.View<Msg>, key: str, text: str, w: ui.Sizing, size: f32, fac
 }
 fn carved_symbol(mut v: ui.View<Msg>, key: str, symbol: str, box: f32, size: f32, ink: u32) {
     v.stack(key, ui.Box { w: .Fixed(box), h: .Fixed(box) }) { mut v =>
-        v.system_symbol("u", symbol, box, size, 1u8, .Color { color: shade(0.6) })
-        v.col("o", ui.Box { w: .Fixed(box), h: .Fixed(box + 1.0), pad: ui.Insets { top: 1.0 } }) { mut v => v.system_symbol("s", symbol, box, size, 1u8, .Color { color: rgb(ink) }) }
+        // The picture is in the exact middle, and its shadow one point above.
+        v.col("under", ui.Box { h: .Fill, pad: ui.Insets { left: 1.0 } }) { mut v => v.system_symbol("u", symbol, box - 2.0, size, 1u8, .Color { color: shade(0.6) }) }
+        v.col("o", ui.Box { h: .Fill, pad: ui.Insets { left: 1.0, top: 1.0 } }) { mut v => v.system_symbol("s", symbol, box - 2.0, size, 1u8, .Color { color: rgb(ink) }) }
     }
 }
 

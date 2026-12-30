@@ -96,8 +96,9 @@ fn strip(mut v: ui.View<Msg>, name: str, keys: Vec<Key>) {
                 let pressed = v.style(ui.Style { gradient: ramp(0x1f1f1f, 0x323232), radii: .Some(ui.CornerRadii { tl: a, bl: a, tr: b, br: b }) })
                 v.stack(k.label, ui.Box { w: .Fixed(CELL_W), h: .Fill }) { mut v =>
                     if k.on { v.rect("in", ui.Box { h: .Fill, style: pressed }) }
-                    v.col("c", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => carved_symbol(mut v, "s", k.symbol, 20.0, 13.5, if k.off { 0x808080 } else if k.on { WHITE } else { 0xededed }) }
-                    if i > 0 && !k.on && !keys[i - 1].on { v.row("cut", ui.Box { h: .Fill }) { mut v => v.rect("d", ui.Box { w: .Fixed(1.0), h: .Fill, style: groove }); v.rect("l", ui.Box { w: .Fixed(1.0), h: .Fill, style: ridge }) } }
+                    // The line between two keys belongs to neither, so the picture is centred in what is left.
+                    v.col("c", ui.Box { h: .Fill, align: .Center, justify: .Center, pad: ui.Insets { left: if i > 0 { 2.0 } else { 0.0 } } }) { mut v => carved_symbol(mut v, "s", k.symbol, 20.0, 13.5, if k.off { 0x808080 } else if k.on { WHITE } else { 0xededed }) }
+                    if i > 0 { v.row("cut", ui.Box { h: .Fill }) { mut v => v.rect("d", ui.Box { w: .Fixed(1.0), h: .Fill, style: groove }); if !k.on { v.rect("l", ui.Box { w: .Fixed(1.0), h: .Fill, style: ridge }) } } }
                     hit(mut v, k.label, 0.0, k.off, k.m)
                     if k.on { v.describe(ui.SELECTABLE | ui.SELECTED, "") }
                     tip(mut v, k.label, k.key, CELL_W, 25.0)
