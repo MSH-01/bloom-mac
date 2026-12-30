@@ -17,7 +17,11 @@ fn type_text(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut pixels: Vec
 fn Lab.line_y(l: Lab, r: u64) -> f32 { TOOLBAR_H + TABS_H + (r - l.side_first).to_f64().to_f32() * ROW_H + ROW_H / 2.0 }
 
 /// The middle of a filmstrip photo, counted from the first on show.
-fn Lab.strip_point(l: Lab, n: u64) -> (f32, f32) { (l.viewer_x() + 12.0 + l.cell() * n.to_f64().to_f32() + l.strip_w / 2.0, l.win_h - l.strip_h() + 11.0 + l.thumb_h() / 2.0) }
+fn Lab.strip_point(l: Lab, n: u64) -> (f32, f32) {
+    let x = l.viewer_x() + 12.0
+    for i in l.first..l.first + n { x += l.thumb_cell(i) }
+    (x + l.thumb_size(l.first + n).0 / 2.0, l.win_h - l.strip_h() + 11.0 + l.thumb_h() / 2.0)
+}
 
 fn wrong(ok: bool, what: str) needs { Cam } { if !ok { Cam.log("failed: $what") } }
 

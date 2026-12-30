@@ -210,6 +210,7 @@ pub struct Lab {
     skimming: bool = false
     left: u64 = 1 // the panel's tab: 0 library, 1 films, 2 adjustments, 3 details
     captions: bool = true // words under the picture, and marks on small ones
+    tall: bool = false // some photo in the library is upright, so the filmstrip has the height for it
     strip_w: f32 = 88.0 // small pictures in the filmstrip, and in the grid
     grid_w: f32 = 170.0
     panels: bool = true
@@ -502,7 +503,7 @@ pub fn Lab.busy(l: Lab) -> bool {
 
 fn Lab.on_strip(l: Lab, i: u64) -> bool {
     if l.grid { return i / GRID_PAGE == l.grid_page }
-    i >= l.first && i < l.first + l.fit() + 4
+    i >= l.first && i < l.first + 200 && i < l.first + l.fit() + 4 // the first two are quick, for long rolls
 }
 
 /// Small pictures still to come, counting only those on screen.
@@ -709,10 +710,52 @@ fn Lab.viewer_in(l: Lab, w: f32, h: f32) -> (f32, f32) {
 fn Lab.viewer_x(l: Lab) -> f32 { if l.exporting || (l.panels && !l.full) { PANEL_W + 1.0 } else { 0.0 } }
 
 /// Height of a small picture in the filmstrip, the strip with the line above it, and a tile with its gap.
-fn Lab.thumb_h(l: Lab) -> f32 { std.f32.round(l.strip_w * 0.67) }
+fn Lab.thumb_h(l: Lab) -> f32 { if l.tall { l.strip_w } else { std.f32.round(l.strip_w * 0.67) } }
 fn Lab.strip_h(l: Lab) -> f32 { l.thumb_h() + 37.0 }
+
+/// Width over height of a photo in the browser. While one is being cropped its small picture stays as it was.
+pub fn Lab.shape_of(l: Lab, i: u64) -> f32 {
+    let p = l.photos[i]
+    if l.cropping && i == l.focus && p.tile.state == .Ready { return p.tile.w.to_f64().to_f32() / p.tile.h.to_f64().to_f32() }
+    let own = 1.5
+    if l.facts.get_view(p.path) is .Some(d) { if d.w > 0 && d.h > 0 { own = d.w.to_f64() / d.h.to_f64() } }
+    let f = p.look.frame()
+    std.f64.clamp(own * f.w / std.f64.max(f.h, 0.01), 0.1, 10.0).to_f32()
+}
+
+/// A photo's size in the browser: the long side is the same for every photo, upright or not, unless there is less height.
+pub fn small_size(shape: f32, long: f32, high: f32) -> (f32, f32) {
+    let w = std.num.min(std.num.min(long, long * shape), high * shape)
+    (std.num.max(std.f32.round(w), 8.0f32), std.num.max(std.f32.round(w / shape), 8.0f32))
+}
+fn Lab.thumb_size(l: Lab, i: u64) -> (f32, f32) { small_size(l.shape_of(i), l.strip_w, l.thumb_h()) }
+/// Width of a photo in the filmstrip with its margins, and of a full-width one.
+fn Lab.thumb_cell(l: Lab, i: u64) -> f32 { l.thumb_size(i).0 + 12.0 }
 fn Lab.cell(l: Lab) -> f32 { l.strip_w + 12.0 }
-fn Lab.strip_fit(l: Lab, w: f32) -> u64 { std.num.max(((w - l.viewer_x() - 24.0) / l.cell()).to_f64().to_u64(), 1) }
+
+/// How many whole photos the filmstrip shows from this one on.
+fn Lab.strip_fit(l: Lab, from: u64, w: f32) -> u64 {
+    let room = w - l.viewer_x() - 24.0
+    let i = from
+    while i < l.photos.len() {
+        room -= l.thumb_cell(i)
+        if room < 0.0 { break }
+        i += 1
+    }
+    std.num.max(i - std.num.min(from, i), 1)
+}
+
+/// Where the filmstrip has to start at the earliest to show all of this photo.
+fn Lab.strip_back(l: Lab, at: u64) -> u64 {
+    let room = l.win_w - l.viewer_x() - 24.0 - l.thumb_cell(at)
+    let i = at
+    while i > 0 {
+        room -= l.thumb_cell(i - 1)
+        if room < 0.0 { break }
+        i -= 1
+    }
+    i
+}
 
 /// Words under the picture, unless something needs the room.
 fn Lab.caption_h(l: Lab) -> f32 { if l.captions && !l.zoom && !l.cropping && !l.full { CAPTION_H } else { 0.0 } }
@@ -725,14 +768,12 @@ fn Lab.wanted_edge(l: Lab) -> u64 {
 }
 
 /// How many filmstrip photos fit across the window.
-fn Lab.fit(l: Lab) -> u64 { l.strip_fit(l.win_w) }
+fn Lab.fit(l: Lab) -> u64 { l.strip_fit(l.first, l.win_w) }
 
 fn Lab.show_focus(mut l: Lab) {
-    let fit = l.fit()
-    if l.focus < l.first { l.first = l.focus }
-    if l.focus >= l.first + fit { l.first = l.focus + 1 - fit }
-    let last = if l.photos.len() > fit { l.photos.len() - fit } else { 0 }
-    if l.first > last { l.first = last }
+    if l.focus < l.photos.len() {
+        l.first = std.num.min(std.num.max(std.num.min(l.first, l.focus), l.strip_back(l.focus)), l.strip_back(l.photos.len() - 1))
+    } else { l.first = 0 }
     l.grid_page = l.focus / GRID_PAGE
 }
 
@@ -872,8 +913,7 @@ pub fn Lab.on(mut l: Lab, m: LabMsg) needs { Dark, std.sys.Fs } {
             let cells = l.scroll / l.cell()
             let n = std.f32.abs(cells).to_f64().to_u64()
             if n == 0 { return }
-            let fit = l.fit()
-            let last = if l.photos.len() > fit { l.photos.len() - fit } else { 0 }
+            let last = if l.photos.is_empty() { 0 } else { l.strip_back(l.photos.len() - 1) }
             l.over = NOWHERE
             l.first = if cells > 0.0 { std.num.min(l.first + n, last) } else if l.first > n { l.first - n } else { 0 }
             l.scroll = 0.0
@@ -1232,13 +1272,14 @@ pub fn Lab.pump(mut l: Lab, mut sh: ui.Window, mut pixels: Vec<u8>) -> bool need
             if !l.on_strip(i) { break }
             if flying >= 3 { break }
             if l.photos[i].tile.state != .Stale { continue }
-            l.photos[i].tile.req = Dark.render(1, l.photos[i].path, l.recipe(l.photos[i], l.photos[i].look.film), geometry(l.photos[i].look, 1.5, 0, 0, 0, false, false), 520u32, 0u32, 0u32, 0.5f32, 0.5f32)
+            l.photos[i].tile.req = Dark.render(1, l.photos[i].path, l.recipe(l.photos[i], l.photos[i].look.film), geometry(l.photos[i].look, 0.0, 0, 0, 0, false, false), 520u32, 0u32, 0u32, 0.5f32, 0.5f32)
             l.photos[i].tile.state = .Loading
             flying += 1
         }
         // Keep video memory for what is on screen.
+        let near = l.first + l.fit() + 20
         for i in 0..l.photos.len() {
-            if l.on_strip(i) || (!l.grid && i + 20 >= l.first && i < l.first + l.fit() + 20) { continue }
+            if l.on_strip(i) || (!l.grid && i + 20 >= l.first && i < near) { continue }
             if l.photos[i].tile.state == .Ready { l.stale.push(l.photos[i].tile.image); l.photos[i].tile = Tile.empty() }
         }
     }
@@ -1779,22 +1820,24 @@ fn draw_export(l: Lab, mut v: ui.View<Msg>) {
 
 fn draw_filmstrip(l: Lab, mut v: ui.View<Msg>) {
     let bg = v.style(ui.Style { gradient: ramp(0x171717, 0x262626), clip_children: true })
-    let w = l.strip_w
-    let h = l.thumb_h()
+    let high = l.thumb_h()
     // A few extra tiles wait beyond the edge, ready for the window to grow.
-    let last = std.num.min(l.first + l.strip_fit(v.vp().w) + 4, l.photos.len())
+    let last = std.num.min(l.first + l.strip_fit(l.first, v.vp().w) + 4, l.photos.len())
     v.row("strip", ui.Box { h: .Fixed(l.strip_h() - 1.0), pad: ui.Insets.xy(6.0, 4.0), style: bg }) { mut v =>
         for i in l.first..last {
             let p = l.photos[i]
             let on = i == l.focus
             let name = v.style(ui.Style { font: ui.Font.aligned(10.5, ui.FACE_REGULAR, .Center), color: .Some(rgb(if on { WHITE } else { SOFT })) })
             let band = l.pile_band(mut v, i)
-            v.col_ix(i, ui.Box { w: .Fixed(l.cell()), h: .Fill, gap: 3.0, pad: ui.Insets.xy(6.0, 6.0), style: band }) { mut v =>
+            let (w, h) = l.thumb_size(i)
+            v.col_ix(i, ui.Box { w: .Fixed(w + 12.0), h: .Fill, align: .Center, pad: ui.Insets.xy(0.0, 6.0), style: band }) { mut v =>
+                v.spacer("above", .Fixed(1.0), .Fixed((high - h) / 2.0))
                 v.stack("p", ui.Box { w: .Fixed(w), h: .Fixed(h) }) { mut v =>
                     framed(mut v, p.tile, w, h, if p.path == l.held { HELD } else if on { WHITE } else if p.marked { 0x8e8e8e } else { 0x202020 })
                     draw_marks(l, mut v, i, w, h)
                 }
-                v.text_box("n", if p.raw { "${p.name} RAW" } else { p.name }, .Fill, .Hug, name)
+                v.spacer("below", .Fixed(1.0), .Fixed((high - h) / 2.0 + 3.0))
+                v.text_box("n", if p.raw && w > 80.0 { "${p.name} RAW" } else { p.name }, .Fill, .Hug, name)
             }
             v.on_input(|move e| match e.kind {
                 .Wheel { dx, dy, .. } if !l.loupe.open => .Send(lab_msg(LabMsg.Scroll { by: if std.f32.abs(dx) > std.f32.abs(dy) { dx } else { dy } }))
@@ -1809,6 +1852,47 @@ fn draw_filmstrip(l: Lab, mut v: ui.View<Msg>) {
     })
 }
 
+/// The photos of a page in rows, each photo as wide as its shape makes it: the first of a row, and the one after its last.
+pub fn Lab.grid_rows(l: Lab, first: u64, last: u64, long: f32, room: f32, gap: f32) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    let from = first
+    let x: f32 = 0.0
+    for i in first..last {
+        let w = small_size(l.shape_of(i), long, long).0 + gap
+        if i > from && x + w > room + 2.0 { out.push((from, i)); from = i; x = 0.0 }
+        x += w
+    }
+    if from < last { out.push((from, last)) }
+    out
+}
+
+/// How far the arrow up or down goes: to the photo in the next row nearest above or below this one.
+pub fn Lab.grid_step(l: Lab, rows: Vec<(u64, u64)>, long: f32, gap: f32, down: bool) -> i64 {
+    let r = (rows.find_index { q => l.focus >= q.0 && l.focus < q.1 }) ?? return 0
+    if (down && r + 1 == rows.len()) || (!down && r == 0) { return 0 }
+    let middle: f32 = 0.0
+    for i in rows[r].0..l.focus + 1 { let w = small_size(l.shape_of(i), long, long).0 + gap; middle += if i == l.focus { w / 2.0 } else { w } }
+    let (from, to) = rows[if down { r + 1 } else { r - 1 }]
+    let best = from
+    let off: f32 = 1000000.0
+    let x: f32 = 0.0
+    for i in from..to {
+        let w = small_size(l.shape_of(i), long, long).0 + gap
+        let d = std.f32.abs(x + w / 2.0 - middle)
+        if d < off { off = d; best = i }
+        x += w
+    }
+    best.to_i64() - l.focus.to_i64()
+}
+
+/// The height a photo's place takes in its row. A stack's photos share theirs, so the band behind them is one piece.
+fn Lab.pile_high(l: Lab, i: u64, from: u64, to: u64, long: f32) -> f32 {
+    let high = small_size(l.shape_of(i), long, long).1
+    if l.photos[i].pile == 0 { return high }
+    for k in from..to { if l.photos[k].pile == l.photos[i].pile { high = std.num.max(high, small_size(l.shape_of(k), long, long).1) } }
+    high
+}
+
 /// The whole roll at once, for choosing. Double-click opens a photo.
 fn draw_grid(l: Lab, mut v: ui.View<Msg>) {
     let bg = fill(mut v, VIEWER)
@@ -1817,34 +1901,37 @@ fn draw_grid(l: Lab, mut v: ui.View<Msg>) {
     // Tiles touch, each with its own margin, so the band behind a stack runs unbroken.
     let gap: f32 = 14.0
     let cols = std.num.max(((room + 0.5) / (l.grid_w + gap)).to_f64().to_u64(), 1)
-    let w = room / cols.to_f64().to_f32() - gap
-    let h = w * 2.0 / 3.0
+    let long = room / cols.to_f64().to_f32() - gap
     let first = l.grid_page * GRID_PAGE
     let last = std.num.min(first + GRID_PAGE, l.photos.len())
-    v.key(.Up, ui.Mods {}, lab_msg(LabMsg.Step { by: -(cols.to_i64()) }))
-    v.key(.Down, ui.Mods {}, lab_msg(LabMsg.Step { by: cols.to_i64() }))
+    let rows = l.grid_rows(first, last, long, room, gap)
+    v.key(.Up, ui.Mods {}, lab_msg(LabMsg.Step { by: l.grid_step(rows, long, gap, false) }))
+    v.key(.Down, ui.Mods {}, lab_msg(LabMsg.Step { by: l.grid_step(rows, long, gap, true) }))
     v.key(.Enter, ui.Mods {}, lab_msg(LabMsg.Open { at: l.focus }))
     v.scroll("grid", ui.Box { h: .Fill, pad: ui.Insets.xy(20.0, 18.0), style: bg }) { mut v =>
-        v.col("rows", ui.Box {}) { mut v =>
-            for r in 0..(last - first + cols - 1) / cols {
-                v.row_ix(r, ui.Box {}) { mut v =>
-                    for i in first + r * cols..std.num.min(first + (r + 1) * cols, last) {
+        v.col("rows", ui.Box { gap: 6.0 }) { mut v =>
+            for r in 0..rows.len() {
+                let (from, to) = rows[r]
+                v.row_ix(r, ui.Box { align: .Center }) { mut v =>
+                    for i in from..to {
+                        let (w, h) = small_size(l.shape_of(i), long, long)
+                        let spare = (l.pile_high(i, from, to, long) - h) / 2.0
                         let p = l.photos[i]
                         let on = i == l.focus
                         let name = text_style(mut v, 11.0, ui.FACE_REGULAR, if p.marked { WHITE } else { SOFT })
                         let film = text_style(mut v, 11.0, ui.FACE_REGULAR, AMBER)
                         let band = l.pile_band(mut v, i)
-                        v.col_ix(i, ui.Box { w: .Fixed(w + gap), gap: 5.0, pad: ui.Insets.xy(7.0, 7.0), style: band }) { mut v =>
+                        v.col_ix(i, ui.Box { w: .Fixed(w + gap), gap: 5.0, pad: ui.Insets.xy(7.0, 7.0 + spare), style: band }) { mut v =>
                             v.stack("p", ui.Box { w: .Fixed(w), h: .Fixed(h) }) { mut v =>
                                 framed(mut v, p.tile, w, h, if on { WHITE } else if p.marked { 0x9a9a9a } else { 0x262626 })
                                 draw_marks(l, mut v, i, w, h)
                             }
                             v.row("cap", ui.Box { justify: .SpaceBetween, pad: ui.Insets.xy(2.0, 0.0) }) { mut v =>
-                                v.text_box("n", if p.raw { "${p.name} RAW" } else { p.name }, .Hug, .Hug, name)
+                                v.text_box("n", if p.raw && w > 90.0 { "${p.name} RAW" } else { p.name }, .Hug, .Hug, name)
                                 if l.pack.film(p.look.film) is .Some(ix) { if w > 180.0 { v.text_box("f", l.pack.films[ix].name, .Hug, .Hug, film) } }
                             }
                         }
-                        v.on_input(|move e| l.photo_hears(e, i, true, .Grid { at: i, fx: (e.x - 7.0) / w, fy: (e.y - 7.0) / h }))
+                        v.on_input(|move e| l.photo_hears(e, i, true, .Grid { at: i, fx: (e.x - 7.0) / w, fy: (e.y - 7.0 - spare) / h }))
                     }
                 }
             }

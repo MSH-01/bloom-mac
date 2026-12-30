@@ -1,0 +1,104 @@
+namespace gr_transfer
+
+/// Twelve photos, every third one upright, the first three of them a stack.
+priv fn mixed() -> Lab {
+    let l = Lab.new("/none", "/none", "/none")
+    l.ready = true
+    l.win_w = 1360.0
+    l.win_h = 880.0
+    for i in 0..12u64 {
+        let path = "/P$i.JPG"
+        l.files.push(path.clone())
+        l.facts.insert(path.clone(), if i % 3 == 1 { Facts { w: 4000, h: 6000, when: 1000 - i.to_i64() } } else { Facts { w: 6000, h: 4000, when: 1000 - i.to_i64() } })
+    }
+    l.relist()
+    for i in 0..3u64 { l.photos[i].pile = 7; l.photos[i].pile_open = true }
+    l.photos[0].pile_n = 3
+    l.photos[2].pile_end = true
+    l
+}
+fn even(a: f32, b: f32) -> bool { std.f32.abs(a - b) < 0.6 }
+
+test "upright and wide photos have the same long side, and the strip only makes room for both when both are there" {
+    let l = mixed()
+    assert l.tall && l.thumb_h() == l.strip_w
+    let up = l.photos.find_index { p => p.path == "/P1.JPG" } ?? 99
+    let wide = l.photos.find_index { p => p.path == "/P0.JPG" } ?? 99
+    assert even(l.thumb_size(up).1, l.thumb_size(wide).0) && even(l.thumb_size(up).0, l.thumb_size(wide).1)
+    for i in 0..12u64 { l.facts.insert("/P$i.JPG", Facts { w: 6000, h: 4000 }) }
+    l.relist()
+    assert !l.tall && l.thumb_h() < l.strip_w * 0.7
+    // One cropped upright there still shows all of itself.
+    l.photos[0].look.set_frame(Frame { x: 0.3, y: 0.0, w: 0.3, h: 1.0 })
+    let (w, h) = l.thumb_size(0)
+    assert h <= l.thumb_h() + 0.5 && std.f32.abs(w / h - 0.45) < 0.02
+}
+
+test "grid rows hold every photo once, fit the room, and the arrows go to the photo above or below" {
+    let l = mixed()
+    for (room, long) in [(400.0f32, 170.0f32), (900.0, 170.0), (1400.0, 110.0), (180.0, 170.0)] {
+        let rows = l.grid_rows(0, 12, long, room, 14.0)
+        let next: u64 = 0
+        for (from, to) in rows {
+            assert from == next && to > from
+            next = to
+            let x: f32 = 0.0
+            for i in from..to { x += small_size(l.shape_of(i), long, long).0 + 14.0 }
+            assert x <= room + 5.0
+        }
+        assert next == 12
+        for i in 0..12u64 {
+            l.focus = i
+            let r = rows.find_index { q => i >= q.0 && i < q.1 } ?? 99
+            let to = (i.to_i64() + l.grid_step(rows, long, 14.0, true)).to_u64()
+            let there = rows.find_index { q => to >= q.0 && to < q.1 } ?? 99
+            assert there == std.num.min(r + 1, rows.len() - 1)
+            let back = (i.to_i64() + l.grid_step(rows, long, 14.0, false)).to_u64()
+            assert (rows.find_index { q => back >= q.0 && back < q.1 } ?? 99) == (if r == 0 { 0 } else { r - 1 })
+        }
+    }
+}
+
+test "the filmstrip always shows the whole of the current photo, whatever the shapes before it" {
+    let l = mixed()
+    for w in [1040.0f32, 1360.0, 1500.0] {
+        l.win_w = w
+        for at in [0u64, 5, 11, 7, 3, 10, 0, 11] {
+            l.focus = at
+            l.show_focus()
+            assert l.first <= at && at < l.first + l.fit()
+        }
+        // At the end there is no empty space that an earlier photo could fill.
+        assert l.first == l.strip_back(11)
+    }
+}
+
+test "both browsers draw each photo in its own shape, centred in its row, where the loupe looks for it" {
+    provide { std.sys.Host, Dark } {
+        for grid in [false, true] {
+            let d = desk()?
+            let l = mixed()
+            l.pack = d.lab.pack.clone()
+            for _ in 0..l.pack.films.len() { l.films.push(Tile.empty()) }
+            l.grid = grid
+            l.loupe.open = true
+            d.lab = move l
+            let sh = ui.FakeShell {}
+            let w = ui.Scene.open<Msg>(8192, 1360.0, 880.0)
+            w.step_with(d, mut sh, ui.OutlineText {}, show)
+            let main = ui.key("root").child("lab").child("main")
+            let middle: f32 = -1.0
+            for i in 0..3u64 {
+                let place = if grid { main.child("grid").child("rows").index(0).index(i) } else { main.child("strip").index(i) }
+                let p = spot(w, place.child("p"))
+                assert std.f32.abs(p.w / p.h - d.lab.shape_of(i)) < 0.03
+                if middle > 0.0 { assert even(p.y + p.h / 2.0, middle) }
+                middle = p.y + p.h / 2.0
+                d.asked.clear()
+                w.input_with(mut d, .Move { x: p.x + p.w * 0.25, y: p.y + p.h * 0.75 }, show, hear)
+                for m in d.asked { if m is .Lab { m: .Loupe { m: x } } { d.lab.loupe_on(x, 0) } }
+                if d.lab.loupe_spot() is .Some(s) { assert s.at == i && std.f64.abs(s.x - 0.25) < 0.02 && std.f64.abs(s.y - 0.75) < 0.02 } else { assert false }
+            }
+        }
+    }
+}

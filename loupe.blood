@@ -121,13 +121,6 @@ pub fn neck_curve(reach: f64, outer: f64) -> f64 {
     f
 }
 
-/// A place on a 3:2 thumbnail as a place on the whole crop; thumbnails trim the rest around the anchor.
-pub fn thumb_patch(cw: f64, ch: f64, ax: f64, ay: f64) -> Patch {
-    let w = std.f64.min(cw, ch * 1.5)
-    let h = w / 1.5
-    Patch { x: (cw - w) * ax, y: (ch - h) * ay, w, h }
-}
-
 /// The first pixel of a view `size` wide centred on `centre`, as lab_render works it out.
 pub fn view_start(centre: f64, size: f64, whole: f64) -> f64 { std.f64.floor(std.f64.min(std.f64.max(centre * whole - size / 2.0, 0.0), whole - size)) }
 
@@ -161,13 +154,7 @@ fn unit(x: f64) -> bool { x >= 0.0 && x <= 1.0 }
 
 fn Lab.thumb_spot(l: Lab, at: u64, fx: f64, fy: f64) -> Option<LoupeSpot> {
     if at >= l.photos.len() || !unit(fx) || !unit(fy) { return .None }
-    let k = l.photos[at].look
-    // Only the proportions matter here, and the glass learns a photo's real size as it arrives.
-    let (pw, ph) = if l.loupe.path == l.photos[at].path { (l.loupe.photo_w, l.loupe.photo_h) } else { (3.0f64, 2.0f64) }
-    let cw = pw * k.crop_w
-    let ch = ph * k.crop_h
-    let t = thumb_patch(cw, ch, k.ax, k.ay)
-    .Some(LoupeSpot { at, x: (t.x + fx * t.w) / cw, y: (t.y + fy * t.h) / ch })
+    .Some(LoupeSpot { at, x: fx, y: fy })
 }
 
 /// The photo under the ring, and where. Nothing in the gaps between photos.
@@ -180,8 +167,14 @@ pub fn Lab.loupe_spot(l: Lab) -> Option<LoupeSpot> {
             if l.grid || l.full || l.bare { return .None }
             let along = p.x - l.viewer_x().to_f64() - 12.0
             if along < 0.0 { return .None }
-            let cell = std.f64.floor(along / l.cell().to_f64())
-            l.thumb_spot(l.first + cell.to_u64(), (along - cell * l.cell().to_f64()) / l.strip_w.to_f64(), (p.y - (l.win_h - l.strip_h() + 1.0 + 10.0).to_f64()) / l.thumb_h().to_f64())
+            let top = (l.win_h - l.strip_h() + 1.0 + 10.0).to_f64()
+            let x: f64 = 0.0
+            for i in l.first..l.photos.len() {
+                let (w, h) = l.thumb_size(i)
+                if along < x + l.thumb_cell(i).to_f64() { return l.thumb_spot(i, (along - x) / w.to_f64(), (p.y - top - ((l.thumb_h() - h) / 2.0).to_f64()) / h.to_f64()) }
+                x += l.thumb_cell(i).to_f64()
+            }
+            .None
         }
         .View => {
             if l.several() {
@@ -369,7 +362,6 @@ pub fn Lab.loupe_got(mut l: Lab, w: u64, h: u64) {
 /// Finds the best picture already on screen for the photo under the glass.
 fn Lab.loupe_soft(mut l: Lab, at: u64) needs { Dark } {
     let (cw, ch) = l.loupe_crop(at)
-    let k = l.photos[at].look
     let was = l.loupe.base
     let had = l.loupe.base_req
     // While the viewer redraws, its last picture still beats a thumbnail.
@@ -379,7 +371,7 @@ fn Lab.loupe_soft(mut l: Lab, at: u64) needs { Dark } {
         l.loupe.base_req = l.main.req
         l.loupe.base_on = true
     } else if !(l.before && (at == l.focus || l.several())) && l.photos[at].tile.state == .Ready && Dark.loupe_base(l.photos[at].tile.req) == 1 {
-        l.loupe.base = thumb_patch(cw, ch, k.ax, k.ay)
+        l.loupe.base = Patch { w: cw, h: ch }
         l.loupe.base_req = l.photos[at].tile.req
         l.loupe.base_on = true
     }

@@ -209,7 +209,7 @@ pub fn Lab.place_name(l: Lab) -> str {
 struct SortKey { path: str, when: i64, stars: i64 }
 
 /// Brings the counts, the projects and the roll up to date after something in the library changed.
-fn Lab.relist(mut l: Lab) { l.recount(); l.redeck(); l.sift() }
+fn Lab.relist(mut l: Lab) { l.tall = l.files.any { f => l.aspect(f) < 1.2 }; l.recount(); l.redeck(); l.sift() }
 
 fn Lab.recount(mut l: Lab) {
     l.labels.clear() // the projects and albums each photo is in, for searching

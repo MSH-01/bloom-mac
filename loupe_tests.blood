@@ -131,15 +131,15 @@ test "cropped, straightened and portrait photos map to the right place" {
     l.loupe.photo_h = 4000.0
     let (cw, ch) = l.loupe_crop(0)
     assert close_to(cw, 6000.0 * k.crop_w, 0.5) && close_to(ch, 4000.0 * k.crop_h, 0.5)
-    // The thumbnail is a 3:2 cut of the crop, held to the bottom left by its anchor.
-    let t = thumb_patch(cw, ch, 0.0, 1.0)
-    assert close_to(t.w / t.h, 1.5, 0.0001) && t.x == 0.0 && close_to(t.y + t.h, ch, 0.0001)
+    // The small picture is the whole crop, as tall and wide as the crop makes it, in the middle of the strip's height.
+    let (tw, th) = l.thumb_size(0)
+    assert std.f32.abs(tw / th - (cw / ch).to_f32()) < 0.03
     l.loupe.seat = .Strip
     l.loupe.x = 12.0 + l.viewer_x().to_f64()
-    l.loupe.y = (l.win_h - l.strip_h() + 1.0 + 10.0 + l.thumb_h()).to_f64() - 0.001
+    l.loupe.y = (l.win_h - l.strip_h() + 1.0 + 10.0 + (l.thumb_h() + th) / 2.0).to_f64() - 0.001
     if l.loupe_spot() is .Some(s) { assert close_to(s.x, 0.0, 0.001) && close_to(s.y, 1.0, 0.001) } else { assert false }
-    l.loupe.y -= l.thumb_h().to_f64() - 0.01
-    if l.loupe_spot() is .Some(s) { assert close_to(s.y, t.y / ch, 0.001) } else { assert false }
+    l.loupe.y -= th.to_f64() - 0.01
+    if l.loupe_spot() is .Some(s) { assert close_to(s.y, 0.0, 0.001) } else { assert false }
     // The viewer shows the whole crop, so its corners are the crop's corners.
     l.shown = "/p/A.JPG"
     l.main = Tile { image: ui.ImageId { raw: 1 }, w: cw.to_u64(), h: ch.to_u64(), state: .Ready }

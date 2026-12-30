@@ -9,4 +9,8 @@ times = ["2026:12:20 10:00:%02d" % s for s in (0, 6, 14)] + ["2026:12:20 15:%02d
 for i, t in enumerate(times):
     data = open(sys.argv[1 + i % (len(sys.argv) - 1)], "rb").read()
     head = re.sub(rb"20\d\d:\d\d:\d\d \d\d:\d\d:\d\d", t.encode(), data[:200000])
+    if i in (1, 5, 8, 11): # some held upright: the camera only says so in its orientation tag
+        for tag, six in ((b"\x12\x01\x03\x00\x01\x00\x00\x00", b"\x06\x00"), (b"\x01\x12\x00\x03\x00\x00\x00\x01", b"\x00\x06")):
+            at = head.find(tag)
+            if at > 0: head = head[:at + 8] + six + head[at + 10:]; break
     open(f"{roll}/R{101 + i:07}.JPG", "wb").write(head + data[200000:])

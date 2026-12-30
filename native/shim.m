@@ -669,6 +669,7 @@ int32_t gr_http_state(uint32_t h) { return reqs[h % MAX_REQ].state; }
 uint64_t gr_http_got(uint32_t h) { return (uint64_t)reqs[h % MAX_REQ].got; }
 
 // Decodes an image upright and centre-crops it to w x h straight RGBA.
+// The whole photo upright, as large as fits in w x h. Answers its size there, width << 16 | height, or 0.
 int32_t gr_thumb(const uint8_t *p, size_t pn, uint8_t *out, size_t cap, uint32_t w, uint32_t h) {
     @autoreleasepool {
         if (cap < (size_t)w * h * 4) return 0;
@@ -681,14 +682,15 @@ int32_t gr_thumb(const uint8_t *p, size_t pn, uint8_t *out, size_t cap, uint32_t
         CGImageRef img = CGImageSourceCreateThumbnailAtIndex(src, 0, (__bridge CFDictionaryRef)o);
         CFRelease(src);
         if (!img) return 0;
+        double iw = CGImageGetWidth(img), ih = CGImageGetHeight(img), k = MIN(w / iw, h / ih);
+        w = MAX(1, (uint32_t)lround(iw * k)); h = MAX(1, (uint32_t)lround(ih * k));
         CGColorSpaceRef cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
         memset(out, 0, (size_t)w * h * 4);
         CGContextRef c = CGBitmapContextCreate(out, w, h, 8, w * 4, cs, (uint32_t)kCGImageAlphaPremultipliedLast);
-        double iw = CGImageGetWidth(img), ih = CGImageGetHeight(img), k = MAX(w / iw, h / ih);
         CGContextSetInterpolationQuality(c, kCGInterpolationHigh);
-        CGContextDrawImage(c, CGRectMake((w - iw * k) / 2, (h - ih * k) / 2, iw * k, ih * k), img);
+        CGContextDrawImage(c, CGRectMake(0, 0, w, h), img);
         CGContextRelease(c); CGColorSpaceRelease(cs); CGImageRelease(img);
-        return 1;
+        return (int32_t)(w << 16 | h);
     }
 }
 void gr_reveal(const uint8_t *p, size_t n) {

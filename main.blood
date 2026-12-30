@@ -35,8 +35,7 @@ extern service Cam {
 }
 
 const PAGE: u64 = 40
-const THUMB_W: u64 = 300
-const THUMB_H: u64 = 200
+const THUMB: u64 = 480 // the long side, in pixels
 const MAX_THUMBS: u64 = 2
 const MAX_COPIES: u64 = 2
 const MAX_TRIES: u64 = 3
@@ -53,7 +52,7 @@ pub enum Msg {
 @derive(Copy, Eq)
 pub enum ThumbState { Waiting, Loading, OnDisk, Shown, Failed }
 
-pub struct Thumb { path: str, state: ThumbState = .Waiting, req: u32 = 0, image: ui.ImageId }
+pub struct Thumb { path: str, state: ThumbState = .Waiting, req: u32 = 0, image: ui.ImageId, shape: f32 = 1.5 }
 
 @derive(Copy, Eq)
 pub enum JobState { Waiting, Running, Done, Failed }
@@ -492,17 +491,18 @@ fn draw_welcome(a: App, mut v: ui.View<Msg>) {
     }
 }
 
-fn draw_tile(a: App, mut v: ui.View<Msg>, i: u64, w: f32) {
+/// A photo on the camera, in a place as wide as every other so nothing moves sideways while the pictures arrive.
+fn draw_tile(a: App, mut v: ui.View<Msg>, i: u64, long: f32, high: f32) {
     let at = a.shot_at(a.page * PAGE + i)
     let s = a.shots[at]
-    let h = w * 2.0 / 3.0
     let t = a.thumbs[i]
+    let (w, h) = small_size(t.shape, long, long)
     let name = text_style(mut v, 11.0, ui.FACE_REGULAR, if s.selected { WHITE } else { SOFT })
     let kind = text_style(mut v, 11.0, ui.FACE_REGULAR, FAINT)
-    v.stack(s.base, ui.Box { w: .Fixed(w), h: .Fixed(h + 20.0) }) { mut v =>
-        v.col("c", ui.Box { gap: 5.0 }) { mut v =>
+    v.stack(s.base, ui.Box { w: .Fixed(long), h: .Fixed(high + 20.0) }) { mut v =>
+        v.col("c", ui.Box { h: .Fill, gap: 5.0, align: .Center, justify: .Center }) { mut v =>
             framed(mut v, Tile { image: if t.state == .Shown { t.image } else { ui.ImageId.none() } }, w, h, if s.selected { WHITE } else { 0x262626 })
-            v.row("cap", ui.Box { justify: .SpaceBetween, align: .Center, pad: ui.Insets.xy(2.0, 0.0) }) { mut v =>
+            v.row("cap", ui.Box { w: .Fixed(std.num.max(w, 110.0f32)), justify: .SpaceBetween, align: .Center, pad: ui.Insets.xy(2.0, 0.0) }) { mut v =>
                 v.text_box("name", s.base, .Hug, .Hug, name)
                 if s.saved { v.system_symbol("saved", "checkmark.circle.fill", 13.0, 11.0, 1u8, .Color { color: rgb(0x8fae8b) }) }
                 else { v.text_box("kind", s.kind_label(), .Hug, .Hug, kind) }
@@ -527,8 +527,11 @@ fn draw_library(a: App, mut v: ui.View<Msg>) {
         v.col("rows", ui.Box { gap: 14.0 }) { mut v =>
             if total == 0 { v.text("none", "No photos on this camera.", dim) }
             for r in 0..(a.thumbs.len() + cols - 1) / cols {
+                let to = std.num.min((r + 1) * cols, a.thumbs.len())
+                let high: f32 = 0.0
+                for i in r * cols..to { high = std.num.max(high, small_size(a.thumbs[i].shape, w, w).1) }
                 v.row_ix(r, ui.Box { gap }) { mut v =>
-                    for i in r * cols..std.num.min((r + 1) * cols, a.thumbs.len()) { draw_tile(a, mut v, i, w) }
+                    for i in r * cols..to { draw_tile(a, mut v, i, w, high) }
                 }
             }
         }
@@ -602,8 +605,11 @@ fn upload_thumbs(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut pixels:
         a.stale.clear()
         for i in 0..a.thumbs.len() {
             if a.thumbs[i].state != .OnDisk { continue }
-            let ok = Cam.thumb(a.thumbs[i].path, mut pixels, THUMB_W.to_u32(), THUMB_H.to_u32()) == 1
-            let image = if ok { sh.upload_image(pixels.view_of(), THUMB_W, THUMB_H) } else { ui.ImageId.none() }
+            let size = Cam.thumb(a.thumbs[i].path, mut pixels, THUMB.to_u32(), THUMB.to_u32()).to_i64().to_u64()
+            let w = size >> 16
+            let h = size & 0xffff
+            let image = if w > 0 && h > 0 { sh.upload_image(pixels.view_of()[0..w * h * 4], w, h) } else { ui.ImageId.none() }
+            if !image.is_none() { a.thumbs[i].shape = w.to_f64().to_f32() / h.to_f64().to_f32() }
             a.thumbs[i].image = image
             a.thumbs[i].state = if image.is_none() { .Failed } else { .Shown }
         }

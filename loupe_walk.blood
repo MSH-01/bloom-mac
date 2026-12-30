@@ -80,7 +80,6 @@ pub fn walk_loupe(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut pixels
     settle_loupe(mut r, mut a, mut pixels, "lab ready")
     let (w, h) = (a.lab.win_w, a.lab.win_h)
     let (first, strip) = a.lab.strip_point(0)
-    let cell = a.lab.cell()
     Cam.log("loupe: memory before opening ${Hand.mb()} MB")
     Hand.press("`", 50)
     settle_loupe(mut r, mut a, mut pixels, "opened with the key")
@@ -92,7 +91,7 @@ pub fn walk_loupe(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut pixels
     for i in 0..a.lab.photos.len() {
         if i > 5 { break }
         let raw = a.lab.photos[i].raw
-        Hand.mouse(0, first + cell * i.to_f64().to_f32(), strip)
+        Hand.mouse(0, a.lab.strip_point(i).0, strip)
         settle_loupe(mut r, mut a, mut pixels, "strip photo $i first time, raw $raw")
         if i < 3 { shoot(mut r, "03-strip-$i") }
     }
@@ -139,9 +138,9 @@ pub fn walk_loupe(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut pixels
     settle_loupe(mut r, mut a, mut pixels, "cropped and straightened")
     shoot(mut r, "07-cropped")
     // A click still selects.
-    Hand.mouse(0, first + cell, strip)
+    Hand.mouse(0, a.lab.strip_point(1).0, strip)
     settle_loupe(mut r, mut a, mut pixels, "over the second photo")
-    Hand.mouse(1, first + cell, strip)
+    Hand.mouse(1, a.lab.strip_point(1).0, strip)
     settle_loupe(mut r, mut a, mut pixels, "clicked the second photo")
     if a.lab.focus != 1 || !a.lab.loupe.open { Cam.log("failed: clicking under the loupe") }
     shoot(mut r, "08-clicked")

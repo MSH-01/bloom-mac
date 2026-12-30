@@ -177,7 +177,7 @@ fn draw_marks(l: Lab, mut v: ui.View<Msg>, i: u64, w: f32, h: f32) {
     if p.stars > 0 {
         let shade = v.style(ui.Style { radius: 3.0, bg: .Some(ui.Color.from_rgb(0x101010, 0.62)), pad: ui.Insets.xy(4.0, 1.0) })
         let ink = text_style(mut v, 9.5, ui.FACE_MEDIUM, 0xf4f4f4)
-        v.col("stars", ui.Box { w: .Fixed(w), h: .Fixed(h), justify: .End, pad: ui.Insets.xy(5.0, 5.0) }) { mut v => v.row("b", ui.Box { w: .Hug, style: shade }) { mut v => v.text_box("t", star_row(p.stars), .Hug, .Hug, ink) } }
+        v.col("stars", ui.Box { w: .Fixed(w), h: .Fixed(h), justify: .End, pad: ui.Insets.xy(5.0, 5.0) }) { mut v => v.row("b", ui.Box { w: .Hug, style: shade }) { mut v => v.text_box("t", if w < 88.0 && p.stars > 1 { "${p.stars}★" } else { star_row(p.stars) }, .Hug, .Hug, ink) } }
     }
     if p.stars == REJECTED {
         let dim = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x101010, 0.5)), radius: 3.0 })
@@ -198,7 +198,7 @@ fn draw_marks(l: Lab, mut v: ui.View<Msg>, i: u64, w: f32, h: f32) {
         if bare != (Look {}) { marks.push("slider.horizontal.3") }
         if p.look.cropped() { marks.push("crop") }
         if !l.tag(p.path).words.is_empty() { marks.push("tag.fill") }
-        if !marks.is_empty() {
+        if !marks.is_empty() && (w >= 80.0 || p.pile_n == 0) {
             let shade = v.style(ui.Style { radius: 3.0, bg: .Some(ui.Color.from_rgb(0x101010, 0.62)), pad: ui.Insets.xy(3.0, 1.0) })
             v.row("badges", ui.Box { w: .Fixed(w), h: .Fixed(h), justify: .End, pad: ui.Insets.xy(5.0, 5.0) }) { mut v =>
                 v.row("b", ui.Box { w: .Hug, h: .Fixed(14.0), gap: 3.0, align: .Center, style: shade }) { mut v => for m in marks { v.system_symbol(m, m, 11.0, 8.0, 2u8, .Color { color: rgb(0xe6e6e6) }) } }
