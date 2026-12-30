@@ -26,6 +26,15 @@ pub fn walk_shelf(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut pixels
     let n = a.lab.photos.len()
     wrong(a.lab.unknown == 0 && a.lab.facts.len() == n, "shooting data for ${a.lab.facts.len()} of $n")
     shelf_shot(mut r, "01-start")
+    let lights = Hand.lights()
+    wrong(std.f32.abs(lights - (TOOLBAR_H - 1.0) / 2.0) < 1.0, "the window buttons sit at $lights")
+    // The title bar must leave clicks to our own toolbar, at the bottom of a button and near its top.
+    for y in [12.0f32, 38.0] {
+        let was = a.lab.grid
+        Hand.mouse(1, 296.0, y)
+        run_for(mut r, mut a, mut pixels, 250)
+        wrong(a.lab.grid != was, "the Grid button is dead at $y")
+    }
     // Rate with keys.
     for (k, by) in [("5", 1i64), ("3", 1), ("9", 1), ("4", 1)] { Hand.press(k, 0); run_for(mut r, mut a, mut pixels, 60); a.on(lab_msg(LabMsg.Step { by })); run_for(mut r, mut a, mut pixels, 60) }
     wrong(a.lab.count(REJECTS) == 1 && a.lab.count(ANY_STAR) == 3, "rating keys gave ${a.lab.count(REJECTS)} rejects, ${a.lab.count(ANY_STAR)} rated")

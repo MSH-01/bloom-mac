@@ -203,6 +203,12 @@ void lab_test_press(const uint8_t *p, size_t n, uint32_t code) {
         [NSApp postEvent:[NSEvent keyEventWithType:t.unsignedIntegerValue location:NSZeroPoint modifierFlags:[k isEqualToString:@"?"] ? NSEventModifierFlagShift : 0 timestamp:NSProcessInfo.processInfo.systemUptime
             windowNumber:w.windowNumber context:nil characters:k charactersIgnoringModifiers:k isARepeat:NO keyCode:code] atStart:NO];
 }
+// How far down the middle of the close button is.
+float lab_test_lights(void) {
+    NSWindow *w = stage(); NSView *b = [w standardWindowButton:NSWindowCloseButton]; if (!b) return 0;
+    NSRect r = [b convertRect:b.bounds toView:nil];
+    return w.frame.size.height - NSMidY(r);
+}
 uint64_t lab_test_us(void) { return (uint64_t)(CACurrentMediaTime() * 1e6); }
 uint64_t lab_test_mb(void) { // memory charged to the app, graphics included
     task_vm_info_data_t i; mach_msg_type_number_t n = TASK_VM_INFO_COUNT;

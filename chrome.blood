@@ -16,7 +16,7 @@ const WHITE: u32 = 0xf4f4f4
 const SAFELIGHT: u32 = 0xc9472b
 const AMBER: u32 = 0xd9a05b
 
-const TOOLBAR_H: f32 = 54.0
+const TOOLBAR_H: f32 = 53.0
 const FILMS_W: f32 = 236.0
 const ADJUST_W: f32 = 276.0
 const STATUS_H: f32 = 30.0
@@ -164,7 +164,7 @@ fn toolbar(mut v: ui.View<Msg>, in_lab: bool, title: str, note: str, lead: |mut 
     let name = v.style(ui.Style { font: ui.Font.aligned(13.0, ui.FACE_SEMIBOLD, .Center), color: .Some(rgb(TEXT)) })
     let sub = v.style(ui.Style { font: ui.Font.aligned(11.0, ui.FACE_REGULAR, .Center), color: .Some(rgb(0x969696)) })
     v.row("toolbar", ui.Box { h: .Fixed(TOOLBAR_H - 1.0), align: .Center, style: bar }) { mut v =>
-        v.row("left", ui.Box { w: .Fill, align: .Center, pad: ui.Insets { left: 88.0 } }) { mut v =>
+        v.row("left", ui.Box { w: .Fill, align: .Center, pad: ui.Insets { left: 94.0 } }) { mut v =>
             choices(mut v, "tab", ["Import", "Film Lab"], if in_lab { 1 } else { 0 }, 168.0, |ix| Msg.Tab { ix })
             v.spacer("gap", .Fixed(10.0), .Fixed(1.0))
             lead(mut v)
