@@ -126,7 +126,8 @@ pub fn draw_side(l: Lab, mut v: ui.View<Msg>) {
                 }
                 let on = r.filter == l.filter && (r.filter != GROUP || r.group == l.group)
                 let aim = target is .Some(t) && !t.head && t.filter == r.filter && t.group == r.group && takes(l, r) || files is .Some(q) && q.group == r.group && r.filter == GROUP
-                let bar = if aim { plate(mut v, 4.0, 0x5a6d83, 0x43536a, 0x1a222c) } else if on { plate(mut v, 4.0, 0x585858, 0x4a4a4a, 0x202020) } else { v.style(ui.Style { radius: 4.0, bg: .Some(ui.Color.clear()), hover_bg: .Some(rgb(shift(0x343434, 160.0 * level(v)))) }) }
+                let more = std.num.max(-setting(v), 0.0f32) * 20.0 // so the chosen line still stands out on black
+                let bar = if aim { plate(mut v, 4.0, 0x5a6d83, 0x43536a, 0x1a222c) } else if on { plate(mut v, 4.0, shift(0x585858, more), shift(0x4a4a4a, more), 0x202020) } else { v.style(ui.Style { radius: 4.0, bg: .Some(ui.Color.clear()), hover_bg: .Some(rgb(lift(v, 0x343434, 160.0))) }) }
                 let ink = if on || aim { WHITE } else { 0xc8c8c8u32 }
                 let name = raw_style(mut v, 11.5, if on { ui.FACE_MEDIUM } else { ui.FACE_REGULAR }, if aim { ink } else if on { pen_on(v, ink, 0x515151) } else { pen(v, ink) })
                 let num = v.style(ui.Style { font: ui.Font.aligned(10.5, ui.FACE_TABULAR_MONO, .Right), color: .Some(rgb(pen(v, if on { 0xc8c8c8 } else { FAINT }))) })
@@ -625,7 +626,7 @@ pub fn Lab.hud_on(l: Lab) -> bool { l.hud > 0 && !l.full && !l.cropping && !l.ex
 pub fn draw_floating(l: Lab, mut v: ui.View<Msg>) {
     let over = v.style(ui.Style { overlay: true, blocks_input: false, transition: .Snap })
     if l.hud_on() {
-        let panel = v.style(ui.Style { overlay: true, frost: 1.0, radius: 9.0, bg: .Some(ui.Color.from_rgb(if level(v) == 0.0 { 0x222222 } else { metal(v, PANEL) }, 0.88 + 0.08 * level(v))), border_w: 1.0, border: .Some(ui.Color.from_rgb(0xffffff, 0.16)), shadow_blur: 26.0, shadow_dy: 9.0, shadow_alpha: 0.5, clip_children: true })
+        let panel = v.style(ui.Style { overlay: true, frost: 1.0, radius: 9.0, bg: .Some(ui.Color.from_rgb(if setting(v) <= 0.0 { metal(v, 0x222222) } else { metal(v, PANEL) }, 0.88 + 0.08 * level(v))), border_w: 1.0, border: .Some(ui.Color.from_rgb(0xffffff, 0.16)), shadow_blur: 26.0, shadow_dy: 9.0, shadow_alpha: 0.5, clip_children: true })
         let title = v.style(ui.Style { font: ui.Font.aligned(11.5, ui.FACE_SEMIBOLD, .Center), color: .Some(rgb(pen(v, 0xdadada))) })
         let left = std.f32.clamp(l.hud_x, 0.0, std.num.max(v.vp().w - HUD_W, 0.0f32))
         let top = std.f32.clamp(l.hud_y, TOOLBAR_H, std.num.max(v.vp().h - 60.0, TOOLBAR_H))

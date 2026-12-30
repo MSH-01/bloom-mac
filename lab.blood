@@ -226,7 +226,7 @@ pub struct Lab {
     drag: Held = Held {} // files from outside, held over the window
     bringing: Bring = Bring {}
     veiled: bool = false // a dialog covers the library
-    glow: f32 = 0.0 // how bright the window is, from 0 to 1
+    glow: f32 = 0.0 // how bright the window is, from -1 to 1
     screen: bool = false // the window fills the screen, so macOS has put its buttons away
     grip: Grip = .None // the edge under the pointer
     pulling: Grip = .None // the edge being pulled, and how far from it the pointer took hold
@@ -314,7 +314,7 @@ pub fn Lab.open(mut l: Lab) needs { Dark, std.sys.Fs } {
         l.captions = !saved.plain
         l.together = !saved.apart
         l.strip_w = std.f64.clamp(saved.strip_w, STRIP_LEAST.to_f64(), STRIP_MOST.to_f64()).to_f32()
-        l.glow = std.f64.clamp(saved.glow, 0.0, 1.0).to_f32()
+        l.glow = std.f64.clamp(saved.glow, -1.0, 1.0).to_f32()
         l.panel_w = std.f64.clamp(saved.panel_w, PANEL_LEAST.to_f64(), PANEL_MOST.to_f64()).to_f32()
         l.grid_w = std.f64.clamp(saved.grid_w, GRID_LEAST.to_f64(), GRID_MOST.to_f64()).to_f32()
         l.ready = true
@@ -1387,7 +1387,7 @@ fn draw_saved(l: Lab, mut v: ui.View<Msg>, k: Look) {
             for i in 0..l.recipes.len() {
                 let q = l.recipes[i]
                 let on = i == l.recipe && q.look == worn
-                let row = v.style(ui.Style { radius: 4.0, bg: .Some(rgb(if on { chosen(v) } else { shift(0x2f2f2f, 165.0 * level(v)) })) })
+                let row = v.style(ui.Style { radius: 4.0, bg: .Some(rgb(if on { chosen(v) } else { lift(v, 0x2f2f2f, 165.0) })) })
                 let name = text_style(mut v, 11.5, ui.FACE_MEDIUM, if on { WHITE } else { 0xcfcfcf })
                 let film = text_style(mut v, 10.5, ui.FACE_REGULAR, AMBER)
                 v.stack_ix(i, ui.Box { h: .Fixed(38.0), style: row }) { mut v =>
@@ -1405,7 +1405,7 @@ fn draw_saved(l: Lab, mut v: ui.View<Msg>, k: Look) {
                 if held && !(l.naming && l.typing == TYPE_LOOK) { small_button(mut v, "Rename", false, lab_msg(LabMsg.Rename)); small_button(mut v, "Delete", false, lab_msg(LabMsg.DropLook)) }
             }
             if l.naming && l.typing == TYPE_LOOK && l.recipe < l.recipes.len() {
-                let box = v.style(ui.Style { radius: 4.0, bg: .Some(rgb(paper(v, WELL))), color: .Some(rgb(pen(v, TEXT))), border_w: 1.0, border: .Some(rgb(if level(v) == 0.0 { 0x4a4a4a } else { metal(v, EDGE) })), pad: ui.Insets.xy(8.0, 4.0) })
+                let box = v.style(ui.Style { radius: 4.0, bg: .Some(rgb(paper(v, WELL))), color: .Some(rgb(pen(v, TEXT))), border_w: 1.0, border: .Some(rgb(if setting(v) <= 0.0 { metal(v, 0x4a4a4a) } else { metal(v, EDGE) })), pad: ui.Insets.xy(8.0, 4.0) })
                 v.spacer("g2", .Fill, .Fixed(2.0))
                 v.field("name", "Look name", l.recipes[l.recipe].name, ui.FieldSpec { h: .Fixed(26.0), font: .Some(ui.Font.sized(12.0, ui.FACE_REGULAR)), style: box }, |move t| Msg.NameLook { text: t })
                 v.row("done", ui.Box { pad: ui.Insets { top: 4.0 } }) { mut v => small_button(mut v, "Done", false, lab_msg(LabMsg.Named)) }

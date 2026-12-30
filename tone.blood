@@ -1,28 +1,41 @@
 /// How bright the window is. At 0 it is as dark as it was drawn; at 1 it has the greys of the original Aperture: light metal, dark
-/// labels, and mid grey behind the photos. Every colour in the code is written for the dark end and turned here into what the setting asks.
+/// labels, and mid grey behind the photos. At -1 it is nearly black, and quite black behind the photos. Every colour in the code is
+/// written for 0 and turned here into what the setting asks.
 ///
 /// Surfaces slide from one end to the other. Labels don't: halfway they would vanish into what they sit on. Each keeps the contrast it
 /// was drawn with, and changes from light to dark at the point where its own surface has become bright enough.
 namespace gr_transfer
 
-/// The root stack holds the setting as its least height, at most one point of a whole window, so every part can look it up without being
+/// The root stack holds the setting as its least height, one more so it is never negative and at most two points of a whole window, so every part can look it up without being
 /// handed it.
-fn lit_root(t: f32) -> ui.Box { ui.Box { w: .Fill, h: .Fill, min_h: t } }
-fn level(v: ui.View<Msg>) -> f32 {
-    for i in 0..std.num.min(v.decl.id.len(), 2) { if v.decl.id[i] == ui.key("window") { return v.decl.min_h[i] } }
+fn lit_root(t: f32) -> ui.Box { ui.Box { w: .Fill, h: .Fill, min_h: t + 1.0 } }
+fn setting(v: ui.View<Msg>) -> f32 {
+    for i in 0..std.num.min(v.decl.id.len(), 2) { if v.decl.id[i] == ui.key("window") { return v.decl.min_h[i] - 1.0 } }
     0.0
 }
+/// How far towards the light end; below 0 there is none.
+fn level(v: ui.View<Msg>) -> f32 { std.num.max(setting(v), 0.0f32) }
 
 fn is_grey(c: u32) -> bool { (c >> 16) & 0xff == c & 0xff && (c >> 8) & 0xff == c & 0xff }
 fn grey(x: f32) -> u32 { let c = std.f32.round(std.f32.clamp(x, 0.0, 255.0)).to_u32(); (c << 16) | (c << 8) | c }
 fn midway(a: u32, b: u32) -> u32 { if is_grey(a) { grey(((a & 0xff) + (b & 0xff)).to_f32() / 2.0) } else { a } }
 fn shift(c: u32, by: f32) -> u32 { if is_grey(c) { grey((c & 0xff).to_f32() + by) } else { c } }
 
+/// The way to black, for `t` below 0. Dark greys keep their order, and what is lit up stays lit.
+fn dusk(c: u32, t: f32) -> u32 {
+    if !is_grey(c) { return c }
+    let x = (c & 0xff).to_f32()
+    grey(x * (1.0 + t * (0.62 - 0.47 * std.f32.clamp((x - 96.0) / 64.0, 0.0, 1.0))))
+}
+/// A grey made brighter by so much at the light end.
+fn lift(v: ui.View<Msg>, c: u32, by: f32) -> u32 { let t = setting(v); if t < 0.0 { dusk(c, t) } else { shift(c, by * t) } }
+
 /// What the greys of panels, bars, buttons and edges become at the light end.
 const TONES: [(f32, f32); 12] = [(0.0, 104.0), (18.0, 124.0), (28.0, 136.0), (38.0, 154.0), (42.0, 200.0), (44.0, 200.0), (48.0, 176.0), (56.0, 180.0), (67.0, 208.0), (80.0, 220.0), (88.0, 232.0), (110.0, 244.0)]
 
 fn metal_at(c: u32, t: f32) -> u32 {
-    if t <= 0.0 || !is_grey(c) { return c }
+    if t == 0.0 || !is_grey(c) { return c }
+    if t < 0.0 { return dusk(c, t) }
     let x = (c & 0xff).to_f32()
     if x >= 128.0 { // lit up because it is on: always the opposite of the buttons beside it
         return grey(if t < 0.5 { x + (246.0 - x) * t * 2.0 } else { 40.0 + (x - 196.0) * 0.5 + (t - 0.5) * 90.0 })
@@ -31,15 +44,15 @@ fn metal_at(c: u32, t: f32) -> u32 {
     for i in 1..TONES.len() { if x <= TONES[i].0 { let a = TONES[i - 1]; let b = TONES[i]; to = a.1 + (b.1 - a.1) * (x - a.0) / (b.0 - a.0); break } }
     grey(x + (to - x) * t)
 }
-fn metal(v: ui.View<Msg>, c: u32) -> u32 { metal_at(c, level(v)) }
+fn metal(v: ui.View<Msg>, c: u32) -> u32 { metal_at(c, setting(v)) }
 
 /// What lies behind photos. It never gets bright enough to compete with them.
-fn bed_at(c: u32, t: f32) -> u32 { if t <= 0.0 { c } else { shift(c, (if c & 0xff < 0x60 { 78.0f32 } else { 42.0f32 }) * t) } }
-fn bed(v: ui.View<Msg>, c: u32) -> u32 { bed_at(c, level(v)) }
+fn bed_at(c: u32, t: f32) -> u32 { if t == 0.0 { c } else if t < 0.0 { shift(dusk(c, t), 10.0 * t) } else { shift(c, (if c & 0xff < 0x60 { 78.0f32 } else { 42.0f32 }) * t) } }
+fn bed(v: ui.View<Msg>, c: u32) -> u32 { bed_at(c, setting(v)) }
 
 /// The floor of something cut in: a place to type, and one that holds a choice or a pressed key.
-fn paper(v: ui.View<Msg>, c: u32) -> u32 { shift(c, 196.0 * level(v)) }
-fn sunken(v: ui.View<Msg>, c: u32) -> u32 { shift(c, 134.0 * level(v)) }
+fn paper(v: ui.View<Msg>, c: u32) -> u32 { lift(v, c, 196.0) }
+fn sunken(v: ui.View<Msg>, c: u32) -> u32 { lift(v, c, 134.0) }
 
 fn linear(c: u32) -> f32 { let x = (c & 0xff).to_f32() / 255.0; if x <= 0.04045 { x / 12.92 } else { std.f32.pow((x + 0.055) / 1.055, 2.4) } }
 fn brightness(c: u32) -> f32 {
@@ -71,11 +84,11 @@ fn pen(v: ui.View<Msg>, c: u32) -> u32 { pen_on(v, c, PANEL) }
 fn pen_at(v: ui.View<Msg>, c: u32) -> u32 { pen_over(c, VIEWER, bed(v, VIEWER)) }
 
 /// Light caught by an edge has to be stronger to show on a light surface.
-fn glint(v: ui.View<Msg>, alpha: f32) -> ui.Color { lighten(std.num.min(alpha * (1.0 + 3.5 * level(v)), 0.7f32)) }
+fn glint(v: ui.View<Msg>, alpha: f32) -> ui.Color { let t = setting(v); lighten(std.num.min(alpha * (1.0 + (if t < 0.0 { 0.45f32 } else { 3.5f32 }) * t), 0.7f32)) }
 /// A faint tint that shows on any panel: lighter on a dark one, darker on a light one.
 fn wash(v: ui.View<Msg>, alpha: f32) -> ui.Color { ui.Color.from_rgb(pen(v, WHITE), alpha) }
 /// The bar behind the chosen line of a list.
-fn chosen(v: ui.View<Msg>) -> u32 { shift(0x434343, 170.0 * level(v)) }
+fn chosen(v: ui.View<Msg>) -> u32 { lift(v, 0x434343, 170.0) }
 /// Whether most of the window is light, for the menus macOS draws.
 fn Lab.is_light(l: Lab) -> bool { l.glow >= 0.5 }
 
@@ -110,8 +123,8 @@ fn draw_settings(l: Lab, open: bool, mut v: ui.View<Msg>) {
                     v.col("colour", ui.Box { h: .Hug, gap: 6.0, pad: ui.Insets { left: 20.0, top: 16.0, right: 20.0, bottom: 16.0 } }) { mut v =>
                         v.text_box("h", "Window colour", .Fill, .Hug, head)
                         let t = l.glow.to_f64()
-                        adjust(mut v, SETTINGS_W - 40.0, "Brightness", t, "${std.f64.round(t * 100.0).to_i64()}%", 0.0, 1.0, 0.0, false, |x| Msg.Glow { value: x }, Msg.Glow { value: 0.0 })
-                        v.text_box("n", "From dark to light metal. Your photos and exports stay the same.", .Fill, .Hug, note)
+                        adjust(mut v, SETTINGS_W - 40.0, "Brightness", t, "${std.f64.round(t * 100.0).to_i64()}%", -1.0, 1.0, 0.0, false, |x| Msg.Glow { value: x }, Msg.Glow { value: 0.0 })
+                        v.text_box("n", "From black to light metal. Your photos and exports stay the same.", .Fill, .Hug, note)
                     }
                     hairline_h(mut v, "act line")
                     v.row("act", ui.Box { h: .Fixed(44.0), gap: 8.0, align: .Center, justify: .End, pad: ui.Insets.xy(14.0, 0.0) }) { mut v =>

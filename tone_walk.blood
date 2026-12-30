@@ -23,11 +23,12 @@ pub fn walk_tone(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut pixels:
     let y = a.lab.win_h / 2.0 - 3.0
     Hand.mouse(2, left, y)
     run_for(mut r, mut a, mut pixels, 60)
+    tone_shot(mut r, "01-settings-00")
     for i in 1..11u64 {
         let k = i.to_f64().to_f32() / 10.0
         Hand.mouse(3, left + long * k, y)
         run_for(mut r, mut a, mut pixels, 60)
-        wrong(std.f32.abs(a.lab.glow - k) < 0.03, "the slider says ${a.lab.glow} where the pointer is at $k")
+        wrong(std.f32.abs(a.lab.glow - (k * 2.0 - 1.0)) < 0.03, "the slider says ${a.lab.glow} with the pointer $k along")
         if i % 2 == 1 { tone_shot(mut r, "01-settings-0$i") }
     }
     Hand.mouse(4, left + long, y)
@@ -38,7 +39,7 @@ pub fn walk_tone(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut pixels:
     wrong(!a.settings, "Esc left Settings open")
     a.lab.save()
     wrong((std.sys.Fs.read_text("${a.lab.store}/lab.json") ?? "").contains("\"glow\":1"), "the brightness was not saved")
-    for (name, t) in [("half", 0.5f32), ("light", 1.0f32)] {
+    for (name, t) in [("black", -1.0f32), ("half", 0.5f32), ("light", 1.0f32)] {
         a.lab.glow = t
         for tab in 0..4u64 { a.on(lib_msg(.Side { ix: tab })); settle(mut r, mut a, mut pixels); tone_shot(mut r, "$name-tab$tab") }
         a.on(lab_msg(LabMsg.Grid))

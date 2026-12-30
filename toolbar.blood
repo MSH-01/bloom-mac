@@ -194,7 +194,7 @@ fn draw_notice(l: Lab, mut v: ui.View<Msg>) {
     let (vw, vh) = l.viewer_in(v.vp().w, v.vp().h)
     let n = l.marked()
     let float = v.style(ui.Style { overlay: true, blocks_input: false, transition: .Snap })
-    let face = v.style(ui.Style { radius: 8.0, bg: .Some(rgb(metal(v, PANEL))), border_w: 1.0, border: .Some(rgb(if level(v) == 0.0 { 0x585858 } else { metal(v, EDGE) })), pad: ui.Insets.xy(14.0, 0.0), shadow_blur: 16.0, shadow_dy: 4.0, shadow_alpha: 0.5 })
+    let face = v.style(ui.Style { radius: 8.0, bg: .Some(rgb(metal(v, PANEL))), border_w: 1.0, border: .Some(rgb(if setting(v) <= 0.0 { metal(v, 0x585858) } else { metal(v, EDGE) })), pad: ui.Insets.xy(14.0, 0.0), shadow_blur: 16.0, shadow_dy: 4.0, shadow_alpha: 0.5 })
     let ink = text_style(mut v, 12.0, ui.FACE_MEDIUM, TEXT)
     v.stack("notice", ui.Box { w: .Fixed(0.0), h: .Fixed(0.0) }) { mut v =>
         v.col("over", ui.Box { w: .Fixed(l.viewer_x() + vw), h: .Fixed(TOOLBAR_H + vh - 16.0), align: .Center, justify: .End, pad: ui.Insets { left: l.viewer_x() }, style: float }) { mut v =>

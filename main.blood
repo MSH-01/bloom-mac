@@ -423,7 +423,7 @@ fn App.on(mut a: App, msg: Msg) needs { Cam, Dark, std.sys.Fs } {
             if open { a.help = false } else { a.lab.save() }
             a.lab.loupe.covered = a.importing || open
         }
-        .Glow { value } => { a.lab.glow = std.f32.clamp(value, 0.0, 1.0); a.lab.unsaved = true }
+        .Glow { value } => { a.lab.glow = std.f32.clamp(value, -1.0, 1.0); a.lab.unsaved = true }
         .Dialog { open } => {
             if open && a.lab.naming { a.lab.on(LabMsg.Named) }
             a.importing = open
@@ -598,7 +598,7 @@ fn draw_import(a: App, mut v: ui.View<Msg>) {
     let guard = v.style(ui.Style { overlay: true })
     let shade = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x000000, 0.42)), fade_enter: true })
     let panel = v.style(ui.Style {
-        overlay: true, radius: 10.0, bg: .Some(rgb(metal(v, PANEL))), border_w: 1.0, border: .Some(rgb(if level(v) == 0.0 { 0x5a5a5a } else { metal(v, EDGE) })), clip_children: true
+        overlay: true, radius: 10.0, bg: .Some(rgb(metal(v, PANEL))), border_w: 1.0, border: .Some(rgb(if setting(v) <= 0.0 { metal(v, 0x5a5a5a) } else { metal(v, EDGE) })), clip_children: true
         shadow_blur: 44.0, shadow_dy: 14.0, shadow_alpha: 0.6, fade_enter: true
     })
     let bar = sloped(mut v, 0x4a4a4a, 0x363636)

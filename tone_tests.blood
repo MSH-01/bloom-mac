@@ -1,12 +1,12 @@
 namespace gr_transfer
 
-test "at the dark end every colour is exactly as it was drawn" {
+test "at the standard setting every colour is exactly as it was drawn" {
     for c in [0u32, 0x121212, PANEL, BAR_HI, 0xc4c4c4, AMBER] { assert metal_at(c, 0.0) == c && bed_at(c, 0.0) == c && pen_over(c, PANEL, metal_at(PANEL, 0.0)) == c }
 }
 
 test "labels stay readable at every brightness, on every surface" {
-    for step in 0..101u64 {
-        let t = step.to_f64().to_f32() / 100.0
+    for step in 0..201u64 {
+        let t = step.to_f64().to_f32() / 100.0 - 1.0
         for was in [PANEL, 0x3b3b3b, 0x464646, 0x505050, 0x5a5a5a] {
             let now = metal_at(was, t)
             assert contrast(pen_over(TEXT, was, now), now) >= 3.9
@@ -27,6 +27,12 @@ test "the light end has Aperture's greys" {
     assert metal_at(PANEL, 1.0) == 0xc8c8c8 && bed_at(VIEWER, 1.0) == 0x686868
     assert contrast(metal_at(BAR_HI, 1.0), 0xc4c4c4) < 1.35 && contrast(metal_at(BAR_LO, 1.0), 0xb4b4b4) < 1.05
     assert pen_over(TEXT, PANEL, 0xc8c8c8) & 0xff < 0x30
+}
+
+test "the dark end is black behind the photos, and panels still show their parts" {
+    assert bed_at(VIEWER, -1.0) == 0 && metal_at(PANEL, -1.0) & 0xff < 0x14
+    let greys: [u32; 7] = [0x0c0c0c, 0x1c1c1c, PANEL, BAR_LO, 0x464646, BAR_HI, 0xcdcdcd]
+    for i in 1..greys.len() { assert metal_at(greys[i], -1.0) > metal_at(greys[i - 1], -1.0) }
 }
 
 test "Settings opens, its slider changes the brightness, and nothing beneath hears it" {
@@ -50,8 +56,9 @@ test "Settings opens, its slider changes the brightness, and nothing beneath hea
             w.input_with(mut d, .Move { x: right_edge(k) - 6.5, y: k.y + 10.0 }, look, note)
             w.input_with(mut d, .Up { x: right_edge(k) - 6.5, y: k.y + 10.0 }, look, note)
             let top = 0.0f32
-            for m in d.asked { if m is .Glow { value } { top = std.num.max(top, value) } else { assert false } }
-            assert top > 0.99
+            let low = 0.0f32
+            for m in d.asked { if m is .Glow { value } { top = std.num.max(top, value); low = std.num.min(low, value) } else { assert false } }
+            assert top > 0.99 && low < -0.99
             d.asked.clear()
             w.input_with(mut d, .Key { key: .Char { ch: 'g' } }, look, note)
             w.input_with(mut d, .Down { x: p.x + 10.0, y: p.y + 60.0 }, look, note)
@@ -69,7 +76,7 @@ test "Settings opens, its slider changes the brightness, and nothing beneath hea
 test "the brightness moves nothing" {
     provide { std.sys.Host } {
         let was: Vec<ui.Rect> = []
-        for t in [0.0f32, 0.5, 1.0] {
+        for t in [0.0f32, -1.0, 0.5, 1.0] {
             let d = whole()?
             d.app.lab.glow = t
             let sh = ui.FakeShell {}
@@ -85,19 +92,19 @@ test "the brightness moves nothing" {
 
 priv fn probe(d: Whole, mut v: ui.View<Msg>) {
     v.stack("window", lit_root(d.app.lab.glow)) { mut v =>
-        v.col("deep", ui.Box {}) { mut v => v.rect("told", ui.Box { w: .Fixed(level(v) * 100.0), h: .Fixed(10.0) }) }
+        v.col("deep", ui.Box {}) { mut v => v.rect("told", ui.Box { w: .Fixed(setting(v) * 100.0 + 100.0), h: .Fixed(10.0) }) }
     }
 }
 
 test "every part of the window can look up the brightness" {
     provide { std.sys.Host } {
-        for t in [0.0f32, 0.25, 1.0] {
+        for t in [0.0f32, -1.0, 0.25, 1.0] {
             let d = whole()?
             d.app.lab.glow = t
             let sh = ui.FakeShell {}
             let w = ui.Scene.open<Msg>(64, 900.0, 700.0)
             w.step_with(d, mut sh, ui.OutlineText {}, probe)
-            assert spot(w, ui.key("window").child("deep").child("told")).w == t * 100.0
+            assert spot(w, ui.key("window").child("deep").child("told")).w == t * 100.0 + 100.0
         }
     }
 }

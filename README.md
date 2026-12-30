@@ -54,8 +54,8 @@ brings back the usual size. The Rotate buttons, or [ and ], turn the selected ph
 Drag photos or folders in from the Finder, or pictures from Photos, onto the window or onto a project, album or light table. They are
 copied to Ricoh GR/Added and the originals stay put; one that is already in the library isn't copied twice.
 
-Settings (Command-comma): one slider makes the whole window anything from dark to Aperture's light metal. Colours are written for the
-dark end and turned by tone.blood, which keeps every label readable on the way.
+Settings (Command-comma): one slider makes the whole window anything from black to Aperture's light metal. Colours are written for
+the middle, the standard dark look, and turned by tone.blood, which keeps every label readable on the way.
 
 Library:
 
