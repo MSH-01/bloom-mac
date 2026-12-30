@@ -152,6 +152,7 @@ test "cropped, straightened and portrait photos map to the right place" {
     l.photo_w = 6000.0
     l.photo_h = 4000.0
     l.zoom = true
+    l.main_level = 1.0
     l.cx = 1.0
     l.cy = 1.0
     l.main.w = 1000

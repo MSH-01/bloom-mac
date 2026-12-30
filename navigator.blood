@@ -1,0 +1,194 @@
+/// The navigation box: a small map of the photo, shown while it is zoomed in, with a rectangle around the part in view.
+/// It grows under the pointer. Drag the rectangle to look elsewhere; the arrows or a drag on the number change the zoom.
+namespace gr_transfer
+
+@derive(Copy) pub enum NavMsg { Down { x: f32, y: f32 }, Move { x: f32, y: f32 }, Up { x: f32, y: f32 }, Leave }
+
+const NAV_PAD: f32 = 7.0
+const NAV_FOOT: f32 = 24.0
+const NAV_EDGE: f32 = 14.0
+const LEAST: f64 = 0.2
+const MOST: f64 = 4.0
+/// What the arrows stop at.
+const STOPS: [f64; 15] = [0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0, 1.25, 1.5, 2.0, 2.5, 3.0, 4.0]
+
+const H_NONE: u64 = 0
+const H_VIEW: u64 = 1
+const H_LEVEL: u64 = 2
+
+pub struct Nav { over: bool = false, hold: u64 = 0, off_x: f64 = 0.0, off_y: f64 = 0.0, x: f32 = 0.0, from: f64 = 1.0 }
+
+/// The next stop above or below a zoom level.
+pub fn next_stop(level: f64, up: bool) -> f64 {
+    if up { for s in STOPS { if s > level + 0.004 { return s } }; return MOST }
+    let best = LEAST
+    for s in STOPS { if s < level - 0.004 { best = s } }
+    best
+}
+
+pub fn Lab.nav_on_show(l: Lab) -> bool {
+    l.zoom && !l.grid && !l.cropping && !l.exporting && !l.comparing() && !l.at_table() && l.filter != PROJECTS && l.focus < l.photos.len() && l.info_for == l.photos[l.focus].path
+}
+
+/// Size of the finished crop, in photo pixels.
+fn Lab.crop_size(l: Lab) -> (f64, f64) {
+    let k = l.photos[l.focus].look
+    (std.f64.max(std.f64.round(l.photo_w * k.crop_w), 1.0), std.f64.max(std.f64.round(l.photo_h * k.crop_h), 1.0))
+}
+
+/// The part of the crop in view, in 0...1 of it.
+pub fn Lab.in_view(l: Lab) -> Area {
+    let (cw, ch) = l.crop_size()
+    let (vw, vh) = l.viewer()
+    let w = std.f64.min((vw * l.scale).to_f64() / l.level / cw, 1.0)
+    let h = std.f64.min((vh * l.scale).to_f64() / l.level / ch, 1.0)
+    Area { x: std.f64.clamp(l.cx - w / 2.0, 0.0, 1.0 - w), y: std.f64.clamp(l.cy - h / 2.0, 0.0, 1.0 - h), w, h }
+}
+
+/// Looks at a point of the crop, stopping where the view meets its edges.
+pub fn Lab.aim(mut l: Lab, x: f64, y: f64) {
+    let v = l.in_view()
+    l.cx = std.f64.clamp(x, v.w / 2.0, 1.0 - v.w / 2.0)
+    l.cy = std.f64.clamp(y, v.h / 2.0, 1.0 - v.h / 2.0)
+    l.main_dirty = true
+}
+
+fn Lab.set_level(mut l: Lab, to: f64) {
+    let level = std.f64.clamp(std.f64.round(to * 100.0) / 100.0, LEAST, MOST)
+    if level == l.level { return }
+    l.level = level
+    let (x, y) = (l.cx, l.cy)
+    l.aim(x, y)
+}
+
+/// Points on screen for each pixel of the picture on show. Zoomed pictures at once follow the level, before the sharp one arrives.
+pub fn Lab.print_scale(l: Lab, width: f32, height: f32) -> f32 {
+    if l.zoom && l.main_level > 0.0 { return (l.level / std.f64.min(l.main_level, 1.0)).to_f32() / l.scale }
+    let margin: f32 = if l.zoom { 0.0 } else if l.full { 24.0 } else { 40.0 }
+    std.num.min((width - margin) / l.main.w.to_f64().to_f32(), (height - margin) / l.main.h.to_f64().to_f32())
+}
+
+/// Size of the map itself, inside its box.
+pub fn Lab.nav_size(l: Lab) -> (f32, f32) {
+    let (cw, ch) = l.crop_size()
+    let big = l.nav.over || l.nav.hold != H_NONE
+    let k = std.f64.min(if big { 206.0 } else { 104.0 } / cw, if big { 170.0 } else { 86.0 } / ch)
+    // Long, thin crops still leave room for the number.
+    (std.f64.max(cw * k, 20.0).to_f32(), std.f64.max(ch * k, 14.0).to_f32())
+}
+/// Size of the box, and where the map starts in it.
+fn Lab.nav_box(l: Lab) -> (f32, f32, f32) {
+    let (w, h) = l.nav_size()
+    let wide = std.num.max(w, 92.0f32) + 2.0 * NAV_PAD
+    (wide, h + NAV_PAD + NAV_FOOT, (wide - w) / 2.0)
+}
+
+pub fn Lab.nav_hears(mut l: Lab, m: NavMsg) {
+    if !l.nav_on_show() { l.nav = Nav {}; return }
+    let (w, h) = l.nav_size()
+    let (wide, high, left) = l.nav_box()
+    match m {
+        .Leave => { if l.nav.hold == H_NONE { l.nav.over = false } }
+        .Up { x, y } => { l.nav.hold = H_NONE; l.nav.over = x >= 0.0 && y >= 0.0 && x <= wide && y <= high }
+        .Down { x, y } => {
+            l.nav.over = true
+            l.nav.x = x
+            if y > NAV_PAD + h {
+                let off = x - wide / 2.0
+                if std.f32.abs(off) <= 20.0 { l.nav.hold = H_LEVEL; l.nav.from = l.level } else { l.set_level(next_stop(l.level, off > 0.0)) }
+                return
+            }
+            let px = ((x - left) / w).to_f64()
+            let py = ((y - NAV_PAD) / h).to_f64()
+            let v = l.in_view()
+            l.nav.hold = H_VIEW
+            // Held where it was picked up; a click elsewhere brings the rectangle there.
+            let on = v.holds(px, py)
+            l.nav.off_x = if on { v.x + v.w / 2.0 - px } else { 0.0 }
+            l.nav.off_y = if on { v.y + v.h / 2.0 - py } else { 0.0 }
+            if !on { l.aim(px, py) }
+        }
+        .Move { x, y } => {
+            l.nav.over = true
+            if l.nav.hold == H_VIEW { l.aim(((x - left) / w).to_f64() + l.nav.off_x, ((y - NAV_PAD) / h).to_f64() + l.nav.off_y) }
+            if l.nav.hold == H_LEVEL { l.set_level(l.nav.from * std.f64.exp((x - l.nav.x).to_f64() * 0.01)) }
+        }
+    }
+}
+
+// ------------------------------------------------------------------ Its picture
+
+/// The look the map should have: the photo's own, or without its film while the original is shown.
+fn Lab.nav_look(l: Lab) -> Look { let k = l.photos[l.focus].look.clone(); if l.before { k.film = "" }; k }
+
+fn Lab.map_due(l: Lab) -> bool { l.nav_on_show() && !l.main_busy && !l.main_dirty && l.map.tile.state != .Loading && (l.map.path != l.photos[l.focus].path || l.map.look != l.nav_look()) }
+pub fn Lab.map_busy(l: Lab) -> bool { l.map.tile.state == .Loading || l.map_due() }
+
+fn Lab.drop_map(mut l: Lab) {
+    if l.map.tile.state == .Loading { l.dropped.push(l.map.tile.req) }
+    if !l.map.tile.image.is_none() { l.stale.push(l.map.tile.image) }
+    l.map = Print { path: "", tile: Tile.empty(), edge: 0, look: Look {} }
+}
+
+pub fn Lab.pump_map(mut l: Lab, mut sh: ui.Window, mut pixels: Vec<u8>) -> bool needs { Dark, ui.WindowHost } {
+    let changed = l.map.tile.state == .Loading && collect_tile(mut l.map.tile, mut sh, mut pixels)
+    if !l.zoom || l.focus >= l.photos.len() || (!l.map.path.is_empty() && l.map.path != l.photos[l.focus].path) { if !l.map.path.is_empty() { l.drop_map() } }
+    if !l.map_due() { return changed }
+    l.map.path = l.photos[l.focus].path.clone()
+    l.map.look = l.nav_look()
+    l.map.tile.req = Dark.render(1, l.map.path, l.recipe(l.photos[l.focus], l.map.look.film), geometry(l.map.look, 0.0, 0, 0, 0, false, false), 420u32, 0u32, 0u32, 0.5f32, 0.5f32)
+    l.map.tile.state = .Loading
+    changed
+}
+
+// ------------------------------------------------------------------ Drawing
+
+fn nav_msg(m: NavMsg) -> Msg { lab_msg(LabMsg.Nav { m }) }
+
+pub fn draw_nav(l: Lab, mut v: ui.View<Msg>) {
+    if !l.nav_on_show() { return }
+    let (w, h) = l.nav_size()
+    let (wide, high, left) = l.nav_box()
+    let big = l.nav.over || l.nav.hold != H_NONE
+    let box = v.style(ui.Style { radius: 6.0, clip_children: true, bg: .Some(ui.Color.from_rgb(0x141414, if big { 0.94 } else { 0.82 })), border_w: 1.0, border: .Some(ui.Color.from_rgb(0xffffff, 0.14)), shadow_blur: 14.0, shadow_dy: 4.0, shadow_alpha: 0.5 })
+    let bed = v.style(ui.Style { bg: .Some(rgb(0x2a2a2a)), clip_children: true })
+    // The rectangle reads on light and dark photos alike: white, with a dark line either side.
+    let line = v.style(ui.Style { border_w: 1.0, border: .Some(ui.Color.from_rgb(0x000000, 0.65)) })
+    let white = v.style(ui.Style { border_w: 1.5, border: .Some(rgb(WHITE)) })
+    let ink = v.style(ui.Style { font: ui.Font.aligned(11.0, ui.FACE_MEDIUM, .Center), color: .Some(rgb(0xe4e4e4)) })
+    let a = l.in_view()
+    let rw = std.num.max(a.w.to_f32() * w, 7.0f32)
+    let rh = std.num.max(a.h.to_f32() * h, 5.0f32)
+    let rx = std.f32.clamp((a.x + a.w / 2.0).to_f32() * w - rw / 2.0, 0.0, w - rw)
+    let ry = std.f32.clamp((a.y + a.h / 2.0).to_f32() * h - rh / 2.0, 0.0, h - rh)
+    v.col("nav", ui.Box { h: .Fill, align: .End, pad: ui.Insets.xy(NAV_EDGE, NAV_EDGE) }) { mut v =>
+        v.stack("box", ui.Box { w: .Fixed(wide), h: .Fixed(high), style: box }) { mut v =>
+            v.col("map", ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left, top: NAV_PAD } }) { mut v =>
+                v.stack("bed", ui.Box { w: .Fixed(w), h: .Fixed(h), style: bed }) { mut v =>
+                    if !l.map.tile.image.is_none() { v.image("i", ui.Size { w, h }, l.map.tile.image) }
+                    v.col("at", ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left: rx, top: ry } }) { mut v =>
+                        v.stack("view", ui.Box { w: .Fixed(rw), h: .Fixed(rh), style: line }) { mut v =>
+                            v.col("in", ui.Box { w: .Fixed(rw), h: .Fixed(rh), pad: ui.Insets.xy(1.0, 1.0) }) { mut v => v.stack("w", ui.Box { w: .Fixed(rw - 2.0), h: .Fixed(rh - 2.0), style: white }) { mut _v => () } }
+                        }
+                    }
+                }
+            }
+            v.col("foot", ui.Box { h: .Fill, justify: .End, align: .Center }) { mut v =>
+                v.row("r", ui.Box { w: .Hug, h: .Fixed(NAV_FOOT), align: .Center }) { mut v =>
+                    if big { v.system_symbol("less", "arrowtriangle.left.fill", 14.0, 8.0, 1u8, .Color { color: rgb(if l.level > LEAST { 0xb8b8b8 } else { 0x4a4a4a }) }) }
+                    v.text_box("n", percent(l.level), .Fixed(44.0), .Hug, ink)
+                    if big { v.system_symbol("more", "arrowtriangle.right.fill", 14.0, 8.0, 1u8, .Color { color: rgb(if l.level < MOST { 0xb8b8b8 } else { 0x4a4a4a }) }) }
+                }
+            }
+            v.rect("hit", ui.Box { h: .Fill })
+            v.on_input(|move e| match e.kind {
+                .Down { button, .. } => if button == .Left { .Send(nav_msg(.Down { x: e.x, y: e.y })) } else { .Take }
+                .Move => .Send(nav_msg(.Move { x: e.x, y: e.y }))
+                .Up { .. } => .Send(nav_msg(.Up { x: e.x, y: e.y }))
+                .Cancel => .Send(nav_msg(.Up { x: -1.0, y: -1.0 }))
+                .Leave => .Send(nav_msg(.Leave))
+                _ => .Pass
+            })
+        }
+    }
+}

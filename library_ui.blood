@@ -16,7 +16,7 @@ fn Lab.add_rows(l: Lab, within: u64, depth: u64, mut out: Vec<SideRow>) {
         let g = l.shelf.groups[i]
         if g.within != within { continue }
         let folds = g.kind <= PROJECT && (l.shelf.groups.any { c => c.within == g.id })
-        let symbol = ["folder", "square.stack", "rectangle.on.rectangle", "gearshape", "rectangle.3.group"][g.kind]
+        let symbol = ["folder", "archivebox", "rectangle.on.rectangle", "gearshape", "rectangle.3.group"][g.kind]
         out.push(SideRow { label: g.name.clone(), symbol: symbol.clone(), depth, filter: GROUP, group: g.id, kind: g.kind, count: if i < l.sizes_of.len() { l.sizes_of[i] } else { 0 }, folds, open: g.open })
         if folds && g.open { l.add_rows(g.id, depth + 1, mut out) }
     }
@@ -337,7 +337,7 @@ fn draw_projects(l: Lab, mut v: ui.View<Msg>) {
                         v.col_ix(i, ui.Box { w: .Fixed(w), gap: 3.0 }) { mut v =>
                             v.stack("face", ui.Box { w: .Fixed(w), h: .Fixed(w), style: face }) { mut v =>
                                 if (l.covers.find_index { c => c.path == path }) is .Some(c) { if !l.covers[c].tile.image.is_none() { v.image("i", ui.Size { w, h: w }, l.covers[c].tile.image) } }
-                                if n == 0 { v.col("e", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => v.system_symbol("s", "square.stack", 44.0, 34.0, 0u8, .Color { color: rgb(0x555555) }) } }
+                                if n == 0 { v.col("e", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => v.system_symbol("s", "archivebox", 44.0, 34.0, 0u8, .Color { color: rgb(0x555555) }) } }
                             }
                             v.spacer("g", .Fill, .Fixed(4.0))
                             v.text_box("t", ui.tokens.fit(d.name, 26, .Right), .Fill, .Hug, title)

@@ -1,5 +1,6 @@
 // Film Lab host: decodes photos to linear light, runs film.metal on the GPU and writes the results.
 // The film model itself (which constants go in) belongs to lab.blood.
+#import <Accelerate/Accelerate.h>
 #import <AppKit/AppKit.h>
 #import <CoreImage/CoreImage.h>
 #import <ImageIO/ImageIO.h>
@@ -302,8 +303,17 @@ void lab_cancel(uint32_t id) {
 }
 static NSData *copy_params(const float *p, size_t n) { return n >= PARAMS ? [NSData dataWithBytes:p length:n * sizeof(float)] : nil; }
 
+static NSData *shrink(NSData *d, uint32_t *w, uint32_t *h, uint32_t percent) {
+    uint32_t nw = MAX(1, (uint32_t)lround(*w * percent / 100.0)), nh = MAX(1, (uint32_t)lround(*h * percent / 100.0));
+    NSMutableData *out = [NSMutableData dataWithLength:(size_t)nw * nh * 4];
+    vImage_Buffer from = { (void *)d.bytes, *h, *w, (size_t)*w * 4 }, to = { out.mutableBytes, nh, nw, (size_t)nw * 4 };
+    if (!out || vImageScale_ARGB8888(&from, &to, NULL, kvImageHighQualityResampling)) return nil;
+    *w = nw; *h = nh;
+    return out;
+}
 // kind 0: main preview, only the newest matters. kind 1: thumbnails. kind 2: the Loupe's close-up, newest only.
-// For a preview, w x h > 0 shows that window of the full-size crop centred on (cx, cy), in 0...1.
+// For a preview, w x h > 0 shows that window of the full-size crop centred on (cx, cy), in 0...1. `edge` is then the
+// percentage to shrink it to, or 0.
 uint32_t lab_render(int32_t kind, const uint8_t *path, size_t pn, const float *p, size_t n, const float *geo, size_t gn, uint32_t edge, uint32_t w, uint32_t h, float cx, float cy) {
     uint32_t s = new_job();
     NSString *file = str(path, pn);
@@ -325,6 +335,7 @@ uint32_t lab_render(int32_t kind, const uint8_t *path, size_t pn, const float *p
             }
             uint32_t rw = 0, rh = 0;
             NSData *d = t ? safely(t, params.bytes, g, view, &TO_SRGB, &rw, &rh) : nil;
+            if (d && zoom && edge > 0 && edge < 100) d = shrink(d, &rw, &rh, edge);
             if (d && kind == 0) measure(d);
             finish_job(s, d ? 1 : -1, d, rw, rh);
         }

@@ -1,0 +1,136 @@
+namespace gr_transfer
+
+/// A 6000 x 4000 photo zoomed to 100% in a 1360 x 880 window on a Retina screen.
+priv fn zoomed() -> Lab {
+    let l = Lab.new("/none", "/none", "/none")
+    l.files = ["/A.JPG", "/B.JPG"]
+    l.ready = true
+    l.win_w = 1360.0
+    l.win_h = 880.0
+    l.scale = 2.0
+    l.relist()
+    l.photo_w = 6000.0
+    l.photo_h = 4000.0
+    l.info_for = l.photos[l.focus].path.clone()
+    l.shown = l.info_for.clone()
+    l.zoom = true
+    l.main_dirty = false
+    l
+}
+priv fn about(a: f64, b: f64) -> bool { std.f64.abs(a - b) < 0.004 }
+/// A point of the map, from its box's corner.
+priv fn on_map(l: Lab, x: f64, y: f64) -> (f32, f32) {
+    let (w, h) = l.nav_size()
+    let (_, _, left) = l.nav_box()
+    (left + x.to_f32() * w, NAV_PAD + y.to_f32() * h)
+}
+priv fn foot(l: Lab, off: f32) -> (f32, f32) { let (wide, high, _) = l.nav_box(); (wide / 2.0 + off, high - 10.0) }
+
+test "the navigation box grows under the pointer and its rectangle moves the view" {
+    let l = zoomed()
+    let (w, _) = l.nav_size()
+    l.nav_hears(.Move { x: 20.0, y: 20.0 })
+    let (big, _) = l.nav_size()
+    assert big > w * 1.5
+    // The rectangle is held where it was picked up.
+    let (x, y) = on_map(l, 0.55, 0.52)
+    l.nav_hears(.Down { x, y })
+    assert about(l.cx, 0.5) && about(l.cy, 0.5)
+    let (x2, y2) = on_map(l, 0.45, 0.62)
+    l.nav_hears(.Move { x: x2, y: y2 })
+    assert about(l.cx, 0.4) && about(l.cy, 0.6) && l.main_dirty
+    // It stops at the photo's edge, also when the pointer leaves the box, and comes straight back.
+    l.nav_hears(.Move { x: -500.0, y: -500.0 })
+    let v = l.in_view()
+    assert about(v.x, 0.0) && about(v.y, 0.0) && about(l.cx, v.w / 2.0)
+    l.nav_hears(.Leave)
+    assert l.nav.over
+    l.nav_hears(.Up { x: -500.0, y: -500.0 })
+    assert !l.nav.over
+    // A click off the rectangle brings it there.
+    l.nav_hears(.Move { x: 20.0, y: 20.0 })
+    let (x3, y3) = on_map(l, 0.7, 0.3)
+    l.nav_hears(.Down { x: x3, y: y3 })
+    assert about(l.cx, 0.7) && about(l.cy, 0.3)
+}
+
+test "the arrows and the number set the zoom" {
+    let l = zoomed()
+    l.nav_hears(.Move { x: 20.0, y: 20.0 })
+    for _ in 0..3 { let (x, y) = foot(l, -29.0); l.nav_hears(.Down { x, y }); l.nav_hears(.Up { x, y }) }
+    assert l.level == 0.7
+    let was = l.in_view().w
+    let (x, y) = foot(l, 0.0)
+    l.nav_hears(.Down { x, y })
+    l.nav_hears(.Move { x: x + 70.0, y })
+    l.nav_hears(.Up { x: x + 70.0, y })
+    assert l.level > 1.35 && l.level < 1.45 && about(l.in_view().w, was * 0.7 / l.level)
+    l.nav_hears(.Move { x: 20.0, y: 20.0 })
+    for _ in 0..30 { let (a, b) = foot(l, 29.0); l.nav_hears(.Down { x: a, y: b }); l.nav_hears(.Up { x: a, y: b }) }
+    assert l.level == MOST
+    for _ in 0..30 { let (a, b) = foot(l, -29.0); l.nav_hears(.Down { x: a, y: b }); l.nav_hears(.Up { x: a, y: b }) }
+    // The whole photo fits now, so there is nowhere to go.
+    let v = l.in_view()
+    assert l.level == LEAST && v.w == 1.0 && v.h == 1.0
+    l.aim(0.9, 0.1)
+    assert l.cx == 0.5 && l.cy == 0.5
+}
+
+test "the rectangle marks what the picture shows, and the lens agrees, at every zoom" {
+    for level in [0.35f64, 0.7, 1.0, 2.5] {
+        let l = zoomed()
+        l.level = level
+        l.main_level = level
+        l.aim(0.62, 0.41)
+        let v = l.in_view()
+        let shrink = std.f64.min(level, 1.0)
+        l.main = Tile { image: ui.ImageId { raw: 1 }, w: (v.w * 6000.0 * shrink).to_u64(), h: (v.h * 4000.0 * shrink).to_u64(), state: .Ready }
+        let r = l.print_rect()
+        let (vw, vh) = l.viewer()
+        assert std.f32.abs(r.w - std.num.min(vw, (6000.0 * level / 2.0).to_f32())) < 3.0 && std.f32.abs(r.h - std.num.min(vh, (4000.0 * level / 2.0).to_f32())) < 3.0
+        l.loupe.open = true
+        l.loupe.seat = .View
+        l.loupe.x = (r.x + r.w / 4.0).to_f64()
+        l.loupe.y = (r.y + r.h / 4.0).to_f64()
+        if l.loupe_spot() is .Some(s) { assert about(s.x, v.x + v.w / 4.0) && about(s.y, v.y + v.h / 4.0) } else { assert false }
+    }
+}
+
+test "the navigation box shows only while zoomed, answers through the window, and fits any crop" {
+    provide { std.sys.Host, Dark } {
+        for size in [(1040.0f32, 680.0f32), (1360.0, 880.0), (2560.0, 1410.0)] { for crop in [Frame {}, Frame { x: 0.4, y: 0.0, w: 0.1, h: 1.0 }, Frame { x: 0.0, y: 0.4, w: 1.0, h: 0.1 }] {
+            let d = desk()?
+            let l = zoomed()
+            l.pack = d.lab.pack.clone()
+            for _ in 0..l.pack.films.len() { l.films.push(Tile.empty()) }
+            l.win_w = size.0
+            l.win_h = size.1
+            l.photos[l.focus].look.set_frame(crop)
+            l.main = Tile { image: ui.ImageId { raw: 1 }, w: 1600, h: 1200, state: .Ready }
+            l.main_level = 1.0
+            d.lab = move l
+            let sh = ui.FakeShell {}
+            let w = ui.Scene.open<Msg>(8192, size.0, size.1)
+            w.step_with(d, mut sh, ui.OutlineText {}, show)
+            let viewer = ui.key("root").child("lab").child("viewer")
+            let key = viewer.child("nav").child("box")
+            let all = spot(w, viewer)
+            let small = spot(w, key)
+            assert near_enough(right_edge(small), right_edge(all) - NAV_EDGE) && near_enough(small.y, all.y + NAV_EDGE) && small.w < 125.0
+            w.input_with(mut d, .Move { x: small.x + small.w / 2.0, y: small.y + 12.0 }, show, act)
+            assert d.lab.nav.over
+            w.step_with(d, mut sh, ui.OutlineText {}, show)
+            let grown = spot(w, key)
+            assert near_enough(right_edge(grown), right_edge(small)) && grown.h >= small.h && grown.w >= small.w && grown.x > all.x
+            let map = spot(w, key.child("map").child("bed"))
+            let mark = spot(w, key.child("map").child("bed").child("at").child("view"))
+            assert mark.x >= map.x - 0.5 && mark.y >= map.y - 0.5 && right_edge(mark) <= right_edge(map) + 0.5 && mark.y + mark.h <= map.y + map.h + 0.5
+            // A press on the box is not a press on the photo.
+            w.input_with(mut d, .Down { x: map.x + 2.0, y: map.y + 2.0 }, show, act)
+            w.input_with(mut d, .Up { x: map.x + 2.0, y: map.y + 2.0 }, show, act)
+            assert d.lab.zoom && d.lab.in_view().x == 0.0
+            d.lab.on(LabMsg.Zoom)
+            assert !d.lab.nav_on_show() && !d.lab.nav.over
+        } }
+    }
+}

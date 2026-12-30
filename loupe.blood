@@ -150,9 +150,7 @@ pub fn Lab.print_rect(l: Lab) -> ui.Rect {
     let (vw, vh) = l.viewer()
     let iw = l.main.w.to_f64().to_f32()
     let ih = l.main.h.to_f64().to_f32()
-    let margin: f32 = if l.zoom { 0.0 } else if l.full { 24.0 } else { 40.0 }
-    let fit = std.num.min((vw - margin) / iw, (vh - margin) / ih)
-    let k = if l.zoom && iw > 400.0 { std.num.min(1.0f32 / l.scale, fit) } else { fit }
+    let k = l.print_scale(vw, vh)
     ui.Rect { x: l.viewer_x() + (vw - iw * k) / 2.0, y: TOOLBAR_H + (vh - ih * k) / 2.0, w: iw * k, h: ih * k }
 }
 
@@ -193,8 +191,9 @@ pub fn Lab.loupe_spot(l: Lab) -> Option<LoupeSpot> {
             let k = l.photos[l.focus].look
             let cw = std.f64.round(l.photo_w * k.crop_w)
             let ch = std.f64.round(l.photo_h * k.crop_h)
-            let w = l.main.w.to_f64()
-            let h = l.main.h.to_f64()
+            let shrink = if l.main_level > 0.0 { std.f64.min(l.main_level, 1.0) } else { 1.0 }
+            let w = std.f64.min(l.main.w.to_f64() / shrink, cw)
+            let h = std.f64.min(l.main.h.to_f64() / shrink, ch)
             .Some(LoupeSpot { at: l.focus, x: (view_start(l.cx, w, cw) + fx * w) / cw, y: (view_start(l.cy, h, ch) + fy * h) / ch })
         }
     }

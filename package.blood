@@ -12,7 +12,7 @@ Package {
         macos: Link {
             c_sources: ["native/shim.m", "native/lab.m", "native/sheet.m", "native/loupe.m", "native/library.m"]
             c_flags: ["-fobjc-arc"]
-            frameworks: ["AppKit", "CoreBluetooth", "CoreLocation", "CoreWLAN", "ImageIO", "CoreGraphics", "ImageCaptureCore", "Metal", "QuartzCore", "MetalPerformanceShaders", "CoreImage"]
+            frameworks: ["Accelerate", "AppKit", "CoreBluetooth", "CoreLocation", "CoreWLAN", "ImageIO", "CoreGraphics", "ImageCaptureCore", "Metal", "QuartzCore", "MetalPerformanceShaders", "CoreImage"]
         }
     } }
 }

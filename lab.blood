@@ -56,7 +56,7 @@ pub enum LabMsg {
     Favourite, Remove, Delete, Trash, TrashNo, Filter { ix: u64 }, Order, Grid, GridPage { by: i64 }, Open { at: u64 }
     Light { ix: u64 }, Glass { ix: u64 }, Cross, SaveLook, UseLook { ix: u64 }, DropLook, Rename, Named
     Brush { ix: u64 }, SpotDrag { kind: ui.DragKind, x: f32, y: f32 }, SpotSize { value: f32 }, SpotEv { value: f32 }, SpotRemove
-    Before, Zoom, Full, Undo, Redo, Scroll { by: f32 }, Loupe { m: LoupeMsg }, Lib { m: LibMsg }
+    Before, Zoom, Full, Undo, Redo, Scroll { by: f32 }, Loupe { m: LoupeMsg }, Nav { m: NavMsg }, Lib { m: LibMsg }
     Drag { kind: ui.DragKind, x: f32, y: f32, dx: f32, dy: f32 }, Stop, AddFolder
     Crop, CropCancel, CropReset, CropFlip, CropRatio { ix: u64 }, CropAngle { value: f32 }, CropDrag { kind: ui.DragKind, x: f32, y: f32, dx: f32, dy: f32, near_x: f32, near_y: f32 }
     Export, ExportClose, ExportGo, ExportPick { ix: u64 }, ExportBorder { ix: u64 }, ExportFolder, Sheets, Anchor { ix: u64, kind: ui.DragKind, dx: f32, dy: f32, w: f32, h: f32 }
@@ -119,6 +119,11 @@ pub struct Lab {
     settle: u64 = 0
     before: bool = false
     zoom: bool = false
+    level: f64 = 1.0 // screen pixels for each photo pixel while zoomed
+    asked_level: f64 = 0.0
+    main_level: f64 = 0.0 // the level the picture on show was made at, 0 when it is the whole photo
+    nav: Nav = Nav {}
+    map: Print = Print { path: "", tile: Tile.empty(), edge: 0, look: Look {} }
     cx: f64 = 0.5
     cy: f64 = 0.5
     from_x: f64 = 0.5
@@ -470,7 +475,7 @@ pub fn Lab.marked(l: Lab) -> u64 {
 pub fn Lab.busy(l: Lab) -> bool {
     if l.photos.is_empty() { return l.main_busy || !l.batch.is_empty() || !l.stale.is_empty() || l.unknown > 0 || l.covers_due() }
     l.main_dirty || l.main_busy || l.settle > 0 || l.resized > 0 || !l.batch.is_empty()
-        || l.tiles_due() || l.loupe_busy() || l.unknown > 0 || l.covers_due() || l.held_due() || l.prints_busy()
+        || l.tiles_due() || l.loupe_busy() || l.unknown > 0 || l.covers_due() || l.held_due() || l.prints_busy() || l.map_busy()
 }
 
 fn Lab.on_strip(l: Lab, i: u64) -> bool {
@@ -823,7 +828,7 @@ pub fn Lab.on(mut l: Lab, m: LabMsg) needs { Dark, std.sys.Fs } {
         .Format { ix } => l.edit(0) { mut k => k.format = ix }
         .ResetPart { ix } => { l.edit_some(0, ix == 5) { mut k => reset_part(mut k, ix) }; if ix == 5 { l.spot = 99 } }
         .Fold { ix } => l.open[ix] = !l.open[ix]
-        .Zoom => { l.let_go_of_held(); l.grid = false; l.brush = 0; l.zoom = !l.zoom; l.cx = 0.5; l.cy = 0.5; l.main_dirty = true }
+        .Zoom => { l.let_go_of_held(); l.grid = false; l.brush = 0; l.zoom = !l.zoom; l.level = 1.0; l.nav = Nav {}; l.cx = 0.5; l.cy = 0.5; l.main_dirty = true }
         .Full => { l.let_go_of_held(); l.full = !l.full; l.grid = false; if l.zoom { l.main_dirty = true } }
         .Undo => { let step = try l.undo.pop(); if move step is .Ok(u) { l.redo.push(l.restore(u)) } }
         .Redo => { let step = try l.redo.pop(); if move step is .Ok(u) { l.undo.push(l.restore(u)) } }
@@ -917,19 +922,19 @@ pub fn Lab.on(mut l: Lab, m: LabMsg) needs { Dark, std.sys.Fs } {
         }
         .Before => { l.before = !l.before; l.main_dirty = true }
         .Lib { m } => l.lib(m)
+        .Nav { m } => l.nav_hears(m)
         .Loupe { m } => l.loupe_on(m, if m is .Toggle { Dark.loupe_pointer() } else { 0 })
         .Drag { kind, x, y, dx, dy } => {
             if kind == .Start { l.from_x = l.cx; l.from_y = l.cy }
             if kind == .Move && l.zoom && l.main.w > 0 {
-                l.cx = std.f64.clamp(l.from_x - (dx * l.scale).to_f64() / (l.photo_w * l.photos[l.focus].look.crop_w), 0.0, 1.0)
-                l.cy = std.f64.clamp(l.from_y - (dy * l.scale).to_f64() / (l.photo_h * l.photos[l.focus].look.crop_h), 0.0, 1.0)
-                l.main_dirty = true
+                let (cw, ch) = l.crop_size()
+                l.aim(l.from_x - (dx * l.scale).to_f64() / l.level / cw, l.from_y - (dy * l.scale).to_f64() / l.level / ch)
             }
             if kind == .End && std.f32.abs(dx) + std.f32.abs(dy) < 5.0 {
                 l.zoom = !l.zoom
-                l.cx = x.to_f64()
-                l.cy = y.to_f64()
-                l.main_dirty = true
+                l.level = 1.0
+                l.nav = Nav {}
+                l.aim(x.to_f64(), y.to_f64())
             }
         }
         .Crop => {
@@ -1118,12 +1123,13 @@ pub fn Lab.pump(mut l: Lab, mut sh: ui.Window, mut pixels: Vec<u8>) -> bool need
     if l.unknown > 0 { let left = l.unknown; l.learn_facts(); if l.unknown != left { changed = true } }
     if l.pump_pictures(mut sh, mut pixels) { changed = true }
     if l.pump_prints(mut sh, mut pixels) { changed = true }
+    if l.pump_map(mut sh, mut pixels) { changed = true }
 
     if l.main_busy {
         l.main.state = .Loading
         if collect_tile(mut l.main, mut sh, mut pixels) {
             l.main_busy = false
-            if l.main.state == .Ready || l.main.state == .Failed { l.main_whole = l.asked_whole; l.shown = l.asked.clone(); l.waited = 0 }
+            if l.main.state == .Ready || l.main.state == .Failed { l.main_whole = l.asked_whole; l.main_level = l.asked_level; l.shown = l.asked.clone(); l.waited = 0 }
             changed = true
             if l.focus < l.photos.len() && l.shown != l.photos[l.focus].path { l.main_dirty = true }
             if Dark.histogram(mut pixels, HIST_W.to_u32(), HIST_H.to_u32()) == 1 { l.hist = sh.replace_image(l.hist, pixels.view_of()[0..HIST_W * HIST_H * 4], HIST_W, HIST_H) }
@@ -1139,10 +1145,14 @@ pub fn Lab.pump(mut l: Lab, mut sh: ui.Window, mut pixels: Vec<u8>) -> bool need
         l.asked_whole = l.cropping
         l.asked = l.photos[l.focus].path.clone()
         let shape = geometry(l.photos[l.focus].look, 0.0, 0, 0, 0, false, l.cropping)
-        let w = if l.zoom { std.num.min(vw * l.scale, ZOOM_W).to_f64().to_u64().to_u32() } else { 0u32 }
-        let h = if l.zoom { std.num.min(vh * l.scale, ZOOM_H).to_f64().to_u64().to_u32() } else { 0u32 }
+        // The window onto the photo, in its pixels. Below 100% the picture that comes back is shrunk to the screen's.
+        let shrink = std.f64.min(l.level, 1.0)
+        let w = if l.zoom { std.f64.min((vw * l.scale).to_f64() / l.level, ZOOM_W.to_f64() / shrink).to_u64().to_u32() } else { 0u32 }
+        let h = if l.zoom { std.f64.min((vh * l.scale).to_f64() / l.level, ZOOM_H.to_f64() / shrink).to_u64().to_u32() } else { 0u32 }
+        let size = if l.zoom { std.f64.round(shrink * 100.0).to_u64() } else { l.edge }
+        l.asked_level = if l.zoom { l.level } else { 0.0 }
         if l.info_for != l.photos[l.focus].path { l.read_info() }
-        l.main.req = Dark.render(0, l.photos[l.focus].path, p, shape, l.edge.to_u32(), w, h, l.cx.to_f32(), l.cy.to_f32())
+        l.main.req = Dark.render(0, l.photos[l.focus].path, p, shape, size.to_u32(), w, h, l.cx.to_f32(), l.cy.to_f32())
         l.main_busy = true
         l.main_dirty = false
     }
@@ -1537,10 +1547,7 @@ fn draw_picture(l: Lab, mut v: ui.View<Msg>) {
     let room = if l.cropping { height - CROP_BAR } else { height }
     let iw = l.main.w.to_f64().to_f32()
     let ih = l.main.h.to_f64().to_f32()
-    let margin: f32 = if l.zoom { 0.0 } else if l.full { 24.0 } else { 40.0 }
-    // At actual size one photo pixel is one screen pixel.
-    let fit = std.num.min((width - margin) / iw, (room - margin) / ih)
-    let k = if l.zoom && iw > 400.0 { std.num.min(1.0f32 / l.scale, fit) } else { fit }
+    let k = l.print_scale(width, room)
     let bad = text_style(mut v, 13.0, ui.FACE_REGULAR, SOFT)
     if l.comparing() {
         v.stack("viewer", ui.Box { h: .Fill, style: bg }) { mut v => draw_compare(l, mut v, width, height) }
@@ -1574,13 +1581,14 @@ fn draw_picture(l: Lab, mut v: ui.View<Msg>) {
         if l.cropping {
             v.col("bar", ui.Box { h: .Fill, align: .Center, justify: .End, pad: ui.Insets { bottom: 14.0 } }) { mut v => draw_crop_bar(l, mut v, width) }
         }
-        if l.before || l.zoom {
+        if l.before {
             let tag = v.style(ui.Style { radius: 4.0, pad: ui.Insets.xy(9.0, 4.0), bg: .Some(ui.Color.from_rgb(0x161616, 0.82)) })
             let ink = text_style(mut v, 11.0, ui.FACE_MEDIUM, WHITE)
             v.row("tag", ui.Box { pad: ui.Insets.xy(12.0, 12.0) }) { mut v =>
-                v.row("bg", ui.Box { w: .Hug, style: tag }) { mut v => v.text_box("t", if l.before && l.zoom { "Original, actual size" } else if l.before { "Original" } else { "Actual size" }, .Hug, .Hug, ink) }
+                v.row("bg", ui.Box { w: .Hug, style: tag }) { mut v => v.text_box("t", "Original", .Hug, .Hug, ink) }
             }
         }
+        draw_nav(l, mut v)
     }
     v.on_input(|move e| l.loupe_hears(e, .View))
 }

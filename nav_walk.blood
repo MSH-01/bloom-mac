@@ -1,0 +1,77 @@
+/// GR_LABTEST=nav zooms into a photo and works the navigation box with real clicks and drags, on the roll from
+/// tools/shelf_roll.py. Pictures go to /tmp/gr-nav-shots.
+namespace gr_transfer
+
+fn nav_shot(mut r: ui.app.Runner<ui.app.Main, Msg>, name: str) needs { ui.WindowHost } { let _ = r.with_window(ui.app.MAIN, |mut sh| { let _ = sh.screenshot("/tmp/gr-nav-shots/$name.png") }) }
+/// A point of the map, in the window.
+fn Lab.map_point(l: Lab, x: f32, y: f32) -> (f32, f32) {
+    let (w, h) = l.nav_size()
+    let (wide, _, left) = l.nav_box()
+    let (vw, _) = l.viewer()
+    (l.viewer_x() + vw - NAV_EDGE - wide + left + x * w, TOOLBAR_H + NAV_EDGE + NAV_PAD + y * h)
+}
+fn Lab.map_foot(l: Lab, off: f32) -> (f32, f32) {
+    let (wide, high, _) = l.nav_box()
+    let (vw, _) = l.viewer()
+    (l.viewer_x() + vw - NAV_EDGE - wide / 2.0 + off, TOOLBAR_H + NAV_EDGE + high - NAV_FOOT / 2.0)
+}
+
+pub fn walk_nav(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut pixels: Vec<u8>) needs { Cam, Dark, Hand, std.sys.Fs, ui.WindowHost } {
+    std.sys.Fs.make_dir_all("/tmp/gr-nav-shots") ?? ()
+    a.on(Msg.Tab { ix: 1 })
+    run_for(mut r, mut a, mut pixels, 1200)
+    settle(mut r, mut a, mut pixels)
+    a.on(lab_msg(LabMsg.Click { at: 1, cmd: false, shift: false }))
+    settle(mut r, mut a, mut pixels)
+    Hand.press("z", 6)
+    settle(mut r, mut a, mut pixels)
+    wrong(a.lab.nav_on_show() && !a.lab.map.tile.image.is_none(), "zooming in showed no map")
+    nav_shot(mut r, "01-small")
+    let (x, y) = a.lab.map_point(0.5, 0.5)
+    Hand.mouse(0, x, y)
+    run_for(mut r, mut a, mut pixels, 300)
+    wrong(a.lab.nav.over, "the box did not grow under the pointer")
+    nav_shot(mut r, "02-grown")
+    let (x0, y0) = a.lab.map_point(a.lab.cx.to_f32(), a.lab.cy.to_f32())
+    let (x1, y1) = a.lab.map_point(0.25, 0.7)
+    pull(mut r, mut a, mut pixels, x0, y0, x1, y1, false)
+    settle(mut r, mut a, mut pixels)
+    wrong(std.f64.abs(a.lab.cx - 0.25) < 0.02 && std.f64.abs(a.lab.cy - 0.7) < 0.02, "dragging the rectangle went to ${a.lab.cx} ${a.lab.cy}")
+    nav_shot(mut r, "03-moved")
+    for _ in 0..3 { let (fx, fy) = a.lab.map_foot(-29.0); Hand.mouse(1, fx, fy); run_for(mut r, mut a, mut pixels, 250) }
+    settle(mut r, mut a, mut pixels)
+    wrong(a.lab.level == 0.7, "three clicks on the left arrow gave ${a.lab.level}")
+    nav_shot(mut r, "04-seventy")
+    let (nx, ny) = a.lab.map_foot(0.0)
+    pull(mut r, mut a, mut pixels, nx, ny, nx + 110.0, ny, false)
+    settle(mut r, mut a, mut pixels)
+    wrong(a.lab.level > 1.9 && a.lab.level < 2.3, "dragging the number gave ${a.lab.level}")
+    nav_shot(mut r, "05-two-hundred")
+    Hand.mouse(0, 500.0, 500.0)
+    run_for(mut r, mut a, mut pixels, 300)
+    wrong(!a.lab.nav.over, "the box stayed grown")
+    let from = a.lab.cx
+    pull(mut r, mut a, mut pixels, 500.0, 500.0, 400.0, 460.0, false)
+    settle(mut r, mut a, mut pixels)
+    wrong(a.lab.cx > from, "dragging the photo did not move the view")
+    a.lab.set_level(0.2)
+    settle(mut r, mut a, mut pixels)
+    nav_shot(mut r, "06-twenty")
+    // A tall, narrow crop at the smallest window.
+    a.on(lab_msg(LabMsg.Zoom))
+    a.lab.photos[a.lab.focus].look.set_frame(Frame { x: 0.4, y: 0.0, w: 0.2, h: 1.0 })
+    a.lab.main_dirty = true
+    Cam.test_resize(1040, 680)
+    run_for(mut r, mut a, mut pixels, 700)
+    Hand.press("z", 6)
+    settle(mut r, mut a, mut pixels)
+    let (tx, ty) = a.lab.map_point(0.5, 0.5)
+    Hand.mouse(0, tx, ty)
+    run_for(mut r, mut a, mut pixels, 300)
+    nav_shot(mut r, "07-narrow")
+    Hand.press("z", 6)
+    settle(mut r, mut a, mut pixels)
+    wrong(!a.lab.nav_on_show() && a.lab.map.path.is_empty(), "the box stayed after zooming out")
+    Cam.log("nav: finished")
+    a.quit = true
+}
