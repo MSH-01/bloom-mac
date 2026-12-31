@@ -1,9 +1,39 @@
 #!/bin/sh
-# Redraws the icon and compiles it into ../compiled (Assets.car for current macOS, AppIcon.icns for older ones).
+# Rebuild the two Display P3 sources, asset catalog and full-size ICNS.
 set -eu
 cd "$(dirname "$0")"
 mkdir -p AppIcon.icon/Assets ../compiled
-swift draw.swift
-mv film.png lens.png AppIcon.icon/Assets/
-xcrun actool AppIcon.icon --compile ../compiled --platform macosx --minimum-deployment-target 15.0 --app-icon AppIcon \
-  --output-partial-info-plist ../compiled/icon.plist --errors --warnings
+build=$(mktemp -d "$PWD/.build.XXXXXX")
+trap 'rm -rf "$build"' EXIT
+swiftc -O -warnings-as-errors draw.swift -o "$build/draw"
+export TMPDIR="$build"
+"$build/draw" sakura.png
+
+compile_icon() {
+    # actool reports asset errors and warnings on stdout. Keep service logs
+    # separate (headless Xcode may also try to connect to CoreSimulator).
+    xcrun actool "$1" --compile ../compiled --platform macosx \
+        --minimum-deployment-target 15.0 --app-icon AppIcon \
+        --standalone-icon-behavior all --output-partial-info-plist ../compiled/icon.plist \
+        --output-format human-readable-text --errors --warnings \
+        >"$build/report" 2>"$build/services"
+}
+if ! compile_icon AppIcon.icon; then
+    # Icon Composer requires Launch Services to identify the .icon package.
+    # Only use a flat catalog when that service is unavailable.
+    if ! grep -q 'Icon export exited with status 255' "$build/report" ||
+       ! grep -q 'AppIcon.icon.*couldn.*be opened' "$build/services"; then
+        cat "$build/report" "$build/services" >&2
+        exit 1
+    fi
+    echo 'Using the rounded macOS app icon set (Icon Composer unavailable).'
+    setdir="$build/Artwork.xcassets/AppIcon.appiconset"
+    mkdir -p "$setdir"
+    echo '{"info":{"author":"xcode","version":1}}' > "$build/Artwork.xcassets/Contents.json"
+    "$build/draw" sakura.png "$setdir"
+    if ! compile_icon "$build/Artwork.xcassets"; then
+        cat "$build/report" "$build/services" >&2
+        exit 1
+    fi
+fi
+cat "$build/report"
