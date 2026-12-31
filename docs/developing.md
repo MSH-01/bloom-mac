@@ -15,6 +15,7 @@ Needs macOS 15 or later, Xcode's command line tools and [Blood](https://blood-la
                              # tools/shelf_roll.py PHOTOS..., then GR_LABTEST=shelf, works the library with clicks, drags and typing
                              # GR_LABTEST=window, on the same roll, turns photos, pulls the edges, opens Import and fills the screen
                              # GR_LABTEST=tone opens Settings and looks at every screen from dark to light
+                             # GR_LABTEST=fold opens and shuts a section of the Adjust panel, timing each step
                              # GR_LABTEST=files drops files in, with /tmp/gr-files made by tools/drop_files.sh
 
 The window code is Blood; `native/` holds the Objective-C for macOS services and the Metal for pixels.

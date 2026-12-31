@@ -35,7 +35,7 @@ priv fn press(mut w: ui.Scene<Msg>, mut d: Desk, r: ui.Rect) {
     w.input_with(mut d, .Up { x, y }, show, hear)
 }
 
-priv fn row(part: str, name: str) -> ui.Id { ui.key("root").child("lab").child("films").child("parts").child("list").child(part).child(name) }
+priv fn row(part: str, name: str) -> ui.Id { ui.key("root").child("lab").child("films").child("parts").child("list").child("$part fold").child(part).child(name) }
 
 test "dragging a slider sets that control, and catches at neutral" {
     provide { std.sys.Host } {
@@ -361,5 +361,63 @@ test "the loupe and the dodging brush take turns" {
         assert l.loupe.open && l.brush == 0
         l.on(LabMsg.Brush { ix: 2 })
         assert !l.loupe.open && l.brushing()
+    }
+}
+
+test "a section folds out from under its bar, pushes the rest down, and turns round halfway without a jump" {
+    provide { std.sys.Host } {
+        let d = desk()?
+        d.lab.left = 2
+        let sh = ui.FakeShell {}
+        let w = ui.Scene.open<Msg>(8192, 1360.0, 2400.0)
+        let list = ui.key("root").child("lab").child("films").child("parts").child("list")
+        let now: u64 = 1000000000
+        w.step_with(d, mut sh, ui.OutlineText {}, show)
+        d.lab.note_folds(w, ui.key("root"))
+        let film = spot(w, list.child("Film")).y
+        let full = spot(w, list.child("p0 fold")).h
+        assert full > 60.0 && near_enough(full, d.lab.talls[0]) && w.rect_of(list.child("p4 fold")).is_none()
+        // One frame: whatever the spring says is drawn, then the heights are noted as the app does.
+        let frame = 16000000u64
+        d.lab.open[0] = false
+        let last = full
+        for _ in 0..6 {
+            now += frame
+            w.input_with(mut d, .Tick { now_ns: now }, show, hear)
+            w.invalidate()
+            w.step_with(d, mut sh, ui.OutlineText {}, show)
+            d.lab.note_folds(w, ui.key("root"))
+            let h = spot(w, list.child("p0 fold")).h
+            assert h <= last && h > 0.0 && near_enough(d.lab.talls[0], full) // what is inside keeps its size
+            assert near_enough(spot(w, list.child("Film")).y, film - full + h)
+            last = h
+        }
+        assert last < full - 5.0
+        d.lab.open[0] = true
+        let turned = last
+        for i in 0..60 {
+            now += frame
+            w.input_with(mut d, .Tick { now_ns: now }, show, hear)
+            w.invalidate()
+            w.step_with(d, mut sh, ui.OutlineText {}, show)
+            if i == 0 { assert std.f32.abs(spot(w, list.child("p0 fold")).h - turned) < 20.0 }
+        }
+        assert near_enough(spot(w, list.child("p0 fold")).h, full) && near_enough(spot(w, list.child("Film")).y, film)
+        // One that was never open yet has no height until it has been laid out once, then opens all the way.
+        d.lab.open[4] = true
+        for _ in 0..60 {
+            now += frame
+            w.input_with(mut d, .Tick { now_ns: now }, show, hear)
+            w.invalidate()
+            w.step_with(d, mut sh, ui.OutlineText {}, show)
+            d.lab.note_folds(w, ui.key("root"))
+        }
+        assert spot(w, list.child("p4 fold")).h > 60.0
+        // With Reduce Motion on, it is simply shut.
+        d.lab.calm = true
+        d.lab.open[0] = false
+        w.invalidate()
+        w.step_with(d, mut sh, ui.OutlineText {}, show)
+        assert w.rect_of(list.child("p0 fold")).is_none()
     }
 }

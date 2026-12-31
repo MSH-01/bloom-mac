@@ -887,12 +887,16 @@ fn turn(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, small: bool) -> bool
 /// The work between turns: finished pictures go up to the window.
 fn after_turn(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut pixels: Vec<u8>) needs { Cam, Dark, std.sys.Fs, ui.WindowHost } {
     upload_thumbs(mut r, mut a, mut pixels)
-    if a.lab.grid && r.find_slot(ui.app.MAIN) is .Some(ix) {
+    let more = false
+    if (a.lab.grid || a.lab.left == 2) && r.find_slot(ui.app.MAIN) is .Some(ix) {
         if r.take_slot(ix) is .Some(slot) {
-            let _ = a.lab.note_seats(mut slot.session.scene, ui.key("window").child("root"))
+            let root = ui.key("window").child("root")
+            if a.lab.grid { let _ = a.lab.note_seats(mut slot.session.scene, root) }
+            more = a.lab.note_folds(slot.session.scene, root)
             r.restore_slot(ix, move slot)
         }
     }
+    if more { r.invalidate(ui.app.MAIN) }
     a.lab.calm = Cam.calm() == 1
     if a.lab.fly_on(Cam.now_us()) { r.invalidate(ui.app.MAIN) }
     let click = Dark.right_click()
@@ -942,6 +946,7 @@ pub fn main() -> u8 {
             if Cam.is_labtest() == 5 { walk_loupe(mut r, mut a, mut pixels); break }
             if Cam.is_labtest() == 15 { walk_promo(mut r, mut a, mut pixels); break }
             if Cam.is_labtest() == 14 { walk_glass(mut r, mut a, mut pixels); break }
+            if Cam.is_labtest() == 16 { walk_fold(mut r, mut a, mut pixels); break }
             if Cam.is_labtest() == 13 { walk_flight(mut r, mut a, mut pixels); break }
             if Cam.is_labtest() == 12 { walk_files(mut r, mut a, mut pixels); break }
             if Cam.is_labtest() == 11 { walk_tone(mut r, mut a, mut pixels); break }

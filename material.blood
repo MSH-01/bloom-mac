@@ -95,6 +95,23 @@ fn carved_symbol(mut v: ui.View<Msg>, key: str, symbol: str, box: f32, size: f32
     }
 }
 
+/// A section's triangle partway round, from pointing right to pointing down. At rest it is the symbol itself.
+fn turning(mut v: ui.View<Msg>, key: str, out: f32) {
+    let now = metal(v, 0x3b3b3b)
+    let ink = pen_over(0xb8b8b8, 0x3b3b3b, now)
+    let edge = stamp(ink, now)
+    let by: f32 = if edge.r > 0.5 { 1.0 } else { -1.0 }
+    v.canvas_static(key, ui.Size { w: 12.0, h: 12.0 }) { mut c =>
+        for (dy, color) in [(by, edge), (0.0f32, rgb(ink))] {
+            let mid = ui.canvas.Pt { x: 6.0, y: 6.0 + dy }
+            let a = ui.canvas.Pt { x: 3.0, y: 3.4 + dy }.rotate(mid, out * 1.5708)
+            let b = ui.canvas.Pt { x: 9.0, y: 6.0 + dy }.rotate(mid, out * 1.5708)
+            let d = ui.canvas.Pt { x: 3.0, y: 8.6 + dy }.rotate(mid, out * 1.5708)
+            c.tri_solid(a, b, d, color, 0u32)
+        }
+    }
+}
+
 /// A button that stands out from its bar.
 fn raised(mut v: ui.View<Msg>, key: str, label: str, high: f32, radius: f32, side: f32, m: Metal, size: f32, weight: u8, ink: u32, off: bool, msg: Msg) {
     let (was, now) = (midway(m.top, m.bottom), midway(metal(v, m.top), metal(v, m.bottom)))

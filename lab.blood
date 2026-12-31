@@ -154,6 +154,7 @@ pub struct Lab {
     resized: u64 = 0
     full: bool = false
     open: [bool; 6] = [true, true, true, true, false, false]
+    talls: [f32; 6] = [0.0; 6] // how high each section's contents were when last on screen
     recipes: Vec<Recipe> = []
     recipe: u64 = 99999 // the saved look in hand
     naming: bool = false // its name is being typed, so letters are not shortcuts
@@ -1535,6 +1536,38 @@ fn draw_spots(l: Lab, mut v: ui.View<Msg>, k: Look, off: bool) {
     v.row("b", ui.Box {}) { mut v => small_button(mut v, "Remove spot", false, lab_msg(LabMsg.SpotRemove)) }
 }
 
+/// The papers that suit the film, the one in use lit up.
+fn draw_papers(l: Lab, mut v: ui.View<Msg>, mono: bool, now: u64) {
+    v.col("p3", ui.Box { pad: ui.Insets.xy(8.0, 6.0) }) { mut v =>
+        for i in 0..l.pack.papers.len() {
+            let q = l.pack.papers[i]
+            if q.mono != mono { continue }
+            let on = i == now
+            let row = v.style(ui.Style { radius: 4.0, bg: .Some(if on { rgb(chosen(v)) } else { ui.Color.clear() }) })
+            let name = text_style(mut v, 11.5, if on { ui.FACE_MEDIUM } else { ui.FACE_REGULAR }, if on { WHITE } else { 0xbdbdbd })
+            let note = text_style(mut v, 11.0, ui.FACE_REGULAR, if on { SOFT } else { FAINT })
+            v.stack(q.id, ui.Box { h: .Fixed(22.0), style: row }) { mut v =>
+                v.row("r", ui.Box { h: .Fill, align: .Center, justify: .SpaceBetween, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+                    v.text_box("n", q.name, .Hug, .Hug, name)
+                    v.text_box("d", if q.id == "mgsplit" { "Soft and hard" } else if q.mono { if i == now { "Ilford" } else { "" } } else { q.note }, .Hug, .Hug, note)
+                }
+                hit(mut v, q.name, 4.0, false, lab_msg(LabMsg.Paper { ix: i }))
+            }
+        }
+    }
+}
+
+/// Notes how high the open sections are, from the window itself, for folding them. True when one changed.
+pub fn Lab.note_folds(mut l: Lab, w: ui.Scene<Msg>, root: ui.Id) -> bool {
+    let list = root.child("lab").child("films").child("parts").child("list")
+    let news = false
+    for i in 0..6u64 {
+        let r = w.rect_of(list.child("p$i fold").child("p$i")) ?? continue
+        if r.h != l.talls[i] { l.talls[i] = r.h; news = true }
+    }
+    news
+}
+
 fn draw_adjust(l: Lab, mut v: ui.View<Msg>) {
     let wide = l.side_w() - 28.0
     let k = l.photos[l.focus].look
@@ -1561,18 +1594,20 @@ fn draw_adjust(l: Lab, mut v: ui.View<Msg>) {
         hairline_h(mut v, "scope line")
         v.scroll("parts", ui.Box { h: .Fill }) { mut v =>
             v.col("list", ui.Box {}) { mut v =>
-                section(mut v, "Exposure", l.open[0], lab_msg(LabMsg.Fold { ix: 0 }), !off && part_changed(k, 0), lab_msg(LabMsg.ResetPart { ix: 0 }))
-                if l.open[0] {
+                let out: [f32; 6] = [0.0; 6]
+                for i in 0..6u64 { out[i] = folded_out(l, mut v, i) }
+                section(mut v, "Exposure", l.open[0], out[0], lab_msg(LabMsg.Fold { ix: 0 }), !off && part_changed(k, 0), lab_msg(LabMsg.ResetPart { ix: 0 }))
+                if out[0] > 0.0 { v.col("p0 fold", folding(mut v, out[0], l.talls[0])) { mut v =>
                     v.col("p0", ui.Box { pad: body }) { mut v =>
                         knob(mut v, wide, "Exposure", .Exposure, k.exposure, signed(k.exposure), -3.0, 3.0, off)
                         knob(mut v, wide, "Warmth", .Warmth, k.warmth, signed(k.warmth), -1.0, 1.0, off)
                         knob(mut v, wide, "Tint", .Tint, k.tint, signed(k.tint), -1.0, 1.0, off)
                     }
-                }
-                section(mut v, "Lens and light", l.open[4], lab_msg(LabMsg.Fold { ix: 4 }), !off && part_changed(k, 4), lab_msg(LabMsg.ResetPart { ix: 4 }))
-                if l.open[4] { v.col("p4", ui.Box { gap: 4.0, pad: body }) { mut v => draw_light(l, mut v, k, f.mono && !off, off) } }
-                section(mut v, "Film", l.open[1], lab_msg(LabMsg.Fold { ix: 1 }), !off && part_changed(k, 1), lab_msg(LabMsg.ResetPart { ix: 1 }))
-                if l.open[1] {
+                } }
+                section(mut v, "Lens and light", l.open[4], out[4], lab_msg(LabMsg.Fold { ix: 4 }), !off && part_changed(k, 4), lab_msg(LabMsg.ResetPart { ix: 4 }))
+                if out[4] > 0.0 { v.col("p4 fold", folding(mut v, out[4], l.talls[4])) { mut v => v.col("p4", ui.Box { gap: 4.0, pad: body }) { mut v => draw_light(l, mut v, k, f.mono && !off, off) } } }
+                section(mut v, "Film", l.open[1], out[1], lab_msg(LabMsg.Fold { ix: 1 }), !off && part_changed(k, 1), lab_msg(LabMsg.ResetPart { ix: 1 }))
+                if out[1] > 0.0 { v.col("p1 fold", folding(mut v, out[1], l.talls[1])) { mut v =>
                     v.col("p1", ui.Box { pad: body }) { mut v =>
                         if !slide || off { knob(mut v, wide, "Film exposure", .Meter, k.meter, signed(k.meter), -2.0, 4.0, off) }
                         knob(mut v, wide, "Push", .Push, k.push, signed(k.push), -1.0, 2.0, off)
@@ -1586,9 +1621,9 @@ fn draw_adjust(l: Lab, mut v: ui.View<Msg>) {
                             choices(mut v, "tank", ["Slide process", "Cross-process"], if k.cross { 1 } else { 0 }, wide, |i| if (i == 1) == k.cross { Msg.LabTick } else { lab_msg(LabMsg.Cross) })
                         }
                     }
-                }
-                section(mut v, if slide && !off { "Slide" } else { "Print" }, l.open[2], lab_msg(LabMsg.Fold { ix: 2 }), !off && part_changed(k, 2), lab_msg(LabMsg.ResetPart { ix: 2 }))
-                if l.open[2] {
+                } }
+                section(mut v, if slide && !off { "Slide" } else { "Print" }, l.open[2], out[2], lab_msg(LabMsg.Fold { ix: 2 }), !off && part_changed(k, 2), lab_msg(LabMsg.ResetPart { ix: 2 }))
+                if out[2] > 0.0 { v.col("p2 fold", folding(mut v, out[2], l.talls[2])) { mut v =>
                     v.col("p2", ui.Box { pad: body }) { mut v =>
                         knob(mut v, wide, "Brightness", .Bright, k.bright, signed(k.bright), -1.5, 1.5, off)
                         knob(mut v, wide, "Contrast", .Contrast, k.contrast, percent(k.contrast), 0.5, 1.5, off)
@@ -1597,29 +1632,13 @@ fn draw_adjust(l: Lab, mut v: ui.View<Msg>) {
                         if !f.mono || off { knob(mut v, wide, "Bleach bypass", .Bleach, k.bleach, percent(k.bleach), 0.0, 1.0, off) }
                         knob(mut v, wide, "Edges", .Edges, k.edges, signed(k.edges), -2.0, 1.0, off)
                     }
-                }
-                section(mut v, "Dodge and burn", l.open[5], lab_msg(LabMsg.Fold { ix: 5 }), !off && part_changed(k, 5), lab_msg(LabMsg.ResetPart { ix: 5 }))
-                if l.open[5] { v.col("p5", ui.Box { gap: 4.0, pad: body }) { mut v => draw_spots(l, mut v, k, off) } }
+                } }
+                section(mut v, "Dodge and burn", l.open[5], out[5], lab_msg(LabMsg.Fold { ix: 5 }), !off && part_changed(k, 5), lab_msg(LabMsg.ResetPart { ix: 5 }))
+                if out[5] > 0.0 { v.col("p5 fold", folding(mut v, out[5], l.talls[5])) { mut v => v.col("p5", ui.Box { gap: 4.0, pad: body }) { mut v => draw_spots(l, mut v, k, off) } } }
                 if !slide && !off {
                     let now = l.pack.paper_for(f, k)
-                    section(mut v, "Paper", l.open[3], lab_msg(LabMsg.Fold { ix: 3 }), part_changed(k, 3), lab_msg(LabMsg.ResetPart { ix: 3 }))
-                    if l.open[3] { v.col("p3", ui.Box { pad: ui.Insets.xy(8.0, 6.0) }) { mut v =>
-                        for i in 0..l.pack.papers.len() {
-                            let q = l.pack.papers[i]
-                            if q.mono != f.mono { continue }
-                            let on = i == now
-                            let row = v.style(ui.Style { radius: 4.0, bg: .Some(if on { rgb(chosen(v)) } else { ui.Color.clear() }) })
-                            let name = text_style(mut v, 11.5, if on { ui.FACE_MEDIUM } else { ui.FACE_REGULAR }, if on { WHITE } else { 0xbdbdbd })
-                            let note = text_style(mut v, 11.0, ui.FACE_REGULAR, if on { SOFT } else { FAINT })
-                            v.stack(q.id, ui.Box { h: .Fixed(22.0), style: row }) { mut v =>
-                                v.row("r", ui.Box { h: .Fill, align: .Center, justify: .SpaceBetween, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
-                                    v.text_box("n", q.name, .Hug, .Hug, name)
-                                    v.text_box("d", if q.id == "mgsplit" { "Soft and hard" } else if q.mono { if i == now { "Ilford" } else { "" } } else { q.note }, .Hug, .Hug, note)
-                                }
-                                hit(mut v, q.name, 4.0, false, lab_msg(LabMsg.Paper { ix: i }))
-                            }
-                        }
-                    } }
+                    section(mut v, "Paper", l.open[3], out[3], lab_msg(LabMsg.Fold { ix: 3 }), part_changed(k, 3), lab_msg(LabMsg.ResetPart { ix: 3 }))
+                    if out[3] > 0.0 { v.col("p3 fold", folding(mut v, out[3], l.talls[3])) { mut v => draw_papers(l, mut v, f.mono, now) } }
                 }
                 let fine = text_style(mut v, 10.0, ui.FACE_REGULAR, 0x606060)
                 v.col("credit", ui.Box { gap: 1.0, pad: ui.Insets.xy(14.0, 14.0) }) { mut v =>

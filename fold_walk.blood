@@ -1,0 +1,68 @@
+/// GR_LABTEST=fold opens and shuts a section of the Adjust panel, with a picture partway. Pictures go to /tmp/gr-fold-shots.
+namespace bloom
+
+/// Where a section's bar is.
+fn bar_of(mut r: ui.app.Runner<ui.app.Main, Msg>, title: str) -> ui.Rect {
+    let at = ui.Rect { x: 0.0, y: -1.0, w: 0.0, h: 0.0 }
+    if r.find_slot(ui.app.MAIN) is .Some(ix) {
+        if r.take_slot(ix) is .Some(slot) {
+            let list = ui.key("window").child("root").child("lab").child("films").child("parts").child("list")
+            if slot.session.scene.rect_of(list.child(title)) is .Some(b) { at = b }
+            r.restore_slot(ix, move slot)
+        }
+    }
+    at
+}
+
+fn film_top(mut r: ui.app.Runner<ui.app.Main, Msg>) -> f32 { bar_of(mut r, "Lens and light").y }
+
+/// Clicks a section's bar, as a hand would.
+fn click_bar(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut pixels: Vec<u8>, title: str) needs { Cam, Dark, Hand, std.sys.Fs, ui.WindowHost } {
+    let b = bar_of(mut r, title)
+    let (x, y) = (b.x + 60.0, b.y + b.h / 2.0)
+    Hand.mouse(0, x, y)
+    run_for(mut r, mut a, mut pixels, 60)
+    Hand.mouse(2, x, y)
+    run_for(mut r, mut a, mut pixels, 60)
+    Hand.mouse(4, x, y)
+}
+
+pub fn walk_fold(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut pixels: Vec<u8>) needs { Cam, Dark, Hand, std.sys.Fs, ui.WindowHost } {
+    std.sys.Fs.make_dir_all("/tmp/gr-fold-shots") ?? ()
+    a.on(Msg.Dialog { open: false })
+    a.on(lab_msg(LabMsg.Film { ix: 1 }))
+    a.lab.left = 2
+    settle(mut r, mut a, mut pixels)
+    let _ = r.with_window(ui.app.MAIN, |mut sh| { let _ = sh.screenshot("/tmp/gr-fold-shots/1-open.png") })
+    let high = film_top(mut r)
+    // Shut, timing where the next bar is after each turn.
+    click_bar(mut r, mut a, mut pixels, "Exposure")
+    let from = Hand.us()
+    let last = high
+    let steps: u64 = 0
+    let each = ""
+    let worst: f32 = 0.0
+    let ended: u64 = 0
+    while Hand.us() - from < 900000 {
+        run_for(mut r, mut a, mut pixels, 8)
+        let y = film_top(mut r)
+        if y != last { steps += 1; worst = std.num.max(worst, std.f32.abs(last - y)); each.push(" ${last - y}"); ended = (Hand.us() - from) / 1000; last = y }
+    }
+    Cam.log("fold: moved ${high - last} points in $steps steps over $ended ms, the longest $worst:$each")
+    wrong(a.lab.calm || (steps >= 6 && worst < (high - last) * 0.35), "the section jumped shut")
+    wrong(last < high - 60.0, "the section did not shut")
+    let _ = r.with_window(ui.app.MAIN, |mut sh| { let _ = sh.screenshot("/tmp/gr-fold-shots/2-shut.png") })
+    click_bar(mut r, mut a, mut pixels, "Exposure")
+    run_for(mut r, mut a, mut pixels, 70)
+    let _ = r.with_window(ui.app.MAIN, |mut sh| { let _ = sh.screenshot("/tmp/gr-fold-shots/3-opening.png") })
+    run_for(mut r, mut a, mut pixels, 900)
+    wrong(film_top(mut r) == high, "the section did not open all the way")
+    // One never opened before.
+    click_bar(mut r, mut a, mut pixels, "Lens and light")
+    run_for(mut r, mut a, mut pixels, 90)
+    let _ = r.with_window(ui.app.MAIN, |mut sh| { let _ = sh.screenshot("/tmp/gr-fold-shots/4-first-time.png") })
+    run_for(mut r, mut a, mut pixels, 900)
+    let _ = r.with_window(ui.app.MAIN, |mut sh| { let _ = sh.screenshot("/tmp/gr-fold-shots/5-both.png") })
+    Cam.log("fold: finished")
+    a.quit = true
+}
