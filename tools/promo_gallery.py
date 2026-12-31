@@ -48,9 +48,6 @@ for gi, (title, day, names) in enumerate(SETS):
         tags.append(dict(path=P(n), stars=STARS.get(n, 0), words=WORDS[title], caption=""))
     groups.append(dict(id=gi + 10, kind=1, name=title, photos=[P(n) for n in names], key=P({"Italian coast": "Back street", "Iceland": "Waterfall", "Mountains": "Jetty", "Still life": "Two cameras", "Animals": "Lioness", "New York": "Brooklyn"}[title])))
 for n, day in LOOSE: put(n, day, 0); tags.append(dict(path=P(n), stars=STARS.get(n, 0), words=["Travel"], caption=""))
-groups.append(dict(id=30, kind=2, name="Portfolio", photos=[P(n) for n in STARS if STARS[n] == 5]))
-groups.append(dict(id=31, kind=2, name="To print", photos=[P(n) for n in ["Black sand", "Jetty", "Flatiron", "Red church"]]))
-groups.append(dict(id=32, kind=3, name="On Portra", query=dict(film="kodak_portra_400")))
 # Two rows of the same width: name, width over height.
 wall, y = [], 0.0
 for row in ([("Waterfall", 4 / 3), ("Black sand", 1.5), ("Defender", 0.75)], [("Blue lagoon", 0.791), ("Red church", 4 / 3), ("Plane wreck", 4 / 3), ("Canyon", 4 / 3)]):
@@ -58,4 +55,13 @@ for row in ([("Waterfall", 4 / 3), ("Black sand", 1.5), ("Defender", 0.75)], [("
     for n, a in row: wall.append((n, x, y, h * a)); x += h * a + 16
     y += h + 16
 groups.append(dict(id=33, kind=4, name="Iceland spread", photos=[P(n) for n, *_ in wall], lays=[dict(path=P(n), x=float(x), y=float(y), w=float(w)) for n, x, y, w in wall]))
+some = lambda id, kind, name, names, within, **more: dict(id=id, kind=kind, name=name, photos=[P(n) for n in names], within=within, **more)
+G = {g["id"]: g for g in groups}
+for id, folder in {10: 20, 11: 20, 12: 20, 13: 21, 14: 21, 33: 15}.items(): G[id]["within"] = folder
+G[10]["open"] = G[12]["open"] = False
+# The panel lists each level in this order: a tree with some branches open and some closed.
+groups = [G[15], some(34, 2, "Best of the trip", ["Waterfall", "Black sand", "Plane wreck", "Red church"], 15), G[33],
+ some(20, 0, "Travel", [], 0), G[11], some(35, 2, "Back streets", ["Back street", "Shutters", "Sea steps"], 11), G[10], some(36, 2, "Towers", ["Empire State", "Flatiron", "Midtown"], 10), G[12], some(37, 2, "Castle, two ways", ["Castle", "Castle 2"], 12),
+ some(21, 0, "Close to home", [], 0), G[14], G[13],
+ some(30, 2, "Portfolio", [n for n in STARS if STARS[n] == 5], 0), some(32, 3, "On Portra", [], 0, query=dict(film="kodak_portra_400"))]
 json.dump(dict(looks=[dict(path=P(n), look=dict(film=f)) for n, f in FILM.items()], favourites=[P(n) for n in FAVS], tags=tags, shelf=dict(groups=groups), view=1), open(f"{state}/lab.json", "w"))

@@ -25,7 +25,7 @@ pub fn walk_promo(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut pixels
     a.on(Msg.Dialog { open: false })
     Cam.test_resize(1240, 740)
     settle(mut r, mut a, mut pixels)
-    wrong(a.lab.shelf.groups.len() == 10, "the sample library has ${a.lab.shelf.groups.len()} groups")
+    wrong(a.lab.shelf.groups.len() == 15, "the sample library has ${a.lab.shelf.groups.len()} groups")
 
     promo_open(mut r, mut a, mut pixels, 12, "Jetty")
     a.on(lib_msg(.Side { ix: 1 }))
