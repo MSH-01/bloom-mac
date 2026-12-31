@@ -1,6 +1,6 @@
 <p align="center"><img src="docs/images/icon.png" width="128" alt="Bloom's icon"></p>
 <h1 align="center">Bloom</h1>
-<p align="center">Bring photos over from a Ricoh GR, develop them on simulated film, and keep them in order.<br>A Mac app in the spirit of Aperture, written in <a href="https://blood-lang.org">Blood</a>.</p>
+<p align="center">Bring photos over from a Ricoh GR or Fujifilm X-T50, develop them on simulated film, and keep them in order.<br>A Mac app in the spirit of Aperture, written in <a href="https://blood-lang.org">Blood</a>.</p>
 
 <img src="docs/images/film.jpg" alt="A mountain lake developed on Portra 400, with the film picker beside it">
 
