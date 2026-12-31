@@ -3,6 +3,8 @@
 set -eu
 cd "$(dirname "$0")"
 mkdir -p AppIcon.icon/Assets ../compiled
+# Full paths: actool leaves a helper running, which reads relative ones from wherever it was first started.
+here=$PWD; out=$(cd ../compiled && pwd)
 build=$(mktemp -d "$PWD/.build.XXXXXX")
 trap 'rm -rf "$build"' EXIT
 swiftc -O -warnings-as-errors draw.swift -o "$build/draw"
@@ -12,13 +14,13 @@ export TMPDIR="$build"
 compile_icon() {
     # actool reports asset errors and warnings on stdout. Keep service logs
     # separate (headless Xcode may also try to connect to CoreSimulator).
-    xcrun actool "$1" --compile ../compiled --platform macosx \
+    xcrun actool "$1" --compile "$out" --platform macosx \
         --minimum-deployment-target 15.0 --app-icon AppIcon \
-        --standalone-icon-behavior all --output-partial-info-plist ../compiled/icon.plist \
+        --standalone-icon-behavior all --output-partial-info-plist "$out/icon.plist" \
         --output-format human-readable-text --errors --warnings \
         >"$build/report" 2>"$build/services"
 }
-if ! compile_icon AppIcon.icon; then
+if ! compile_icon "$here/AppIcon.icon"; then
     # Icon Composer requires Launch Services to identify the .icon package.
     # Only use a flat catalog when that service is unavailable.
     if ! grep -q 'Icon export exited with status 255' "$build/report" ||
