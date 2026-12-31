@@ -44,14 +44,18 @@ keyboard shortcut.
 
 ## Cameras
 
-Bloom is made for the Ricoh GR.
+Bloom supports Ricoh GR and Fujifilm X-T50 cameras.
 
 | | Over USB-C |
 |---|---|
 | GR IV HDF | Tested |
 | Other GR IV, GR III and GR IIIx | Should work, not tested yet |
+| Fujifilm X-T50 | USB JPEG and RAF import and display tested |
 
-JPEG, HEIC, PNG, TIFF and DNG files from anywhere else can be dragged in and developed too.
+On the X-T50, select **USB CARD READER** connection mode and **UNCOMPRESSED** RAW recording.
+Bloom develops RAF files using Apple’s RAW decoder and preserves the originals.
+
+JPEG, HEIC, PNG, TIFF, DNG and RAF files can be dragged in and developed too.
 
 ## More
 

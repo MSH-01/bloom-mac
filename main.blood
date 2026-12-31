@@ -501,7 +501,7 @@ fn draw_welcome(a: App, mut v: ui.View<Msg>) {
         .Reading => "Reading photos"
         .Leaving => "Reconnecting your usual Wi-Fi"
         .Failed => "Couldn't connect"
-        _ => "Plug in your GR"
+        _ => "Plug in your camera"
     }
     let detail = match a.phase {
         .Pairing => "Turn the camera on. The first time, start pairing in its menu and accept it on both."
