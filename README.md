@@ -24,6 +24,9 @@ Projects, folders, albums and smart albums, with stars, keywords, captions, stac
 
 <img src="docs/images/library.jpg" alt="The library grid with an open tree of projects and albums">
 
+**Places** puts photos on a map, as Aperture did: drag them from the filmstrip onto it, or find a place by name. Photos that carry a position
+appear by themselves. The map comes from Apple; the photos stay on your Mac.
+
 <table>
 <tr><td width="50%"><img src="docs/images/projects.jpg" alt="Projects, each with its cover"></td><td width="50%"><img src="docs/images/compare.jpg" alt="The same castle in colour and in black and white"></td></tr>
 <tr><td><b>Projects.</b> Every trip has a cover; move across it to leaf through.</td><td><b>Compare.</b> Hold your pick on the left and step through the rest.</td></tr>

@@ -5,6 +5,8 @@ namespace bloom
 extern service Hand {
     fn mouse(kind: i32, x: f32, y: f32) = "lab_test_mouse"
     fn drag(kind: i32, files: [u8], x: f32, y: f32) = "lab_test_drag"
+    fn pin(path: [u8]) -> i32 = "lab_test_pin"
+    fn pin_at(path: [u8]) -> u64 = "lab_test_pin_at"
     fn awake() -> u32 = "lab_test_awake"
     fn press(k: [u8], code: u32) = "lab_test_press"
     fn pick(item: [u8]) = "lab_test_pick"

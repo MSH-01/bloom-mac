@@ -6,7 +6,7 @@ pub const REJECTED: i64 = -1
 
 /// What has been said about one photo.
 @derive(std.Json, Eq)
-pub struct Tag { path: str = "", stars: i64 = 0, words: Vec<str> = [], caption: str = "" }
+pub struct Tag { path: str = "", stars: i64 = 0, words: Vec<str> = [], caption: str = "", pin: u64 = 0, lat: f64 = 0.0, lon: f64 = 0.0, place: str = "", land: str = "" }
 
 /// Which photos to show. `stars`: 1 to 5 is at least that many, 0 hides only rejects, then the three below.
 @derive(std.Json, Eq)
@@ -34,7 +34,7 @@ pub struct Stack { photos: Vec<str>, open: bool = true }
 pub struct Shelf { groups: Vec<Group> = [], stacks: Vec<Stack> = [] }
 
 /// Shooting data, read in the background.
-pub struct Facts { when: i64 = 0, camera: str = "", lens: str = "", w: u64 = 0, h: u64 = 0, bytes: u64 = 0, iso: str = "", f: str = "", t: str = "", mm: str = "", ev: str = "" }
+pub struct Facts { when: i64 = 0, camera: str = "", lens: str = "", w: u64 = 0, h: u64 = 0, bytes: u64 = 0, iso: str = "", f: str = "", t: str = "", mm: str = "", ev: str = "", placed: bool = false, lat: f64 = 0.0, lon: f64 = 0.0 }
 
 /// A project as the Projects view shows it. Number 0 gathers what is in no project.
 pub struct Deck { id: u64, name: str, photos: Vec<str>, key: str, from: i64 = 0, to: i64 = 0 }
@@ -71,6 +71,7 @@ pub const TYPE_SEARCH: u64 = 2
 pub const TYPE_WORD: u64 = 3
 pub const TYPE_CAPTION: u64 = 4
 pub const TYPE_RULE: u64 = 5
+pub const TYPE_PLACE: u64 = 6
 
 pub const HUD_WORDS: u64 = 1
 pub const HUD_AUTO: u64 = 2
@@ -88,7 +89,7 @@ pub enum LibMsg {
     RuleStars { n: i64 }, RuleDays { n: i64 }, RuleFilm { ix: u64 }, RuleFav, RuleEdited
     Type { what: u64 }, ClearSearch
     Press { at: u64, x: f32, y: f32 }, RowPress { id: u64, x: f32, y: f32 }, Carry { x: f32, y: f32 }, LetGo { x: f32, y: f32 }
-    SideScroll { by: f32 }, Table { m: TableMsg }, Skim { id: u64, at: u64 }
+    SideScroll { by: f32 }, Table { m: TableMsg }, Skim { id: u64, at: u64 }, World { m: WorldMsg }
 }
 
 /// Photos, or a line of the library, held under the pointer.
@@ -123,6 +124,7 @@ fn Lab.says(l: Lab, path: str, text: str) -> bool {
     if l.looks.get_view(path) is .Some(k) { if l.pack.film(k.film) is .Some(ix) { hay = "$hay ${l.pack.films[ix].name}" } }
     if l.facts.get_view(path) is .Some(f) { hay = "$hay ${f.camera}" }
     if l.labels.get_view(path) is .Some(t) { hay = "$hay $t" }
+    if l.whereabouts(path) is .Some(at) { hay = "$hay ${at.name} ${at.land}" }
     let low = std.text.lower(hay)
     for w in std.text.lower(text).split(" ") { if !w.is_empty() && !low.contains(w) { return false } }
     true
@@ -219,6 +221,8 @@ fn Lab.recount(mut l: Lab) {
     }
     l.tally.clear()
     for i in 0..PLACES { l.tally.push(l.count(i)) }
+    l.world.count = 0
+    for f in l.files { if !l.gone.contains(f) && l.stars(f) >= 0 && l.whereabouts(f).is_some() { l.world.count += 1 } }
     l.sizes_of.clear()
     for g in l.shelf.groups {
         let room = l.inside(g.id)
@@ -257,6 +261,7 @@ fn Lab.redeck(mut l: Lab) {
 
 /// Rebuilds the roll for the current place, filter and order, keeping pictures, selection and place where it can.
 fn Lab.sift(mut l: Lab) {
+    l.world.stale = true
     l.over = NOWHERE
     if l.filter == GROUP && l.group_at(l.group).is_none() { l.filter = ALL; l.group = 0 }
     l.room = if l.filter == GROUP { l.inside(l.group) } else { Set.new() }
@@ -594,10 +599,10 @@ fn Lab.learn_facts(mut l: Lab) needs { Dark } {
         let two = text.split("\n")
         if two.len() != 2 { continue }
         let v = two[1].split("|")
-        if v.len() != 11 { continue }
+        if v.len() != 13 { continue }
         l.facts.insert(two[0].clone(), Facts {
             when: std.num.parse_i64(v[0]) ?? 0, camera: v[1].clone(), lens: v[2].clone(), w: std.num.parse_u64(v[3]) ?? 0, h: std.num.parse_u64(v[4]) ?? 0, bytes: std.num.parse_u64(v[5]) ?? 0
-            iso: v[6].clone(), f: v[7].clone(), t: v[8].clone(), mm: v[9].clone(), ev: v[10].clone()
+            iso: v[6].clone(), f: v[7].clone(), t: v[8].clone(), mm: v[9].clone(), ev: v[10].clone(), placed: !v[11].is_empty(), lat: std.num.parse_f64(v[11]) ?? 0.0, lon: std.num.parse_f64(v[12]) ?? 0.0
         })
         if l.unknown == 0 { break }
     }

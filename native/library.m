@@ -37,9 +37,14 @@ static NSString *facts_of(NSString *path) {
     if ([d[(id)kCGImagePropertyOrientation] intValue] >= 5) { double x = w; w = h; h = x; }
     NSNumber *iso = [e[(id)kCGImagePropertyExifISOSpeedRatings] firstObject], *f = e[(id)kCGImagePropertyExifFNumber], *s = e[(id)kCGImagePropertyExifExposureTime], *mm = e[(id)kCGImagePropertyExifFocalLength], *ev = e[(id)kCGImagePropertyExifExposureBiasValue];
     double sec = s.doubleValue;
-    return [NSString stringWithFormat:@"%@\n%lld|%@|%@|%.0f|%.0f|%llu|%@|%@|%@|%@|%@", path, when, clean(t[(id)kCGImagePropertyTIFFModel]), clean(e[(id)kCGImagePropertyExifLensModel]), w, h, file.fileSize,
+    NSDictionary *g = d[(id)kCGImagePropertyGPSDictionary]; NSNumber *lat = g[(id)kCGImagePropertyGPSLatitude], *lon = g[(id)kCGImagePropertyGPSLongitude];
+    NSString *at = @"|";
+    // Cameras without a fix write 0, 0, in the sea off Africa.
+    if ([lat isKindOfClass:NSNumber.class] && [lon isKindOfClass:NSNumber.class] && lat.doubleValue <= 90 && lon.doubleValue <= 180 && (lat.doubleValue != 0 || lon.doubleValue != 0))
+        at = [NSString stringWithFormat:@"%.6f|%.6f", [g[(id)kCGImagePropertyGPSLatitudeRef] isEqual:@"S"] ? -lat.doubleValue : lat.doubleValue, [g[(id)kCGImagePropertyGPSLongitudeRef] isEqual:@"W"] ? -lon.doubleValue : lon.doubleValue];
+    return [NSString stringWithFormat:@"%@\n%lld|%@|%@|%.0f|%.0f|%llu|%@|%@|%@|%@|%@|%@", path, when, clean(t[(id)kCGImagePropertyTIFFModel]), clean(e[(id)kCGImagePropertyExifLensModel]), w, h, file.fileSize,
         iso ? [NSString stringWithFormat:@"ISO %@", iso] : @"", f ? [NSString stringWithFormat:@"f/%.1f", f.doubleValue] : @"",
-        sec > 0 ? (sec < 0.4 ? [NSString stringWithFormat:@"1/%.0f s", 1 / sec] : [NSString stringWithFormat:@"%.1f s", sec]) : @"", mm ? [NSString stringWithFormat:@"%.0f mm", mm.doubleValue] : @"", ev ? [NSString stringWithFormat:fabs(ev.doubleValue) < 0.05 ? @"0" : @"%+.1f", ev.doubleValue] : @""];
+        sec > 0 ? (sec < 0.4 ? [NSString stringWithFormat:@"1/%.0f s", 1 / sec] : [NSString stringWithFormat:@"%.1f s", sec]) : @"", mm ? [NSString stringWithFormat:@"%.0f mm", mm.doubleValue] : @"", ev ? [NSString stringWithFormat:fabs(ev.doubleValue) < 0.05 ? @"0" : @"%+.1f", ev.doubleValue] : @"", at];
 }
 
 static NSOperationQueue *readers;

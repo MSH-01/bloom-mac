@@ -1,0 +1,351 @@
+/// Places, after Aperture's: photos as pins on a map. The map itself is Apple's (native/places.m); where each photo belongs is kept here,
+/// beside its stars and keywords. A place put on by hand counts before the one in the file, and photo files are never changed.
+namespace bloom
+
+/// The library's Places line.
+pub const ON_MAP: u64 = 51
+
+pub const OWN_PLACE: u64 = 0 // whatever the file says
+pub const PUT_PLACE: u64 = 1
+pub const NO_PLACE: u64 = 2
+
+/// What one square kilometre or so is called, so Apple is asked only once.
+@derive(std.Json, Eq)
+pub struct PlaceName { key: str, name: str, land: str = "" }
+
+@derive(Eq)
+pub struct Whereabouts { lat: f64, lon: f64, name: str = "", land: str = "" }
+
+/// Every photo on show that was taken in one place.
+pub struct Town { name: str, land: str, lat: f64, lon: f64, from: Whereabouts, to: Whereabouts, photos: Vec<str> }
+
+pub struct World {
+    on: bool = false
+    kind: u64 = 0 // 0 roads, 1 satellite
+    labels: bool = true
+    moving: bool = false // pins can be dragged
+    text: str = "" // what is being looked for
+    asked: str = ""
+    found: Vec<(str, str)> = []
+    offline: bool = false
+    want: Option<Whereabouts> = .None // where the chosen photos may go
+    stale: bool = true // the pins have to be sent again
+    refit: bool = false // and then all shown
+    go: Option<(Whereabouts, f64)> = .None // somewhere to look once the map is up
+    told: str = ""
+    seen: str = ""
+    level: f32 = 0.0
+    pins: u64 = 0 // photos on show that are on the map
+    count: u64 = 0 // and in the whole library
+    towns: Vec<Town> = []
+    names: Map<str, PlaceName>
+    queued: Set<str>
+}
+pub fn World.new() -> World { World { names: Map.new(), queued: Set.new() } }
+
+@derive(Copy)
+pub enum WorldMsg { Toggle, Home, Menu, Go { ix: u64 }, Zoom { level: f32 }, By { by: f32 }, Look { kind: u64 }, Labels, Move, Choose { ix: u64 }, Assign, Cancel, Off, Loose, Show }
+
+fn world_msg(m: WorldMsg) -> Msg { lib_msg(.World { m }) }
+
+/// Whether the map is what the picture area shows.
+pub fn Lab.on_map(l: Lab) -> bool {
+    l.world.on && !l.grid && !l.bare && !l.full && !l.zoom && !l.cropping && !l.exporting && !l.comparing() && l.brush == 0
+        && l.filter != PROJECTS && !l.photos.is_empty() && l.problem.is_empty() && !l.at_table()
+}
+
+pub fn spot_key(lat: f64, lon: f64) -> str { let a = std.f64.round(lat * 100.0).to_i64(); let b = std.f64.round(lon * 100.0).to_i64(); "$a,$b" }
+
+/// Where a photo was taken, as far as anyone knows.
+pub fn Lab.whereabouts(l: Lab, path: str) -> Option<Whereabouts> {
+    let at = Whereabouts { lat: 0.0, lon: 0.0 }
+    let by_hand = false
+    if l.tags.get_view(path) is .Some(t) {
+        if t.pin == NO_PLACE { return .None }
+        if t.pin == PUT_PLACE { by_hand = true; at = Whereabouts { lat: t.lat, lon: t.lon, name: t.place.clone(), land: t.land.clone() } }
+    }
+    if !by_hand {
+        let f = l.facts.get_view(path) ?? return .None
+        if !f.placed { return .None }
+        at = Whereabouts { lat: f.lat, lon: f.lon }
+    }
+    if at.name.is_empty() { if l.world.names.get_view(spot_key(at.lat, at.lon)) is .Some(n) { at.name = n.name.clone(); at.land = n.land.clone() } }
+    .Some(at)
+}
+
+fn degrees(x: f64) -> str { std.text.fmt_f64_fixed(x, 4) }
+
+/// "Lisbon, Portugal", or its coordinates until it has a name.
+pub fn Lab.place_words(l: Lab, path: str) -> str {
+    let at = l.whereabouts(path) ?? return ""
+    if at.name.is_empty() { let a = degrees(at.lat); let b = degrees(at.lon); return "$a, $b" }
+    if at.land.is_empty() || at.land == at.name { at.name } else { "${at.name}, ${at.land}" }
+}
+
+/// Changes where some photos belong, as one undoable step.
+fn Lab.set_place(mut l: Lab, paths: Vec<str>, pin: u64, at: Whereabouts) {
+    if paths.is_empty() { return }
+    let was: Vec<Flag> = []
+    for p in paths {
+        was.push(l.flag_of(p))
+        let t = l.tag(p)
+        t.pin = pin
+        t.lat = at.lat
+        t.lon = at.lon
+        t.place = at.name.clone()
+        t.land = at.land.clone()
+        l.tags.insert(p.clone(), t)
+    }
+    l.undo.push(Undo { looks: [], flags: move was })
+    l.trim_undo()
+    l.redo.clear()
+    l.unsaved = true
+    l.relist()
+}
+
+/// The photos on show gathered by the name of where they were taken, by country and then by name.
+pub fn Lab.towns(l: Lab) -> Vec<Town> {
+    let out: Vec<Town> = []
+    let have: Map<str, u64> = Map.new()
+    for p in l.photos {
+        let at = l.whereabouts(p.path) ?? continue
+        let name = if at.name.is_empty() { l.place_words(p.path) } else { at.name.clone() }
+        let key = "${at.land}/$name"
+        if have.lookup(key) is .Some(i) {
+            out[i].photos.push(p.path.clone())
+            out[i].from.lat = std.f64.min(out[i].from.lat, at.lat)
+            out[i].from.lon = std.f64.min(out[i].from.lon, at.lon)
+            out[i].to.lat = std.f64.max(out[i].to.lat, at.lat)
+            out[i].to.lon = std.f64.max(out[i].to.lon, at.lon)
+        } else {
+            have.insert(key, out.len())
+            out.push(Town { name, land: at.land.clone(), lat: at.lat, lon: at.lon, from: at.clone(), to: at.clone(), photos: [p.path.clone()] })
+        }
+    }
+    out.sort_by { a, b => if a.land != b.land { a.land.cmp(b.land) } else { a.name.cmp(b.name) } }
+    out
+}
+
+fn town_label(t: Town) -> str { let n = things(t.photos.len()); let name = plain_name(t.name); "$name  ($n)" }
+
+/// The menu of places: one list when they are all in one country, and otherwise a list for each.
+fn town_choices(towns: Vec<Town>) -> Vec<Choice> {
+    let out: Vec<Choice> = []
+    if towns.is_empty() { return [say("!No places yet")] }
+    let many = towns.any { t => t.land != towns[0].land }
+    let last = "/"
+    for i in 0..towns.len() {
+        let t = towns[i]
+        let one = offer(town_label(t), .World { m: .Go { ix: i } })
+        if !many { out.push(one); continue }
+        if t.land != last { out.push(say(if t.land.is_empty() { "Elsewhere" } else { plain_name(t.land) })); last = t.land.clone() }
+        under([one], mut out)
+    }
+    out
+}
+
+/// One line for each exact spot, for the map: latitude, longitude, name, and the photos there.
+pub fn Lab.pin_lines(l: Lab) -> (str, u64) {
+    let lines: Vec<str> = []
+    let have: Map<str, u64> = Map.new()
+    let n: u64 = 0
+    for p in l.photos {
+        let at = l.whereabouts(p.path) ?? continue
+        n += 1
+        let a = std.text.fmt_f64_fixed(at.lat, 6)
+        let b = std.text.fmt_f64_fixed(at.lon, 6)
+        let key = "$a\x1f$b"
+        if have.lookup(key) is .Some(i) { lines[i].push("\x1f${p.path}") } else { have.insert(key.clone(), lines.len()); lines.push("$key\x1f${at.name}\x1f${p.path}") }
+    }
+    (join(lines, "\n"), n)
+}
+
+fn Lab.leave_map(mut l: Lab) { l.world.on = false; l.world.moving = false; l.world.want = .None; l.world.text = ""; l.world.found.clear() }
+
+fn Lab.open_map(mut l: Lab) {
+    if l.cropping { l.end_crop() }
+    if l.table_group().is_some() { l.table_open = false }
+    l.let_go_of_held()
+    l.world.on = true
+    l.grid = false
+    l.bare = false
+    l.full = false
+    l.zoom = false
+    l.brush = 0
+    l.exporting = false
+    l.world.stale = true
+    l.show_focus()
+}
+
+pub fn Lab.world_on(mut l: Lab, m: WorldMsg) needs { Dark, std.sys.Fs } {
+    match m {
+        .Toggle => {
+            if l.world.on && (l.on_map() || l.photos.is_empty()) { l.leave_map(); l.main_dirty = true; return }
+            if l.filter == PROJECTS { l.lib(.Source { filter: ALL, group: 0 }) }
+            l.open_map()
+        }
+        .Home => Dark.map_home()
+        .Menu => { l.world.towns = l.towns(); l.ask(town_choices(l.world.towns)) }
+        .Go { ix } => {
+            if ix >= l.world.towns.len() { return }
+            let t = l.world.towns[ix]
+            let wide = std.f64.max(t.to.lon - t.from.lon, t.to.lat - t.from.lat)
+            l.world.go = .Some((Whereabouts { lat: (t.from.lat + t.to.lat) / 2.0, lon: (t.from.lon + t.to.lon) / 2.0 }, std.f64.max(wide * 1.6, 0.03)))
+            l.pick(t.photos.clone())
+        }
+        .Zoom { level } => { l.world.level = std.f32.clamp(level, 0.0, 1.0); Dark.map_zoom(l.world.level, 0) }
+        .By { by } => { l.world.level = std.f32.clamp(l.world.level + by, 0.0, 1.0); Dark.map_zoom(l.world.level, 1) }
+        .Look { kind } => l.world.kind = kind
+        .Labels => l.world.labels = !l.world.labels
+        .Move => { l.world.moving = !l.world.moving; l.world.want = .None; Dark.map_want(0, 0.0, 0.0, ""); Dark.map_move(if l.world.moving { 1 } else { 0 }) }
+        .Choose { ix } => {
+            if ix < l.world.found.len() { l.world.offline = false; Dark.map_choose(ix.to_u32()) }
+            l.world.text = ""
+        }
+        .Assign => {
+            let .Some(at) = l.world.want.clone() else { return }
+            let photos = l.chosen()
+            let what = things(photos.len())
+            l.world.want = .None
+            Dark.map_want(0, 0.0, 0.0, "")
+            l.set_place(photos, PUT_PLACE, at)
+            l.note = "Put $what in ${at.name}"
+        }
+        .Cancel => { l.world.want = .None; l.world.offline = false; Dark.map_want(0, 0.0, 0.0, "") }
+        .Off => {
+            let photos: Vec<str> = []
+            for p in l.chosen() { if l.whereabouts(p).is_some() { photos.push(p.clone()) } }
+            let what = things(photos.len())
+            if photos.is_empty() { return }
+            l.set_place(photos, NO_PLACE, Whereabouts { lat: 0.0, lon: 0.0 })
+            l.note = "Took $what off the map"
+        }
+        .Loose => {
+            let loose: Vec<str> = []
+            for p in l.photos { if l.whereabouts(p.path).is_none() { loose.push(p.path.clone()) } }
+            l.pick(loose)
+        }
+        .Show => {
+            if l.photos.is_empty() { return }
+            let at = l.whereabouts(l.photos[l.focus].path) ?? return
+            l.open_map()
+            l.world.go = .Some((at, 0.05))
+        }
+    }
+}
+
+/// Photos let go over the map stay where they fell. True when the point was on it.
+fn Lab.drop_on_map(mut l: Lab, x: f32, y: f32) -> bool needs { Dark } {
+    let at: Vec<f64> = [0.0, 0.0]
+    if Dark.map_at(x, y, mut at) != 1 { return false }
+    let photos = l.chosen()
+    let what = things(photos.len())
+    l.set_place(photos, PUT_PLACE, Whereabouts { lat: at[0], lon: at[1] })
+    l.note = "Put $what on the map"
+    true
+}
+
+/// One thing the map has to say.
+pub fn Lab.map_news(mut l: Lab, text: str) {
+    let v = text.split("\x1f")
+    match v[0] {
+        "pick" => {
+            if v.len() < 3 { return }
+            l.note = ""
+            let paths: Vec<str> = []
+            for i in 2..v.len() { paths.push(v[i].clone()) }
+            if v[1] == "1" {
+                for i in 0..l.photos.len() { if paths.contains(l.photos[i].path) { l.photos[i].marked = true } }
+                let at = (l.photos.find_index { p => paths.contains(p.path) }) ?? return
+                l.go(at)
+            } else { l.pick(paths) }
+        }
+        "move" => {
+            if v.len() < 4 { return }
+            let lat = std.num.parse_f64(v[1]) ?? return
+            let lon = std.num.parse_f64(v[2]) ?? return
+            let paths: Vec<str> = []
+            for i in 3..v.len() { paths.push(v[i].clone()) }
+            let what = things(paths.len())
+            l.set_place(paths, PUT_PLACE, Whereabouts { lat, lon })
+            l.note = "Moved $what"
+        }
+        "found" => {
+            l.world.offline = false
+            l.world.found.clear()
+            let i: u64 = 1
+            while i + 1 < v.len() { l.world.found.push((v[i].clone(), v[i + 1].clone())); i += 2 }
+        }
+        "spot" => {
+            if v.len() != 6 { return }
+            let lat = std.num.parse_f64(v[1]) ?? return
+            let lon = std.num.parse_f64(v[2]) ?? return
+            let at = Whereabouts { lat, lon, name: v[4].clone(), land: v[5].clone() }
+            l.world.go = .Some((at.clone(), std.num.parse_f64(v[3]) ?? 0.1))
+            l.world.want = .Some(at)
+            l.world.moving = false
+        }
+        "name" => {
+            if v.len() != 4 { return }
+            l.world.names.insert(v[1].clone(), PlaceName { key: v[1].clone(), name: v[2].clone(), land: v[3].clone() })
+            l.world.stale = true
+            l.unsaved = true
+        }
+        "offline" => { l.world.offline = true; l.world.found.clear() }
+        _ => {}
+    }
+}
+
+/// Where the map lies in the window.
+pub fn Lab.map_rect(l: Lab) -> ui.Rect {
+    let (w, h) = l.viewer()
+    ui.Rect { x: l.viewer_x(), y: TOOLBAR_H + MAP_BAR + 1.0, w, h: h - MAP_BAR - MAP_FOOT - 2.0 }
+}
+
+/// Every turn: keeps the map in step with the library, and hears what was done on it. True when the window has to be drawn again.
+pub fn Lab.watch_map(mut l: Lab) -> bool needs { Dark } {
+    if !l.on_map() { Dark.map_place(0.0, 0.0, 0.0, 0.0); return false }
+    let r = l.map_rect()
+    Dark.map_place(r.x, r.y, r.w, r.h)
+    Dark.map_look(l.world.kind.to_i32(), if l.world.labels { 1 } else { 0 }, if l.is_light() { 0 } else { 1 })
+    Dark.map_move(if l.world.moving { 1 } else { 0 })
+    let changed = false
+    let buf: Vec<u8> = []
+    for _ in 0..50 {
+        let n = Dark.map_size()
+        if n == 0 { break }
+        if buf.len() < n { buf = Vec.filled(n + 1024, 0u8) }
+        let got = Dark.map_take(mut buf)
+        l.map_news(std.text.from_utf8_slice(buf.view_of()[0..got]) ?? "")
+        changed = true
+    }
+    if changed && l.world.want is .Some(w) { Dark.map_want(1, w.lat, w.lon, w.name) }
+    if l.world.stale {
+        l.world.stale = false
+        let (text, n) = l.pin_lines()
+        Dark.map_pins(text)
+        l.world.pins = n
+        l.world.told = ""
+        if l.world.refit && n > 0 && l.world.go.is_none() { Dark.map_home() }
+        l.world.refit = false
+        for p in l.photos {
+            let at = l.whereabouts(p.path) ?? continue
+            let key = spot_key(at.lat, at.lon)
+            if at.name.is_empty() && l.world.queued.insert(key.clone()) { Dark.map_name(key, at.lat, at.lon) }
+        }
+        changed = true
+    }
+    let focus = l.photos[l.focus].path.clone()
+    let told = focus.clone()
+    for p in l.photos { if p.marked { told.push("\x1f"); told.push(p.path) } }
+    if told != l.world.told {
+        Dark.map_chosen(told, if focus != l.world.seen && l.world.go.is_none() { 1 } else { 0 })
+        l.world.told = told
+        l.world.seen = focus
+    }
+    if l.world.go is .Some(g) { Dark.map_go(g.0.lat, g.0.lon, g.1); l.world.go = .None }
+    if l.world.asked != l.world.text { l.world.asked = l.world.text.clone(); if l.world.text.is_empty() { l.world.found.clear() }; Dark.map_find(l.world.text) }
+    let level = Dark.map_level()
+    if std.f32.abs(level - l.world.level) > 0.004 { l.world.level = level; changed = true }
+    changed
+}

@@ -1,0 +1,109 @@
+namespace bloom
+
+test "photos go on the map by hand, over what the file says, and undo takes them back" {
+    provide { std.sys.Host, Dark } {
+        let l = six()
+        l.facts.insert("/p/F.JPG", Facts { when: 5, placed: true, lat: 48.8584, lon: 2.2945 })
+        l.relist()
+        assert l.world.count == 1 && l.whereabouts("/p/A.JPG").is_none()
+        assert l.place_words("/p/F.JPG") == "48.8584, 2.2945"
+        l.map_news("name\x1f${spot_key(48.8584, 2.2945)}\x1fParis\x1fFrance")
+        assert l.place_words("/p/F.JPG") == "Paris, France" && l.world.stale
+        choose(mut l, "AB")
+        l.map_news("spot\x1f38.7223\x1f-9.1393\x1f0.2\x1fLisbon\x1fPortugal")
+        assert l.world.want is .Some(_) && l.world.count == 1
+        l.lib(.World { m: .Assign })
+        assert l.world.want.is_none() && l.world.count == 3 && l.place_words("/p/A.JPG") == "Lisbon, Portugal"
+        choose(mut l, "F")
+        l.lib(.World { m: .Off })
+        assert l.world.count == 2 && l.whereabouts("/p/F.JPG").is_none()
+        l.map_news("move\x1f10.0\x1f20.0\x1f/p/A.JPG")
+        assert l.place_words("/p/A.JPG") == "10.0000, 20.0000" && l.place_words("/p/B.JPG") == "Lisbon, Portugal"
+        for _ in 0..3 { l.on(LabMsg.Undo) }
+        assert l.world.count == 1 && l.place_words("/p/F.JPG") == "Paris, France" && l.whereabouts("/p/A.JPG").is_none()
+        l.on(LabMsg.Redo)
+        assert l.world.count == 3
+    }
+}
+
+test "pins gather photos at one spot, towns gather them by name, and search knows both" {
+    provide { std.sys.Host, Dark } {
+        let l = six()
+        l.set_place(["/p/A.JPG", "/p/B.JPG"], PUT_PLACE, Whereabouts { lat: 38.7, lon: -9.1, name: "Lisbon", land: "Portugal" })
+        l.set_place(["/p/C.JPG"], PUT_PLACE, Whereabouts { lat: 38.8, lon: -9.3, name: "Lisbon", land: "Portugal" })
+        l.set_place(["/p/D.JPG"], PUT_PLACE, Whereabouts { lat: 35.6, lon: 139.7, name: "Tokyo", land: "Japan" })
+        let (text, n) = l.pin_lines()
+        assert n == 4 && text.split("\n").len() == 3
+        assert text.contains("38.700000\x1f-9.100000\x1fLisbon\x1f/p/B.JPG\x1f/p/A.JPG")
+        let towns = l.towns()
+        assert towns.len() == 2 && towns[0].name == "Tokyo" && towns[1].photos.len() == 3
+        assert towns[1].from.lat == 38.7 && towns[1].to.lat == 38.8 && towns[1].from.lon == -9.3
+        assert town_choices(towns).len() == 4 && town_choices([]).len() == 1
+        l.lib(.Type { what: TYPE_SEARCH })
+        l.typed("portugal")
+        assert roll_names(l) == "CBA"
+        l.typed("")
+        l.map_news("pick\x1f0\x1f/p/A.JPG\x1f/p/B.JPG")
+        assert l.marked() == 2
+        l.map_news("pick\x1f1\x1f/p/D.JPG")
+        assert l.marked() == 3
+        for junk in ["", "pick", "move\x1fx\x1fy\x1f/p/A.JPG", "spot\x1f1", "name", "what"] { l.map_news(junk) }
+        assert l.marked() == 3
+    }
+}
+
+test "the map stays for a project and leaves for a photo, the grid or all photos" {
+    provide { std.sys.Host, Dark } {
+        let l = six()
+        choose(mut l, "AB")
+        l.lib(.New { kind: PROJECT, fill: true })
+        l.on(LabMsg.Named)
+        let id = l.group
+        l.lib(.Source { filter: ON_MAP, group: 0 })
+        assert l.on_map() && l.filter == ALL
+        l.lib(.Source { filter: GROUP, group: id })
+        assert l.on_map() && l.photos.len() == 2
+        l.lib(.Source { filter: ON_MAP, group: 0 })
+        assert l.on_map() && l.photos.len() == 6
+        l.lib(.Source { filter: ALL, group: 0 })
+        assert !l.on_map()
+        for way in 0..4u64 {
+            l.lib(.World { m: .Toggle })
+            assert l.on_map()
+            if way == 0 { l.on(LabMsg.Open { at: 2 }) } else if way == 1 { l.on(LabMsg.Grid) } else if way == 2 { l.lib(.View { ix: 2 }) } else { l.lib(.World { m: .Toggle }) }
+            assert !l.on_map() && !l.world.on
+        }
+        // A look at one photo, and back.
+        l.lib(.World { m: .Toggle })
+        l.on(LabMsg.Zoom)
+        assert !l.on_map()
+        l.on(LabMsg.Zoom)
+        assert l.on_map()
+    }
+}
+
+test "the bars around the map line up with where the map is laid" {
+    provide { std.sys.Host, Dark } {
+        for size in [(1040.0f32, 680.0f32), (1360.0, 880.0)] {
+            for panels in [true, false] {
+                let d = desk()?
+                d.lab.panels = panels
+                d.lab.resize(size.0, size.1, 2.0)
+                d.lab.world.on = true
+                d.lab.world.stale = false
+                let sh = ui.FakeShell {}
+                let w = ui.Scene.open<Msg>(4096, size.0, size.1)
+                w.step_with(d, mut sh, ui.OutlineText {}, show)
+                let page = ui.key("root").child("lab").child("main").child("world")
+                let sea = spot(w, page.child("sea"))
+                let r = d.lab.map_rect()
+                assert near_enough(sea.x, r.x) && near_enough(sea.y, r.y) && near_enough(sea.w, r.w) && near_enough(sea.h, r.h)
+                let strip = spot(w, ui.key("root").child("floats").child("over").child("strip").child("face"))
+                assert strip.x > r.x + 40.0 && right_edge(strip) < size.0
+                press(mut w, mut d, spot(w, page.child("foot").child("right").child("Satellite")))
+                press(mut w, mut d, spot(w, page.child("top").child("place")))
+                assert d.asked.len() == 2 && d.asked[0] is .Lab { m: .Lib { m: .World { m: .Look { kind: 1 } } } } && d.asked[1] is .Lab { m: .Lib { m: .Type { what: 6 } } }
+            }
+        }
+    }
+}

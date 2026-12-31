@@ -5,7 +5,7 @@ namespace bloom
 const TOOL_W: f32 = 33.0
 const CELL_W: f32 = 33.0
 /// The coloured icons, in resources/icons, drawn larger than in the library's list.
-const TOOL_ICONS: [str; 18] = ["import", "rotateleft", "rotateright", "inspector", "project", "album", "table", "favourites", "removed", "keywords", "stack", "putback", "trash", "browser", "split", "viewer", "captions", "smart"]
+const TOOL_ICONS: [str; 19] = ["import", "rotateleft", "rotateright", "inspector", "project", "album", "table", "favourites", "removed", "keywords", "stack", "putback", "trash", "browser", "split", "viewer", "captions", "smart", "places"]
 const TOOL_ICON: f32 = 22.0
 const TOOL_EDGE: f32 = 3.0 // room round each for the shadow that lifts it off the bar
 
@@ -143,7 +143,7 @@ fn lab_bar(l: Lab, mut v: ui.View<Msg>, export: Option<Msg>) {
     let roomy = v.vp().w >= 1100.0
     let n = l.marked()
     let some = !none && n > 1 // several chosen photos go into whatever is made
-    let view = if l.filter == PROJECTS { 99u64 } else if l.full { 2 } else { l.view() }
+    let view = if l.filter == PROJECTS { 99u64 } else if l.on_map() { 98 } else if l.full { 2 } else { l.view() }
     v.row("toolbar", ui.Box { h: .Fixed(TOOLBAR_H - 1.0), align: .Center, style: bar }) { mut v =>
         v.row("left", ui.Box { w: .Fill, align: .Center, pad: ui.Insets { left: l.lights() } }) { mut v =>
             icon_tool(l, mut v, "import", false, "Import", "⌘I", false, false, Msg.Dialog { open: true })
@@ -177,6 +177,7 @@ fn lab_bar(l: Lab, mut v: ui.View<Msg>, export: Option<Msg>) {
             icon_tool(l, mut v, "browser", false, "Browser", "G", view == 0, false, lib_msg(.View { ix: 0 }))
             icon_tool(l, mut v, "split", false, "Split View", "V", view == 1, false, lib_msg(.View { ix: 1 }))
             icon_tool(l, mut v, "viewer", false, "Viewer", "V", view == 2, false, lib_msg(.View { ix: 2 }))
+            icon_tool(l, mut v, "places", false, "Places", "P", view == 98, l.files.is_empty(), world_msg(.Toggle))
             dots(mut v, "d5")
             icon_tool(l, mut v, "captions", false, "Labels", "D", l.captions, false, lib_msg(.Captions))
             icon_tool(l, mut v, "inspector", false, "Inspector", "I", l.panels && !l.full, false, lib_msg(.Panels))

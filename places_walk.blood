@@ -1,0 +1,88 @@
+/// GR_LABTEST=places puts photos on the map with a drag and by name, clicks and moves pins. Needs the internet for the map itself.
+/// The window's own pictures leave the map out, so it says when to take one of the screen and waits.
+namespace bloom
+
+fn map_pause(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut pixels: Vec<u8>, name: str) needs { Cam, Dark, Hand, std.sys.Fs, ui.WindowHost } {
+    std.sys.write_text("/tmp/gr-places-shots/now", name) ?? ()
+    let i: u64 = 0
+    while i < 150 && (std.sys.Fs.exists("/tmp/gr-places-shots/now") ?? false) { run_for(mut r, mut a, mut pixels, 100); i += 1 }
+}
+
+pub fn walk_places(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut pixels: Vec<u8>) needs { Cam, Dark, Hand, std.sys.Fs, ui.WindowHost } {
+    std.sys.Fs.make_dir_all("/tmp/gr-places-shots") ?? ()
+    a.on(Msg.Dialog { open: false })
+    settle(mut r, mut a, mut pixels)
+    Hand.press("p", 35)
+    run_for(mut r, mut a, mut pixels, 2500)
+    wrong(a.lab.on_map(), "P did not open Places")
+    map_pause(mut r, mut a, mut pixels, "1-empty")
+    let first = a.lab.photos[0].path.clone()
+    let m = a.lab.map_rect()
+    // Up from the filmstrip onto the map.
+    let (x, y) = a.lab.strip_point(0)
+    Hand.mouse(2, x, y)
+    run_for(mut r, mut a, mut pixels, 60)
+    for i in 1..9u64 { let t = i.to_f64().to_f32() / 8.0; Hand.mouse(3, x + (m.x + m.w * 0.45 - x) * t, y + (m.y + m.h * 0.4 - y) * t); run_for(mut r, mut a, mut pixels, 40) }
+    wrong(a.lab.carry.moving, "the photo was not carried")
+    Hand.mouse(4, m.x + m.w * 0.45, m.y + m.h * 0.4)
+    run_for(mut r, mut a, mut pixels, 400)
+    wrong(a.lab.whereabouts(first).is_some(), "dropping a photo on the map did nothing: ${a.lab.note}")
+    let p = Hand.pin_at(first)
+    let (px, py) = ((p >> 32).to_f64().to_f32(), (p & 0xffffffff).to_f64().to_f32())
+    wrong(std.f32.abs(px - (m.x + m.w * 0.45)) < 3.0 && std.f32.abs(py - (m.y + m.h * 0.4)) < 3.0, "the pin stands at $px, $py, not ${m.x + m.w * 0.45}, ${m.y + m.h * 0.4}")
+    map_pause(mut r, mut a, mut pixels, "2-dropped")
+    // By name, typed as a hand would.
+    a.on(lab_msg(LabMsg.Click { at: 1, cmd: false, shift: false }))
+    a.on(lab_msg(LabMsg.Click { at: 3, cmd: false, shift: true }))
+    a.on(lib_msg(.Type { what: TYPE_PLACE }))
+    run_for(mut r, mut a, mut pixels, 300)
+    type_text(mut r, mut a, mut pixels, "Lisbon")
+    run_for(mut r, mut a, mut pixels, 2500)
+    wrong(a.lab.world.text == "Lisbon", "the field says ${a.lab.world.text}")
+    wrong(!a.lab.world.found.is_empty(), "nothing was found for Lisbon")
+    map_pause(mut r, mut a, mut pixels, "3-found")
+    a.on(world_msg(.Choose { ix: 0 }))
+    a.on(lab_msg(LabMsg.Named))
+    run_for(mut r, mut a, mut pixels, 4000)
+    wrong(a.lab.world.want.is_some(), "Lisbon was not looked up")
+    map_pause(mut r, mut a, mut pixels, "4-want")
+    a.on(world_msg(.Assign))
+    run_for(mut r, mut a, mut pixels, 1500)
+    wrong(a.lab.world.pins == 4, "${a.lab.world.pins} photos on the map")
+    // One more nearby, one far away, then every pin at once.
+    if a.lab.photos.len() > 5 {
+        a.lab.set_place([a.lab.photos[4].path.clone()], PUT_PLACE, Whereabouts { lat: 38.6979, lon: -9.4215 })
+        a.lab.set_place([a.lab.photos[5].path.clone()], PUT_PLACE, Whereabouts { lat: 35.0116, lon: 135.7681 })
+    }
+    run_for(mut r, mut a, mut pixels, 4500)
+    map_pause(mut r, mut a, mut pixels, "5-close")
+    a.on(world_msg(.Home))
+    run_for(mut r, mut a, mut pixels, 2500)
+    a.on(lab_msg(LabMsg.Click { at: 0, cmd: false, shift: false }))
+    run_for(mut r, mut a, mut pixels, 600)
+    let held = Hand.pin(a.lab.photos[2].path)
+    run_for(mut r, mut a, mut pixels, 600)
+    wrong(held >= 3 && a.lab.marked() == held.to_i64().to_u64(), "a pin of $held selected ${a.lab.marked()}")
+    map_pause(mut r, mut a, mut pixels, "6-all")
+    Hand.press("p", 35)
+    run_for(mut r, mut a, mut pixels, 500)
+    wrong(!a.lab.on_map(), "the keyboard stayed with the map")
+    Hand.press("p", 35)
+    run_for(mut r, mut a, mut pixels, 500)
+    a.on(world_msg(.Look { kind: 1 }))
+    a.on(world_msg(.Move))
+    run_for(mut r, mut a, mut pixels, 2500)
+    map_pause(mut r, mut a, mut pixels, "7-moving")
+    Cam.log("places: names ${a.lab.place_words(first)}; ${a.lab.place_words(a.lab.photos[1].path)}; ${a.lab.place_words(a.lab.photos[4].path)}")
+    a.on(world_msg(.Move))
+    a.on(world_msg(.Look { kind: 0 }))
+    a.on(world_msg(.Show))
+    Cam.test_resize(1040u32, 680u32)
+    run_for(mut r, mut a, mut pixels, 2500)
+    a.on(Msg.Settings { open: true })
+    a.on(Msg.Glow { value: 1.0 })
+    run_for(mut r, mut a, mut pixels, 2000)
+    map_pause(mut r, mut a, mut pixels, "8-small-light")
+    Cam.log("places: finished")
+    a.quit = true
+}

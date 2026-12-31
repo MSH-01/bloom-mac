@@ -46,6 +46,22 @@ extern service Dark {
     fn bring_take(mut out: [u8]) -> u64 = "lab_bring_take"
     fn bring_why(mut out: [u8]) -> u64 = "lab_bring_why"
     fn menu(lines: [u8]) -> i32 = "lab_menu"
+    fn map_place(x: f32, y: f32, w: f32, h: f32) = "lab_map_place"
+    fn map_pins(lines: [u8]) = "lab_map_pins"
+    fn map_chosen(paths: [u8], go: i32) = "lab_map_chosen"
+    fn map_look(kind: i32, labels: i32, dark: i32) = "lab_map_look"
+    fn map_home() = "lab_map_home"
+    fn map_go(lat: f64, lon: f64, span: f64) = "lab_map_go"
+    fn map_level() -> f32 = "lab_map_level"
+    fn map_zoom(level: f32, slow: i32) = "lab_map_zoom"
+    fn map_at(x: f32, y: f32, mut out: [f64]) -> i32 = "lab_map_at"
+    fn map_move(on: i32) = "lab_map_move"
+    fn map_find(text: [u8]) = "lab_map_find"
+    fn map_choose(ix: u32) = "lab_map_choose"
+    fn map_want(on: i32, lat: f64, lon: f64, name: [u8]) = "lab_map_want"
+    fn map_name(key: [u8], lat: f64, lon: f64) = "lab_map_name"
+    fn map_size() -> u64 = "lab_map_size"
+    fn map_take(mut out: [u8]) -> u64 = "lab_map_take"
     fn say(path: [u8], caption: [u8], words: [u8], stars: i32) = "lab_say"
 }
 
@@ -90,7 +106,7 @@ pub struct Photo {
 @derive(std.Json) pub struct SavedLook { path: str, look: Look }
 /// A look with a name, to use again. It never carries a crop or dodging, which belong to one picture.
 @derive(std.Json) pub struct Recipe { name: str, look: Look }
-@derive(std.Json) pub struct SavedLab { folders: Vec<str> = [], looks: Vec<SavedLook> = [], sizes: Vec<u64> = [], border: u64 = 0, out: str = "", favourites: Vec<str> = [], removed: Vec<str> = [], oldest_first: bool = false, recipes: Vec<Recipe> = [], tags: Vec<Tag> = [], shelf: Shelf = Shelf {}, vocab: Vec<str> = [], sort: u64 = 0, left: u64 = 0, by_day: Vec<str> = [], view: u64 = 1, plain: bool = false, strip_w: f64 = 88.0, panel_w: f64 = 276.0, glow: f64 = 0.0, grid_w: f64 = 170.0, apart: bool = false }
+@derive(std.Json) pub struct SavedLab { folders: Vec<str> = [], looks: Vec<SavedLook> = [], sizes: Vec<u64> = [], border: u64 = 0, out: str = "", favourites: Vec<str> = [], removed: Vec<str> = [], oldest_first: bool = false, recipes: Vec<Recipe> = [], tags: Vec<Tag> = [], shelf: Shelf = Shelf {}, vocab: Vec<str> = [], sort: u64 = 0, left: u64 = 0, by_day: Vec<str> = [], view: u64 = 1, plain: bool = false, strip_w: f64 = 88.0, panel_w: f64 = 276.0, glow: f64 = 0.0, grid_w: f64 = 170.0, apart: bool = false, place_names: Vec<PlaceName> = [] }
 
 /// Where a photo stood in the library.
 pub struct Flag { path: str, fav: bool, gone: bool, tag: Tag }
@@ -269,6 +285,7 @@ pub struct Lab {
     nudged: u64 = 0
     prints: Vec<Print> = []
     over: u64 = NOWHERE // the photo under the pointer
+    world: World
 }
 
 const SAVED: u64 = 4
@@ -276,7 +293,7 @@ const FAMILIES: [str; 5] = ["Colour negative", "Slide", "Cinema", "Black and whi
 
 pub fn Lab.new(root: str, store: str, out: str) -> Lab {
     let pack = Pack { cmf: [], primaries: [], d55: [], tungsten: [], d50: [], projector: [], enlarger: [], films: [], papers: [] }
-    Lab { pack, root: root.clone(), store: store.clone(), looks: Map.new(), favs: Set.new(), gone: Set.new(), main: Tile.empty(), out: out.clone(), hist: ui.ImageId.none(), loupe: Loupe.new(), tags: Map.new(), room: Set.new(), labels: Map.new(), facts: Map.new(), asked_facts: Set.new(), by_day_later: Set.new(), held_tile: Tile.empty() }
+    Lab { pack, root: root.clone(), store: store.clone(), looks: Map.new(), favs: Set.new(), gone: Set.new(), main: Tile.empty(), out: out.clone(), hist: ui.ImageId.none(), loupe: Loupe.new(), world: World.new(), tags: Map.new(), room: Set.new(), labels: Map.new(), facts: Map.new(), asked_facts: Set.new(), by_day_later: Set.new(), held_tile: Tile.empty() }
 }
 
 /// Loads the film data and saved looks the first time the Lab is opened.
@@ -307,6 +324,7 @@ pub fn Lab.open(mut l: Lab) needs { Dark, std.sys.Fs } {
         if !saved.out.is_empty() { l.out = saved.out.clone() }
         for s in saved.looks { l.looks.insert(s.path.clone(), s.look.clone()) }
         for t in saved.tags { l.tags.insert(t.path.clone(), t.clone()) }
+        for n in saved.place_names { l.world.names.insert(n.key.clone(), n.clone()) }
         l.shelf = saved.shelf.clone()
         tidy(mut l.shelf)
         for p in saved.by_day { l.by_day_later.insert(p.clone()) }
@@ -392,7 +410,8 @@ pub fn Lab.save(mut l: Lab) needs { std.sys.Fs } {
     for i in 0..SIZES { if l.sizes[i] { out.sizes.push(i) } }
     l.looks.for_each { path, look => if look != (Look {}) { out.looks.push(SavedLook { path: path.clone(), look: look.clone() }) } }
     out.oldest_first = l.oldest_first
-    l.tags.for_each { path, t => if t.stars != 0 || !t.words.is_empty() || !t.caption.is_empty() { out.tags.push(t.clone()) } }
+    l.tags.for_each { path, t => if t.stars != 0 || !t.words.is_empty() || !t.caption.is_empty() || t.pin != 0 { out.tags.push(t.clone()) } }
+    l.world.names.for_each { _k, n => out.place_names.push(n.clone()) }
     out.shelf = l.shelf.clone()
     out.vocab = l.vocab.clone()
     for p in l.by_day_later.items_view() { out.by_day.push(p.clone()) }
@@ -1021,12 +1040,12 @@ pub fn Lab.on(mut l: Lab, m: LabMsg) needs { Dark, std.sys.Fs } {
         .TrashNo => l.trashing = false
         .Filter { ix } => l.lib(.Source { filter: ix, group: 0 })
         .Order => { l.oldest_first = !l.oldest_first; l.unsaved = true; l.relist() }
-        .Grid => { if l.cropping { l.end_crop() }; if l.filter == PROJECTS { l.lib(.Source { filter: ALL, group: 0 }); l.grid = false }; l.let_go_of_held(); l.grid = !l.grid; l.unsaved = true; l.brush = 0; l.exporting = false; l.full = false; l.zoom = false; l.show_focus(); l.main_dirty = true }
+        .Grid => { if l.cropping { l.end_crop() }; if l.filter == PROJECTS { l.lib(.Source { filter: ALL, group: 0 }); l.grid = false }; l.let_go_of_held(); l.leave_map(); l.grid = !l.grid; l.unsaved = true; l.brush = 0; l.exporting = false; l.full = false; l.zoom = false; l.show_focus(); l.main_dirty = true }
         .GridPage { by } => {
             let to = l.grid_page.to_i64() + by
             if to >= 0 && to.to_u64() * GRID_PAGE < l.photos.len() { l.grid_page = to.to_u64(); l.over = NOWHERE }
         }
-        .Open { at } => { l.go(at); l.grid = false; l.show_focus(); l.main_dirty = true }
+        .Open { at } => { l.go(at); l.leave_map(); l.grid = false; l.show_focus(); l.main_dirty = true }
         .Light { ix } => l.edit(0) { mut k => k.light = ix }
         .Glass { ix } => {
             if l.photos.is_empty() { return }
@@ -1044,7 +1063,7 @@ pub fn Lab.on(mut l: Lab, m: LabMsg) needs { Dark, std.sys.Fs } {
             l.edit(0) { mut k => wear(mut k, from) }
         }
         .Rename => { if l.recipe < l.recipes.len() { l.type_into(TYPE_LOOK) } }
-        .Named => {}
+        .Named => { l.world.text = ""; l.world.found.clear() }
         .DropLook => { if l.recipe < l.recipes.len() { let _ = try l.recipes.remove(l.recipe); l.recipe = 99999; l.unsaved = true } }
         .Brush { ix } => { if l.cropping { l.end_crop() }; if ix > 0 { l.loupe_close() }; l.brush = ix; l.spot = 99; l.zoom = false; l.before = false; l.main_dirty = true }
         .SpotDrag { kind, x, y } => l.spot_drag(kind, x.to_f64(), y.to_f64())
@@ -2067,6 +2086,8 @@ fn lab_keys(l: Lab, mut v: ui.View<Msg>) {
         v.key(.Enter, ui.Mods {}, lab_msg(LabMsg.Crop))
         v.key(.Escape, ui.Mods {}, lab_msg(LabMsg.CropCancel))
     } else if l.brush > 0 { v.key(.Escape, ui.Mods {}, lab_msg(LabMsg.Brush { ix: 0 })) }
+    else if l.on_map() && l.world.want.is_some() { v.key(.Enter, ui.Mods {}, world_msg(.Assign)); v.key(.Escape, ui.Mods {}, world_msg(.Cancel)) }
+    else if l.on_map() && l.world.moving { v.key(.Escape, ui.Mods {}, world_msg(.Move)) }
     else if l.exporting { v.key(.Escape, ui.Mods {}, lab_msg(LabMsg.ExportClose)) }
     else if l.comparing() { if !l.loupe.open { v.key(.Escape, ui.Mods {}, lib_msg(.Compare)) }; v.key(.Enter, ui.Mods {}, lib_msg(.Hold)) }
     else if l.hud_on() && !l.loupe.open { v.key(.Escape, ui.Mods {}, lib_msg(.Hud { ix: l.hud })) }
@@ -2115,11 +2136,12 @@ pub fn draw_lab(l: Lab, mut v: ui.View<Msg>) {
     draw_flight(l, mut v)
     draw_depth(l, mut v)
     draw_grips(l, mut v)
+    draw_map_floats(l, mut v)
     draw_loupe(l, mut v)
     draw_floating(l, mut v)
     draw_notice(l, mut v)
     if l.naming {
-        v.key(.Enter, ui.Mods {}, if l.typing == TYPE_WORD { lib_msg(.WordEnter) } else { lab_msg(LabMsg.Named) })
+        v.key(.Enter, ui.Mods {}, if l.typing == TYPE_WORD { lib_msg(.WordEnter) } else if l.typing == TYPE_PLACE { world_msg(.Choose { ix: 0 }) } else { lab_msg(LabMsg.Named) })
         v.key(.Escape, ui.Mods {}, lab_msg(LabMsg.Named))
     } else if l.problem.is_empty() && !l.files.is_empty() { shelf_keys(l, mut v) }
     if !l.problem.is_empty() || l.photos.is_empty() || (l.filter == PROJECTS && !l.exporting && !l.cropping) {
@@ -2174,7 +2196,7 @@ pub fn draw_lab(l: Lab, mut v: ui.View<Msg>) {
                 draw_grid(l, mut v)
                 return
             }
-            draw_picture(l, mut v)
+            if l.on_map() { draw_places(l, mut v) } else { draw_picture(l, mut v) }
             if !l.bare && !l.full { draw_browser(l, mut v) }
         }
     }

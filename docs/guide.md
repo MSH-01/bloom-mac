@@ -44,6 +44,21 @@ the middle, the standard dark look, and turned by tone.blood, which keeps every 
 
 Nothing here moves or changes a photo file. It all lives in `~/Library/Application Support/Bloom/lab.json`.
 
+## Places
+
+Press P, or choose Places in the toolbar or the library, and the photos stand as pins on a map above the filmstrip. Click a pin to
+select its photos; the label over the current photo's pin says where it is and how many are there, and its arrow zooms in to a group.
+Choose a project or album to see only its places. The Places menu lists them by country.
+
+Ricoh GR cameras don't record where they are, so most photos have to be put on the map. Drag them up from the filmstrip, or find a place
+by name and click Assign location. Move pins lets pins be dragged, and Take off the map forgets a place. All of it can be undone. Photos
+that carry a position, such as a phone's, appear by themselves. Search finds photos by the name of their place too.
+
+Double-click or scroll to zoom, or hold Command and drag a box; the red rectangle in the corner shows where you are and can be dragged.
+
+The map, the search and the names of places come from Apple, which is sent the positions and the words you look for, never the photos.
+Places are kept in Bloom's library. Exports only carry a position that the photo file already had.
+
 ## Zoom and the Loupe
 
 Zoom: press Z or click a photo. A navigation box at the top right maps the whole photo; it grows under the pointer. Drag its

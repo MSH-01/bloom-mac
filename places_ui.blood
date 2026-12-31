@@ -1,0 +1,146 @@
+/// Places on screen: the bar over the map, the bar under it, and what floats on it.
+namespace bloom
+
+const MAP_BAR: f32 = 31.0
+const MAP_FOOT: f32 = 33.0
+const FOUND_W: f32 = 300.0
+const MAP_SLIDE: f32 = 118.0
+
+/// Draws the page around the map. The map itself is laid over the middle by Lab.watch_map.
+fn draw_places(l: Lab, mut v: ui.View<Msg>) {
+    let bar = sloped(mut v, 0x434343, 0x303030)
+    let sea = v.style(ui.Style { bg: .Some(rgb(if l.is_light() { 0xa9c6e4 } else { 0x1d2733 })) })
+    let n = l.marked()
+    let what = things(l.chosen().len())
+    let (width, height) = l.viewer_in(v.vp().w, v.vp().h)
+    let roomy = width > 700.0
+    v.col("world", ui.Box { h: .Fill }) { mut v =>
+        v.row("top", ui.Box { h: .Fixed(MAP_BAR), align: .Center, gap: 7.0, pad: ui.Insets.xy(10.0, 0.0), style: bar }) { mut v =>
+            v.row("left", ui.Box { w: .Fill, h: .Fill, align: .Center, gap: 7.0 }) { mut v =>
+                small_button(mut v, "Show all", l.world.pins == 0, world_msg(.Home))
+                menu_button(mut v, "Places", false, world_msg(.Menu))
+            }
+            let title = if l.filter == ALL { "Places" } else { "Places in “${ui.tokens.fit(l.place_name(), 30, .Right)}”" }
+            carved(mut v, "title", title, .Hug, 12.0, ui.FACE_SEMIBOLD, .Center, 0xdedede)
+            v.row("right", ui.Box { w: .Fill, h: .Fill }) { mut _v => () }
+            typing_box(l, mut v, "place", TYPE_PLACE, "Find a place", l.world.text, "Find a place", .Fixed(if roomy { 190.0 } else { 150.0 }), 21.0)
+        }
+        hairline_h(mut v, "m1")
+        v.rect("sea", ui.Box { h: .Fill, style: sea })
+        hairline_h(mut v, "m2")
+        v.row("foot", ui.Box { h: .Fixed(MAP_FOOT), align: .Center, gap: 7.0, pad: ui.Insets.xy(10.0, 0.0), style: bar }) { mut v =>
+            v.row("left", ui.Box { w: .Fill, h: .Fill, align: .Center, gap: 7.0 }) { mut v =>
+                if l.world.moving { lit_button(mut v, "Move pins", true, world_msg(.Move)) } else { small_button(mut v, "Move pins", l.world.pins == 0, world_msg(.Move)) }
+                let none = !(l.photos.any { p => p.marked && l.whereabouts(p.path).is_some() })
+                small_button(mut v, "Take off the map", none, world_msg(.Off))
+            }
+            let loose = l.photos.len() - std.num.min(l.world.pins, l.photos.len())
+            if loose > 0 && l.world.pins > 0 { small_button(mut v, if loose == 1 { "1 photo has no place" } else { "$loose photos have no place" }, false, world_msg(.Loose)) }
+            v.row("right", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .End, gap: 7.0 }) { mut v =>
+                if l.world.kind == 1 && roomy { lit_button(mut v, "Labels", l.world.labels, world_msg(.Labels)) }
+                lit_button(mut v, "Road", l.world.kind == 0, world_msg(.Look { kind: 0 }))
+                lit_button(mut v, "Satellite", l.world.kind == 1, world_msg(.Look { kind: 1 }))
+            }
+        }
+    }
+}
+
+/// The zoom slider, the places found, and the strip that asks or explains, all above the map.
+fn draw_map_floats(l: Lab, mut v: ui.View<Msg>) {
+    if !l.on_map() { return }
+    let (vw, vh) = l.viewer_in(v.vp().w, v.vp().h)
+    let left = l.viewer_x()
+    let top = TOOLBAR_H + MAP_BAR + 1.0
+    let over = v.style(ui.Style { overlay: true, blocks_input: false, transition: .Snap })
+    let face = v.style(ui.Style { overlay: true, radius: 6.0, bg: .Some(rgb(metal(v, 0x3a3a3a))), border_w: 1.0, border: .Some(rgb(metal(v, 0x1c1c1c))), shadow_blur: 8.0, shadow_dy: 2.0, shadow_alpha: 0.4 })
+    v.stack("floats", ui.Box { w: .Fixed(0.0), h: .Fixed(0.0) }) { mut v =>
+        v.stack("over", ui.Box { w: .Fixed(left + vw), h: .Fixed(TOOLBAR_H + vh), style: over }) { mut v =>
+            v.col("zoom", ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left: left + 10.0, top: top + 10.0 } }) { mut v =>
+                v.col("face", ui.Box { w: .Fixed(24.0), h: .Hug, style: face }) { mut v =>
+                    map_key(mut v, "plus", "Zoom in", world_msg(.By { by: 0.08 }))
+                    draw_map_zoom(l, mut v)
+                    map_key(mut v, "minus", "Zoom out", world_msg(.By { by: -0.08 }))
+                }
+            }
+            draw_map_strip(l, mut v, face)
+            if l.naming && l.typing == TYPE_PLACE && !l.world.text.is_empty() { draw_found(l, mut v, face) }
+        }
+    }
+}
+
+fn map_key(mut v: ui.View<Msg>, symbol: str, label: str, msg: Msg) {
+    v.stack(label, ui.Box { w: .Fixed(24.0), h: .Fixed(22.0) }) { mut v =>
+        v.col("c", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => v.system_symbol("s", symbol, 13.0, 10.0, 3u8, .Color { color: rgb(pen(v, 0xe4e4e4)) }) }
+        hit(mut v, label, 5.0, false, msg)
+    }
+}
+
+fn draw_map_zoom(l: Lab, mut v: ui.View<Msg>) {
+    let knob: f32 = 13.0
+    let groove = v.style(ui.Style { radius: 2.0, gradient: ramp(sunken(v, 0x0c0c0c), sunken(v, 0x202020)), border_w: 1.0, border: .Some(rgb(metal(v, 0x141414))) })
+    let down = on_pixel((1.0 - l.world.level) * (MAP_SLIDE - knob))
+    v.stack("slide", ui.Box { w: .Fixed(24.0), h: .Fixed(MAP_SLIDE) }) { mut v =>
+        v.row("g", ui.Box { h: .Fill, justify: .Center }) { mut v => v.rect("line", ui.Box { w: .Fixed(4.0), h: .Fill, style: groove }) }
+        v.col("k", ui.Box { h: .Fill, align: .Center }) { mut v => v.spacer("s", .Fixed(1.0), .Fixed(down)); ball(mut v, "dot", knob, false) }
+        v.rect("hit", ui.Box { h: .Fill })
+        v.on_drag(|e| if e.kind == .Cancel { .None } else { .Some(world_msg(.Zoom { level: 1.0 - std.f32.clamp((e.y - e.rect.y - knob / 2.0) / (MAP_SLIDE - knob), 0.0, 1.0) })) })
+    }
+}
+
+/// One line at the top of the map: a place to confirm, what to do with loose pins, or how to begin.
+fn draw_map_strip(l: Lab, mut v: ui.View<Msg>, face: ui.StyleId) {
+    let (vw, vh) = l.viewer_in(v.vp().w, v.vp().h)
+    let n = l.chosen().len()
+    let what = things(n)
+    let naming = l.naming && l.typing == TYPE_PLACE
+    let say_it = if l.world.want.is_some() { "" }
+        else if l.world.moving { "Drag a pin to move every photo on it" }
+        else if l.world.offline { "Couldn't search. Is this Mac online?" }
+        else if l.world.pins == 0 && !naming && !l.carry.moving && !l.world.stale { "None of these photos has a place yet. Drag them up here, or find a place and put them there." }
+        else { return }
+    let ink = text_style(mut v, 12.0, ui.FACE_MEDIUM, TEXT)
+    v.col("strip", ui.Box { w: .Fixed(l.viewer_x() + vw), h: .Hug, align: .Center, pad: ui.Insets { left: l.viewer_x(), top: TOOLBAR_H + MAP_BAR + 11.0 } }) { mut v =>
+        v.row("face", ui.Box { w: .Hug, h: .Fixed(36.0), align: .Center, gap: 9.0, pad: ui.Insets.xy(13.0, 0.0), style: face }) { mut v =>
+            if l.world.want is .Some(at) {
+                v.text_box("t", "Put $what in ${ui.tokens.fit(at.name, 34, .Right)}?", .Hug, .Hug, ink)
+                small_button(mut v, "Cancel", false, world_msg(.Cancel))
+                small_button(mut v, "Assign location", false, world_msg(.Assign))
+                return
+            }
+            v.text_box("t", say_it, .Hug, .Hug, ink)
+            if l.world.moving { small_button(mut v, "Done", false, world_msg(.Move)) } else if l.world.offline { small_button(mut v, "OK", false, world_msg(.Cancel)) }
+        }
+    }
+}
+
+fn draw_found(l: Lab, mut v: ui.View<Msg>, face: ui.StyleId) {
+    let (vw, vh) = l.viewer_in(v.vp().w, v.vp().h)
+    let name = text_style(mut v, 12.0, ui.FACE_MEDIUM, TEXT)
+    let soft = text_style(mut v, 10.5, ui.FACE_REGULAR, SOFT)
+    v.col("found", ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left: l.viewer_x() + vw - FOUND_W - 10.0, top: TOOLBAR_H + MAP_BAR - 2.0 } }) { mut v =>
+        v.col("face", ui.Box { w: .Fixed(FOUND_W), h: .Hug, pad: ui.Insets.xy(0.0, 4.0), style: face }) { mut v =>
+            if l.world.found.is_empty() { v.row("none", ui.Box { h: .Fixed(30.0), align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v => v.text_box("t", if l.world.offline { "Couldn't search. Is this Mac online?" } else { "Nothing found yet" }, .Hug, .Hug, soft) } }
+            for i in 0..l.world.found.len() {
+                let (title, more) = l.world.found[i]
+                v.stack_ix(i, ui.Box { h: .Fixed(if more.is_empty() { 28.0 } else { 38.0 }) }) { mut v =>
+                    v.col("c", ui.Box { h: .Fill, justify: .Center, gap: 1.0, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+                        v.text_box("t", ui.tokens.fit(title, 42, .Right), .Fill, .Hug, name)
+                        if !more.is_empty() { v.text_box("m", ui.tokens.fit(more, 50, .Right), .Fill, .Hug, soft) }
+                    }
+                    hit(mut v, title, 0.0, false, world_msg(.Choose { ix: i }))
+                }
+            }
+        }
+    }
+}
+
+/// The little red pin over a filmstrip photo that is on the map.
+fn draw_pin(mut v: ui.View<Msg>, w: f32) {
+    let ball = v.style(ui.Style { radius: 4.5, gradient: ramp(0xff6a58, 0xb40f0f), border_w: 0.5, border: .Some(rgb(0x7c0808)), shadow_blur: 3.0, shadow_dy: 1.0, shadow_alpha: 0.5 })
+    let shine = v.style(ui.Style { radius: 1.5, bg: .Some(ui.Color.from_rgb(0xffffff, 0.65)) })
+    let needle = v.style(ui.Style { bg: .Some(rgb(0xd6d6d6)), shadow_blur: 2.0, shadow_dy: 0.0, shadow_alpha: 0.5 })
+    v.col("pin", ui.Box { w: .Fixed(w), h: .Hug, align: .Center }) { mut v =>
+        v.stack("b", ui.Box { w: .Fixed(9.0), h: .Fixed(9.0), style: ball }) { mut v => v.row("s", ui.Box { h: .Fill, pad: ui.Insets { left: 2.0, top: 1.5 } }) { mut v => v.rect("x", ui.Box { w: .Fixed(3.0), h: .Fixed(2.5), style: shine }) } }
+        v.rect("n", ui.Box { w: .Fixed(1.5), h: .Fixed(7.0), style: needle })
+    }
+}

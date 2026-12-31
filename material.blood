@@ -157,7 +157,7 @@ let (w, h) = (v.vp().w, v.vp().h)
 // ------------------------------------------------------------------ Icons
 
 /// The library's icons, in resources/icons.
-const ICONS: [str; 15] = ["projects", "photos", "favourites", "removed", "fivestars", "anystar", "rejected", "edited", "week", "month", "folder", "project", "album", "smart", "table"]
+const ICONS: [str; 16] = ["projects", "photos", "favourites", "removed", "fivestars", "anystar", "rejected", "edited", "week", "month", "folder", "project", "album", "smart", "table", "places"]
 
 fn Lab.icon(l: Lab, name: str) -> Option<ui.ImageId> {
     for i in 0..l.icons.len() { if ICONS[i] == name && !l.icons[i].is_none() { return .Some(l.icons[i]) } }

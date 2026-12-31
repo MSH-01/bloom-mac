@@ -70,6 +70,7 @@ fn Lab.photo_choices(l: Lab) -> Vec<Choice> {
     under(rates, mut out)
     out.push(Choice { label: if p.fav { "Not a favourite" } else { "Favourite" }, m: .Some(LabMsg.Favourite) })
     out.push(offer("Keywords...", .Hud { ix: HUD_WORDS }))
+    if l.whereabouts(p.path).is_some() { out.push(offer("Show on map", .World { m: .Show })); out.push(offer("Take off the map", .World { m: .Off })) }
     out.push(say("-"))
     for (title, kind) in [("Add to album", ALBUM), ("Move to project", PROJECT), ("Add to light table", TABLE)] {
         out.push(say(title))
@@ -177,12 +178,13 @@ pub fn Lab.typed(mut l: Lab, text: str) {
             l.unsaved = true
         }
         5 => { if l.group_at(l.group) is .Some(ix) { l.shelf.groups[ix].query.text = text.clone(); l.unsaved = true; l.relist() } }
+        6 => l.world.text = text.clone()
         _ => l.rename(text)
     }
 }
 
 /// Typing goes on through these; anything else ends it.
-fn keeps_typing(m: LabMsg) -> bool { m is .Loupe { .. } || m is .Lib { m: .Grip { .. } } || m is .Lib { m: .Pull { .. } } || m is .Lib { m: .WordEnter } || m is .Lib { m: .Word { .. } } || m is .Lib { m: .HudDrag { .. } } || m is .Lib { m: .Carry { .. } } || m is .Lib { m: .Skim { .. } } || m is .Lib { m: .Over { .. } } || m is .Lib { m: .Off { .. } } }
+fn keeps_typing(m: LabMsg) -> bool { m is .Loupe { .. } || m is .Lib { m: .Grip { .. } } || m is .Lib { m: .Pull { .. } } || m is .Lib { m: .WordEnter } || m is .Lib { m: .Word { .. } } || m is .Lib { m: .HudDrag { .. } } || m is .Lib { m: .Carry { .. } } || m is .Lib { m: .Skim { .. } } || m is .Lib { m: .Over { .. } } || m is .Lib { m: .Off { .. } } || m is .Lib { m: .World { m: .Zoom { .. } } } || m is .Lib { m: .World { m: .By { .. } } } }
 
 fn Lab.stop_typing(mut l: Lab) {
     if l.naming && l.typing == TYPE_GROUP && l.group_at(l.renaming) is .Some(ix) {
@@ -205,6 +207,10 @@ pub fn Lab.lib(mut l: Lab, m: LibMsg) needs { Dark, std.sys.Fs } {
     match m {
         .Source { filter, group } => {
             if l.cropping { l.end_crop() }
+            // Places is the whole library on the map; choosing a project or album there keeps the map and shows its places.
+            if filter == ON_MAP { if l.world.on && l.filter == ALL { l.open_map(); return }; l.lib(.Source { filter: ALL, group: 0 }); l.open_map(); l.world.refit = true; return }
+            if l.world.on && (filter == PROJECTS || filter == ALL) { l.leave_map(); l.main_dirty = true }
+            l.world.refit = true
             if l.filter == PROJECTS && filter != PROJECTS { l.close_covers() }
             if l.filter == filter && l.group == group { return }
             l.filter = filter
@@ -241,6 +247,7 @@ pub fn Lab.lib(mut l: Lab, m: LibMsg) needs { Dark, std.sys.Fs } {
             if l.filter == PROJECTS { l.lib(.Source { filter: ALL, group: 0 }) }
             l.full = false
             l.exporting = false
+            l.leave_map()
             l.grid = ix == 0
             if ix > 0 { l.bare = ix == 2 }
             if l.grid { l.zoom = false; l.brush = 0; l.let_go_of_held() }
@@ -255,6 +262,7 @@ pub fn Lab.lib(mut l: Lab, m: LibMsg) needs { Dark, std.sys.Fs } {
             l.full = false
             l.zoom = false
             l.exporting = false
+            l.leave_map()
             if l.grid { l.grid = false; l.bare = false } else if !l.bare { l.bare = true } else { l.bare = false; l.grid = true; l.brush = 0; l.let_go_of_held() }
             l.unsaved = true
             l.show_focus()
@@ -537,6 +545,7 @@ pub fn Lab.lib(mut l: Lab, m: LibMsg) needs { Dark, std.sys.Fs } {
                 l.redo.clear()
             }
             if what == TYPE_RULE { l.hold_shelf() }
+            if what == TYPE_PLACE { l.world.text = ""; l.world.found.clear(); l.world.offline = false }
             l.type_into(what)
         }
         .Press { at, x, y } => {
@@ -550,10 +559,10 @@ pub fn Lab.lib(mut l: Lab, m: LibMsg) needs { Dark, std.sys.Fs } {
             if !l.carry.down { return }
             l.carry.x = x
             l.carry.y = y
-            if std.f32.abs(x - l.carry.x0) + std.f32.abs(y - l.carry.y0) > 6.0 && (l.panels || l.at_table()) && !l.full && !l.cropping && !l.carry.moving {
+            if std.f32.abs(x - l.carry.x0) + std.f32.abs(y - l.carry.y0) > 6.0 && (l.panels || l.at_table() || l.on_map()) && !l.full && !l.cropping && !l.carry.moving {
                 l.carry.moving = true
                 // The library comes forward for as long as a photo is carried.
-                if l.left != 0 && !l.at_table() { l.carry.tab = l.left; l.left = 0 }
+                if l.left != 0 && !l.at_table() && !l.on_map() { l.carry.tab = l.left; l.left = 0 }
             }
         }
         .LetGo { x, y } => {
@@ -565,6 +574,7 @@ pub fn Lab.lib(mut l: Lab, m: LibMsg) needs { Dark, std.sys.Fs } {
             l.carry.y = y
             let (w, h) = l.viewer()
             if c.row == 0 && l.at_table() && x >= l.viewer_x() && x < l.viewer_x() + w && y >= TOOLBAR_H && y < TOOLBAR_H + h { l.lay_down(x - l.viewer_x(), y - TOOLBAR_H); return }
+            if c.row == 0 && l.on_map() && l.drop_on_map(x, y) { return }
             let to = l.row_under(x, y)
             if to is .Some(r) { l.drop_on(r, c.row) }
             if c.tab > 0 { l.left = c.tab }
@@ -580,6 +590,7 @@ pub fn Lab.lib(mut l: Lab, m: LibMsg) needs { Dark, std.sys.Fs } {
             l.side_scroll = 0.0
         }
         .Table { m } => l.table_on(m)
+        .World { m } => l.world_on(m)
         .Skim { id, at } => { l.skim = id; l.skim_at = at; l.skimming = at != 99999 }
     }
 }
@@ -678,6 +689,7 @@ pub fn Lab.right_clicked(mut l: Lab, x: f32, y: f32) needs { Dark, std.sys.Fs } 
     if !l.problem.is_empty() || l.files.is_empty() || l.exporting || l.cropping || l.trashing { return }
     if l.row_under(x, y) is .Some(r) { if r.filter == GROUP { l.on(LabMsg.Lib { m: .RowMenu { id: r.group } }) }; return }
     if l.filter == PROJECTS { if l.skimming && l.skim > 0 { l.on(LabMsg.Lib { m: .RowMenu { id: l.skim } }) }; return }
+    if l.on_map() && x >= l.viewer_x() && y > TOOLBAR_H && y < TOOLBAR_H + l.viewer().1 { return }
     let at = if l.loupe.open { if l.loupe_spot() is .Some(s) { s.at } else { NOWHERE } } else { l.over }
     let (w, h) = l.viewer()
     let left = l.viewer_x()

@@ -901,6 +901,7 @@ fn after_turn(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut pixels: Ve
     if a.lab.fly_on(Cam.now_us()) { r.invalidate(ui.app.MAIN) }
     let click = Dark.right_click()
     if click > 0 && !a.help && !a.importing && !a.settings { a.lab.right_clicked((click >> 32).to_f64().to_f32(), (click & 0xffffffff).to_f64().to_f32()); r.invalidate(ui.app.MAIN) }
+    if a.lab.watch_map() { r.invalidate(ui.app.MAIN) }
     let copying = a.lab.bringing.on
     if a.lab.watch_files(!a.help && !a.settings, a.importing) { r.invalidate(ui.app.MAIN) }
     // Dropped photos are shown once they are in, unless the camera is still being copied from.
@@ -946,6 +947,7 @@ pub fn main() -> u8 {
             if Cam.is_labtest() == 5 { walk_loupe(mut r, mut a, mut pixels); break }
             if Cam.is_labtest() == 15 { walk_promo(mut r, mut a, mut pixels); break }
             if Cam.is_labtest() == 14 { walk_glass(mut r, mut a, mut pixels); break }
+            if Cam.is_labtest() == 17 { walk_places(mut r, mut a, mut pixels); break }
             if Cam.is_labtest() == 16 { walk_fold(mut r, mut a, mut pixels); break }
             if Cam.is_labtest() == 13 { walk_flight(mut r, mut a, mut pixels); break }
             if Cam.is_labtest() == 12 { walk_files(mut r, mut a, mut pixels); break }

@@ -34,7 +34,7 @@ pub fn landing(seconds: f32) -> f32 {
 }
 
 fn Lab.page(l: Lab) -> u64 {
-    if l.photos.is_empty() || l.focus >= l.photos.len() || l.exporting || l.cropping || l.filter == PROJECTS || l.at_table() { return 0 }
+    if l.photos.is_empty() || l.focus >= l.photos.len() || l.exporting || l.cropping || l.filter == PROJECTS || l.at_table() || l.on_map() { return 0 }
     if l.grid { IN_GRID } else if l.several() || l.comparing() { 0 } else { IN_VIEWER }
 }
 
