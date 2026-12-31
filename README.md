@@ -42,6 +42,17 @@ Needs macOS 15 or later, and [Blood](https://blood-lang.org) to build it.
 Plug the camera in over USB-C and Import opens by itself. There is Wi-Fi as well, but the cable is the more dependable way. Or drag photos in from the Finder. Press `?` for every
 keyboard shortcut.
 
+## Cameras
+
+Bloom is made for the Ricoh GR.
+
+| | USB-C | Wi-Fi |
+|---|---|---|
+| GR IV HDF | Tested | Works, but the cable is more dependable |
+| Other GR IV, GR III and GR IIIx | Should work, not tested yet | Not tested; pairing may differ |
+
+JPEG, HEIC, PNG, TIFF and DNG files from anywhere else can be dragged in and developed too.
+
 ## More
 
 - [Using Bloom](docs/guide.md)
