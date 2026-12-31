@@ -935,6 +935,7 @@ pub fn main() -> u8 {
             if test_mode { autotest(mut r, mut a, mut step) }
             if Cam.is_sizetest() == 1 { sizetest(mut r, mut a, mut step) }
             if Cam.is_labtest() == 5 { walk_loupe(mut r, mut a, mut pixels); break }
+            if Cam.is_labtest() == 15 { walk_promo(mut r, mut a, mut pixels); break }
             if Cam.is_labtest() == 14 { walk_glass(mut r, mut a, mut pixels); break }
             if Cam.is_labtest() == 13 { walk_flight(mut r, mut a, mut pixels); break }
             if Cam.is_labtest() == 12 { walk_files(mut r, mut a, mut pixels); break }

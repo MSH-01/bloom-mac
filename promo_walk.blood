@@ -1,0 +1,91 @@
+/// GR_LABTEST=promo stages the app's main features on the sample library that tools/promo_gallery.py makes, for pictures to
+/// show people. They go to /tmp/gr-promo-shots.
+namespace gr_transfer
+
+fn promo_shot(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut pixels: Vec<u8>, name: str) needs { Cam, Dark, Hand, std.sys.Fs, ui.WindowHost } {
+    if !a.lab.loupe.open { Hand.mouse(0, a.lab.win_w - 2.0, TOOLBAR_H + 3.0) } // out of the way, so nothing is lit up
+    settle(mut r, mut a, mut pixels)
+    run_for(mut r, mut a, mut pixels, 900)
+    settle(mut r, mut a, mut pixels)
+    let _ = r.with_window(ui.app.MAIN, |mut sh| { let _ = sh.screenshot("/tmp/gr-promo-shots/$name.png") })
+}
+
+/// Shows one photo of a place in the viewer.
+fn promo_open(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut pixels: Vec<u8>, group: u64, name: str) needs { Cam, Dark, Hand, std.sys.Fs, ui.WindowHost } {
+    a.on(lib_msg(.Source { filter: if group == 0 { ALL } else { GROUP }, group }))
+    let at = a.lab.photo_at("/tmp/gr-shelf-roll/$name.jpg") ?? NOWHERE
+    wrong(at != NOWHERE, "$name isn't there")
+    if at == NOWHERE { return }
+    if a.lab.grid { a.on(lab_msg(LabMsg.Open { at })) } else { a.on(lab_msg(LabMsg.Click { at, cmd: false, shift: false })) }
+    settle(mut r, mut a, mut pixels)
+}
+
+pub fn walk_promo(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut pixels: Vec<u8>) needs { Cam, Dark, Hand, std.sys.Fs, ui.WindowHost } {
+    std.sys.Fs.make_dir_all("/tmp/gr-promo-shots") ?? ()
+    a.on(Msg.Dialog { open: false })
+    Cam.test_resize(1240, 740)
+    settle(mut r, mut a, mut pixels)
+    wrong(a.lab.shelf.groups.len() == 10, "the sample library has ${a.lab.shelf.groups.len()} groups")
+
+    promo_open(mut r, mut a, mut pixels, 12, "Jetty")
+    a.on(lib_msg(.Side { ix: 1 }))
+    promo_shot(mut r, mut a, mut pixels, "film")
+    a.on(lib_msg(.Side { ix: 0 }))
+
+    promo_open(mut r, mut a, mut pixels, 0, "Waterfall") // the newest, so the grid starts at its top
+    a.on(lab_msg(LabMsg.Grid))
+    promo_shot(mut r, mut a, mut pixels, "library")
+    a.on(lib_msg(.Source { filter: PROJECTS, group: 0 }))
+    promo_shot(mut r, mut a, mut pixels, "projects")
+
+    promo_open(mut r, mut a, mut pixels, 14, "Lioness")
+    if a.lab.grid { a.on(lab_msg(LabMsg.Grid)) }
+    settle(mut r, mut a, mut pixels)
+    a.on(loupe_msg(.Toggle))
+    let p = a.lab.print_rect()
+    Hand.mouse(0, p.x + p.w * 0.612, p.y + p.h * 0.415)
+    promo_shot(mut r, mut a, mut pixels, "loupe")
+    a.on(loupe_msg(.Close))
+
+    promo_open(mut r, mut a, mut pixels, 12, "Castle")
+    a.on(lib_msg(.Compare))
+    promo_open(mut r, mut a, mut pixels, 12, "Castle 2")
+    promo_shot(mut r, mut a, mut pixels, "compare")
+    a.on(lib_msg(.Compare))
+
+    a.on(lib_msg(.Source { filter: GROUP, group: 33 }))
+    settle(mut r, mut a, mut pixels)
+    a.on(table_msg(.Fit))
+    wrong(a.lab.at_table() && a.lab.lay_count() == 7, "the light table holds ${a.lab.lay_count()}")
+    promo_shot(mut r, mut a, mut pixels, "table")
+
+    promo_open(mut r, mut a, mut pixels, 15, "Plane wreck")
+    a.on(lab_msg(LabMsg.Crop))
+    a.on(lab_msg(LabMsg.CropRatio { ix: 8 }))
+    a.on(lab_msg(LabMsg.CropAngle { value: 1.5 }))
+    promo_shot(mut r, mut a, mut pixels, "crop")
+    a.on(lab_msg(LabMsg.CropCancel))
+
+    promo_open(mut r, mut a, mut pixels, 10, "Brooklyn")
+    a.lab.out = "/tmp/gr-shelf-state/Film Lab"
+    a.on(lab_msg(LabMsg.Export))
+    for ix in [1u64, 5] { a.on(lab_msg(LabMsg.ExportPick { ix })) }
+    promo_shot(mut r, mut a, mut pixels, "export")
+    a.on(lab_msg(LabMsg.ExportClose))
+
+    promo_open(mut r, mut a, mut pixels, 13, "Two cameras")
+    a.on(lib_msg(.Side { ix: 2 }))
+    for (knob, value) in [(Knob.Exposure, 0.35f32), (Knob.Warmth, 0.2), (Knob.Halation, 1.6), (Knob.Contrast, 1.1)] { a.on(lab_msg(LabMsg.Set { knob, value })) }
+    promo_shot(mut r, mut a, mut pixels, "adjust")
+    a.on(lab_msg(LabMsg.Zoom))
+    promo_shot(mut r, mut a, mut pixels, "zoom")
+    a.on(lab_msg(LabMsg.Zoom))
+    a.on(lib_msg(.Side { ix: 0 }))
+
+    a.on(Msg.Glow { value: 1.0 })
+    promo_open(mut r, mut a, mut pixels, 15, "Red church")
+    promo_shot(mut r, mut a, mut pixels, "light")
+    run_for(mut r, mut a, mut pixels, 4000)
+    Cam.log("promo: finished")
+    a.quit = true
+}
