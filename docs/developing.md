@@ -25,3 +25,8 @@ The window code is Blood; `native/` holds the Objective-C for macOS services and
     GR_LABTEST=promo                    # stages each feature on it, saves /tmp/gr-promo-shots
     tools/promo_frames.py               # frames those with captions
     tools/promo_wall.py                 # or sets them on a wallpaper; run it beside a copy of promo_frames.py named make.py
+
+## Wi-Fi
+
+Pairing over Bluetooth and copying over the camera's Wi-Fi are written but not dependable, so they are hidden. `WIRELESS` in
+`main.blood` brings the button back.

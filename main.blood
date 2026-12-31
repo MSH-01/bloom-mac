@@ -1,4 +1,4 @@
-/// Bloom: pair with a Ricoh GR over Bluetooth, then copy photos over its Wi-Fi.
+/// Bloom: copies photos from a Ricoh GR over USB-C. Bluetooth pairing and Wi-Fi are written but switched off, see WIRELESS.
 namespace bloom
 
 extern service Cam {
@@ -44,6 +44,9 @@ const THUMB: u64 = 480 // the long side, in pixels
 const MAX_THUMBS: u64 = 2
 const MAX_COPIES: u64 = 2
 const MAX_TRIES: u64 = 3
+
+/// Off until pairing is dependable. While it is, nothing here touches Bluetooth, Wi-Fi or Location, so macOS never asks about them.
+const WIRELESS: bool = false
 
 @derive(Copy, Eq)
 pub enum Phase { Idle, Pairing, StartingWifi, JoiningWifi, Reading, Ready, Leaving, Failed }
@@ -356,7 +359,7 @@ fn App.step_usb(mut a: App) needs { Cam, Dark, std.sys.Fs } {
         Cam.use_usb(0)
         return
     }
-    if st == 0 { a.usb_error = false }
+    if st == 0 { if a.usb_error && a.phase == .Failed { a.phase = .Idle }; a.usb_error = false }
     if a.phase != .Idle && a.phase != .Failed { return }
     if st < 0 && !a.usb_error { a.usb_error = true; a.error = cam_text(3); a.phase = .Failed }
     if st == 2 {
@@ -452,6 +455,7 @@ fn App.on(mut a: App, msg: Msg) needs { Cam, Dark, std.sys.Fs } {
         .RevealLab => { let dir = a.lab.out.clone(); std.sys.Fs.make_dir_all(dir) ?? (); Cam.reveal(dir) }
         .Tick => { a.ticks += 1; a.lab.autosave(); if !a.fake { a.step_usb() }; a.step_connection() }
         .Connect => {
+            if !WIRELESS && !a.fake { return }
             a.importing = true
             a.lab.loupe.covered = true
             a.reset()
@@ -511,7 +515,7 @@ fn draw_welcome(a: App, mut v: ui.View<Msg>) {
         v.spacer("s0", .Fill, .Fixed(6.0))
         v.text_box("head", head, .Hug, .Hug, title)
         for line in detail.replace(". ", ".\n").lines() { v.text_box(line, line, .Hug, .Hug, body) }
-        if !busy {
+        if WIRELESS && !busy {
             v.spacer("s1", .Fill, .Fixed(18.0))
             small_button(mut v, if a.phase == .Failed { "Try again" } else { "Connect without a cable" }, false, Msg.Connect)
             v.text_box("wifi", "Uses the camera's Wi-Fi, so your internet drops until you disconnect.", .Hug, .Hug, quiet)
