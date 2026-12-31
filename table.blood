@@ -373,7 +373,11 @@ pub fn Lab.table_on(mut l: Lab, m: TableMsg) needs { Dark, std.sys.Fs } {
     let g = l.table_group() ?? return
     match m {
         .Down { x, y, clicks, more } => l.table_down(x, y, clicks, more)
-        .Move { x, y, free } => l.table_move(x, y, free)
+        .Move { x, y, free } => {
+            l.table_move(x, y, free)
+            // The ring stays with the pointer while a photo is dragged under it.
+            if l.loupe.open { l.loupe.seat = .View; l.loupe.x = (x + l.viewer_x()).to_f64(); l.loupe.y = (y + TOOLBAR_H).to_f64() }
+        }
         .Up => {
             let t = std.mem.replace(mut l.tug, Tug {})
             // It may have been saved half way through the drag.
@@ -447,6 +451,23 @@ pub struct Print { path: str, tile: Tile, edge: u64, look: Look, plain: bool = f
 fn Lab.print_edge(l: Lab, a: Area) -> u64 {
     let px = std.f64.max(a.w, a.h) * l.table_zoom * l.scale.to_f64()
     if px <= 440.0 { 420 } else if px <= 950.0 { 900 } else if px <= 1700.0 { 1600 } else { 2600 }
+}
+
+/// The topmost photo at a place in the window, and where it lies there.
+pub fn Lab.table_under(l: Lab, x: f32, y: f32) -> Option<(u64, ui.Rect)> {
+    let g = l.table_group() ?? return .None
+    let (w, h) = l.viewer()
+    if x < l.viewer_x() || x > l.viewer_x() + w || y < TOOLBAR_H || y > TOOLBAR_H + h { return .None }
+    let n = l.shelf.groups[g].lays.len()
+    for k in 0..n {
+        let lay = l.shelf.groups[g].lays[n - 1 - k]
+        let at = l.photo_at(lay.path) ?? continue
+        let a = l.area(lay)
+        let (ax, ay) = l.to_screen(a.x, a.y)
+        let r = ui.Rect { x: ax + l.viewer_x(), y: ay + TOOLBAR_H, w: (a.w * l.table_zoom).to_f32(), h: (a.h * l.table_zoom).to_f32() }
+        if x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h { return .Some((at, r)) }
+    }
+    .None
 }
 
 fn Lab.on_view(l: Lab, a: Area) -> bool {

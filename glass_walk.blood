@@ -1,0 +1,56 @@
+/// GR_LABTEST=glass takes the Loupe over Compare and a light table, on the shelf's roll. Pictures go to /tmp/gr-glass-shots.
+namespace gr_transfer
+
+fn glass_at(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut pixels: Vec<u8>, name: str, x: f32, y: f32, path: str) needs { Cam, Dark, Hand, std.sys.Fs, ui.WindowHost } {
+    Hand.mouse(0, x, y)
+    settle(mut r, mut a, mut pixels)
+    let from = Hand.us()
+    while (!a.lab.loupe.sharp_on || a.lab.loupe_need().is_some()) && Hand.us() - from < 6000000 { run_for(mut r, mut a, mut pixels, 50) }
+    settle(mut r, mut a, mut pixels)
+    wrong(a.lab.loupe.path == path && a.lab.loupe.sharp_on, "$name: the lens shows ${a.lab.loupe.path}, sharp ${a.lab.loupe.sharp_on}")
+    let _ = r.with_window(ui.app.MAIN, |mut sh| { let _ = sh.screenshot("/tmp/gr-glass-shots/$name.png") })
+}
+
+pub fn walk_glass(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut pixels: Vec<u8>) needs { Cam, Dark, Hand, std.sys.Fs, ui.WindowHost } {
+    std.sys.Fs.make_dir_all("/tmp/gr-glass-shots") ?? ()
+    a.on(Msg.Dialog { open: false })
+    settle(mut r, mut a, mut pixels)
+    a.on(lab_msg(LabMsg.Film { ix: 1 })) // only on the one, so the two can't be mistaken for each other
+    a.on(lib_msg(.Compare))
+    settle(mut r, mut a, mut pixels)
+    a.on(loupe_msg(.Toggle))
+    for i in 0..2u64 {
+        let all = a.lab.compare_rects()
+        if all.len() != 2 { wrong(false, "Compare shows ${all.len()} photos"); break }
+        let (at, c) = all[i]
+        glass_at(mut r, mut a, mut pixels, if i == 0 { "1-compare-left" } else { "2-compare-right" }, c.x + c.w * 0.42, c.y + c.h * 0.4, a.lab.photos[at].path.clone())
+    }
+    a.on(lib_msg(.Compare))
+    a.on(loupe_msg(.Close))
+    for i in 0..a.lab.photos.len() { a.lab.photos[i].marked = i < 5 }
+    a.on(lib_msg(.New { kind: TABLE, fill: true }))
+    a.on(lab_msg(LabMsg.Named))
+    settle(mut r, mut a, mut pixels)
+    if !a.lab.at_table() || a.lab.lay_count() == 0 { a.on(table_msg(.PlaceAll)); settle(mut r, mut a, mut pixels) }
+    a.on(loupe_msg(.Toggle))
+    let g = a.lab.table_group() ?? 0
+    for i in 0..3u64 {
+        let (x, y) = a.lab.middle_of(i)
+        glass_at(mut r, mut a, mut pixels, "3-table-$i", x, y, a.lab.shelf.groups[g].lays[i].path.clone())
+    }
+    // Dragging still moves the photo, and the lens goes along.
+    let (x, y) = a.lab.middle_of(0)
+    let was = a.lab.shelf.groups[g].lays[0].clone()
+    Hand.mouse(2, x, y)
+    run_for(mut r, mut a, mut pixels, 60)
+    for i in 1..6u64 { Hand.mouse(3, x + i.to_f64().to_f32() * 16.0, y + i.to_f64().to_f32() * 14.0); run_for(mut r, mut a, mut pixels, 40) }
+    Hand.mouse(4, x + 80.0, y + 70.0)
+    settle(mut r, mut a, mut pixels)
+    wrong((a.lab.shelf.groups[g].lays.any { p => p.path == was.path && p.y > was.y + 20.0 }) && a.lab.loupe.path == was.path, "dragging under the lens did not move the photo")
+    let _ = r.with_window(ui.app.MAIN, |mut sh| { let _ = sh.screenshot("/tmp/gr-glass-shots/4-dragged.png") })
+    Hand.press("\x1b", 53)
+    settle(mut r, mut a, mut pixels)
+    wrong(!a.lab.loupe.open && a.lab.at_table(), "Esc did not put the loupe away")
+    Cam.log("glass: finished")
+    a.quit = true
+}

@@ -197,3 +197,36 @@ test "a drag that was saved half way is saved again when it ends, and tables com
         assert l.shelf.groups[0].lays.len() == 1 && l.shelf.groups[0].lays[0].path == "/A.JPG"
     }
 }
+
+test "the loupe reads the topmost photo on a light table, and the wheel and keys are the lens's" {
+    provide { std.sys.Host, Dark } {
+        let d = Desk { lab: wall() }
+        let sh = ui.FakeShell {}
+        let w = ui.Scene.open<Msg>(4096, 1360.0, 880.0)
+        w.step_with(d, mut sh, ui.OutlineText {}, show)
+        w.input_with(mut d, .Key { key: .Char { ch: '`' } }, show, listen)
+        assert d.lab.loupe.open && d.lab.loupe_out()
+        w.invalidate()
+        w.step_with(d, mut sh, ui.OutlineText {}, show)
+        for (path, at) in [("/A.JPG", d.lab.photo_at("/A.JPG") ?? 9), ("/B.JPG", d.lab.photo_at("/B.JPG") ?? 9)] {
+            let r = spot(w, ui.key("root").child("lab").child("main").child("table").child("photos").child(path).child("p"))
+            hover(mut w, mut d, r.x + r.w * 0.2, r.y + r.h * 0.6)
+            if d.lab.loupe_spot() is .Some(s) { assert s.at == at && std.f64.abs(s.x - 0.2) < 0.01 && std.f64.abs(s.y - 0.6) < 0.01 } else { assert false }
+        }
+        hover(mut w, mut d, d.lab.viewer_x() + 4.0, TOOLBAR_H + 4.0)
+        assert d.lab.loupe_spot().is_none()
+        // Where two overlap, the upper one.
+        d.lab.shelf.groups[0].lays[1].x = -320.0
+        d.lab.shelf.groups[0].lays[1].y = -100.0
+        let (x, y) = mid(d.lab, "/A.JPG")
+        if d.lab.table_under(x + d.lab.viewer_x(), y + TOOLBAR_H) is .Some((at, _)) { assert d.lab.photos[at].path == "/B.JPG" } else { assert false }
+        let (zoom, level) = (d.lab.table_zoom, d.lab.loupe.level)
+        w.input_with(mut d, .Key { key: .Char { ch: '+' } }, show, listen)
+        assert d.lab.table_zoom == zoom && d.lab.loupe.level == level + 1
+        // The ring goes along while a photo is dragged.
+        d.lab.table_on(.Down { x, y, clicks: 1, more: false })
+        d.lab.table_on(.Move { x: x + 50.0, y: y + 30.0, free: true })
+        assert std.f64.abs(d.lab.loupe.x - (x + 50.0 + d.lab.viewer_x()).to_f64()) < 0.1
+        d.lab.table_on(.Up)
+    }
+}

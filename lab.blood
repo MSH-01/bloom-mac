@@ -1756,6 +1756,7 @@ fn draw_picture(l: Lab, mut v: ui.View<Msg>) {
     let bad = bed_style(mut v, 13.0, ui.FACE_REGULAR, SOFT)
     if l.comparing() {
         v.stack("viewer", ui.Box { h: .Fill, style: bg }) { mut v => draw_compare(l, mut v, width, height) }
+        v.on_input(|move e| l.loupe_hears(e, .View))
         return
     }
     if l.several() {
@@ -2037,7 +2038,7 @@ fn lab_keys(l: Lab, mut v: ui.View<Msg>) {
         v.key(.Escape, ui.Mods {}, lab_msg(LabMsg.CropCancel))
     } else if l.brush > 0 { v.key(.Escape, ui.Mods {}, lab_msg(LabMsg.Brush { ix: 0 })) }
     else if l.exporting { v.key(.Escape, ui.Mods {}, lab_msg(LabMsg.ExportClose)) }
-    else if l.comparing() && !l.loupe.open { v.key(.Escape, ui.Mods {}, lib_msg(.Compare)); v.key(.Enter, ui.Mods {}, lib_msg(.Hold)) }
+    else if l.comparing() { if !l.loupe.open { v.key(.Escape, ui.Mods {}, lib_msg(.Compare)) }; v.key(.Enter, ui.Mods {}, lib_msg(.Hold)) }
     else if l.hud_on() && !l.loupe.open { v.key(.Escape, ui.Mods {}, lib_msg(.Hud { ix: l.hud })) }
     else if l.full && !l.loupe.open { v.key(.Escape, ui.Mods {}, lab_msg(LabMsg.Full)) }
 }

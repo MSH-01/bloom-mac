@@ -274,3 +274,32 @@ test "the lens floats: it moves nothing, lets clicks through and sits where it w
         }
     }
 }
+
+test "the loupe reads both photos in Compare" {
+    provide { std.sys.Host } {
+        let d = bench()?
+        d.lab.held = "/B.JPG"
+        d.lab.held_tile = Tile { image: ui.ImageId { raw: 2 }, w: 1200, h: 1800, state: .Ready }
+        let sh = ui.FakeShell {}
+        let w = ui.Scene.open<Msg>(4096, 1360.0, 880.0)
+        w.step_with(d, mut sh, ui.OutlineText {}, show)
+        let two = ui.key("root").child("lab").child("main").child("viewer").child("two")
+        w.input_with(mut d, .Key { key: .Char { ch: '`' } }, show, listen)
+        assert d.lab.loupe_out()
+        for (side, at) in [(0u64, 1u64), (1, 0)] {
+            let p = spot(w, two.index(side).child("p"))
+            hover(mut w, mut d, p.x + 2.0 + (p.w - 4.0) * 0.25, p.y + 2.0 + (p.h - 4.0) * 0.75)
+            if d.lab.loupe_spot() is .Some(s) { assert s.at == at && close_to(s.x, 0.25, 0.004) && close_to(s.y, 0.75, 0.004) } else { assert false }
+        }
+        let p = spot(w, two.index(1).child("p"))
+        hover(mut w, mut d, p.x + 20.0, p.y - 12.0)
+        assert d.lab.loupe_spot().is_none()
+        w.invalidate()
+        w.step_with(d, mut sh, ui.OutlineText {}, show)
+        d.asked.clear()
+        w.input_with(mut d, .Key { key: .Enter }, show, listen)
+        assert d.asked.any { m => m is .Lab { m: .Lib { m: .Hold } } } // the keys of Compare still work
+        w.input_with(mut d, .Key { key: .Escape }, show, listen)
+        assert !d.lab.loupe.open && d.lab.comparing()
+    }
+}

@@ -118,6 +118,7 @@ fn Lab.strip_keys(l: Lab) -> Vec<Key> {
             Key { symbol: "tray.and.arrow.down", label: "Put back in album", key: "⌫", off: l.picked().is_empty(), m: table_msg(.Off) }
             Key { symbol: "rectangle.3.group", label: "Arrange", key: "", off: laid == 0, m: table_msg(.Menu) }
             Key { symbol: "circle.lefthalf.filled", label: "White backdrop", key: "", on: l.shelf.groups[g].paper == 1, m: table_msg(.Paper) }
+            Key { symbol: "magnifyingglass.circle", label: "Loupe", key: "`", on: l.loupe.open, m: loupe_msg(.Toggle) }
             Key { symbol: "minus.magnifyingglass", label: "Smaller", key: "", m: table_msg(.Zoom { by: 0.8 }) }
             Key { symbol: "plus.magnifyingglass", label: "Larger", key: "", m: table_msg(.Zoom { by: 1.25 }) }
             Key { symbol: "arrow.up.left.and.down.right.magnifyingglass", label: "Show all", key: "F", off: laid == 0, m: table_msg(.Fit) }

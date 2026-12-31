@@ -83,7 +83,7 @@ Nothing here moves or changes a photo file. It all lives in `~/Library/Applicati
 Zoom: press Z or click a photo. A navigation box at the top right maps the whole photo; it grows under the pointer. Drag its
 rectangle to look elsewhere, and click the arrows or drag the number to zoom from 20% to 400%.
 
-Loupe: press the backtick key (or click Loupe) and a lens follows the pointer over the viewer, filmstrip and browser, showing
+Loupe: press the backtick key (or click Loupe) and a lens follows the pointer over the viewer, Compare, light tables, filmstrip and browser, showing
 real pixels with the photo's film, crop and straightening. Scroll or `+` and `-` for 50 to 400%, `[` and `]` for the lens size,
 Esc to close. Move to a slider and the lens stays on its spot, so you can watch the grain while you adjust it.
 

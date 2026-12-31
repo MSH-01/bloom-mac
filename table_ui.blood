@@ -60,9 +60,12 @@ pub fn draw_table(l: Lab, mut v: ui.View<Msg>) {
         v.rect("hit", ui.Box { h: .Fill })
         v.on_input(|move e| match e.kind {
             .Down { button, clicks } => if button == .Left { .Send(table_msg(.Down { x: e.x, y: e.y, clicks, more: e.mods.cmd || e.mods.shift })) } else { .Take }
-            .Move => if l.carry.down { .Send(lib_msg(.Carry { x: e.x + e.rect.x, y: e.y + e.rect.y })) } else if l.tug.kind != T_NONE { .Send(table_msg(.Move { x: e.x, y: e.y, free: e.mods.cmd })) } else { .Pass }
+            .Move => if l.carry.down { .Send(lib_msg(.Carry { x: e.x + e.rect.x, y: e.y + e.rect.y })) } else if l.tug.kind != T_NONE { .Send(table_msg(.Move { x: e.x, y: e.y, free: e.mods.cmd })) } else { l.loupe_hears(e, .View) }
             .Up { .. } => if l.tug.kind != T_NONE { .Send(table_msg(.Up)) } else { .Pass }
             .Cancel => .Send(table_msg(.Up))
+            // With the loupe out the wheel zooms the lens, as it does everywhere; Command still zooms the table.
+            .Wheel { .. } if l.loupe.open && !e.mods.cmd => l.loupe_hears(e, .View)
+            .Leave => l.loupe_hears(e, .View)
             .Wheel { dx, dy, .. } => .Send(table_msg(.Wheel { dx, dy, zoom: e.mods.cmd, x: e.x, y: e.y }))
             _ => .Pass
         })
@@ -91,10 +94,12 @@ fn table_keys(l: Lab, mut v: ui.View<Msg>) {
     }
     v.key(.Backspace, ui.Mods {}, table_msg(.Off))
     v.key(.Delete, ui.Mods {}, table_msg(.Off))
-    v.key(.Char { ch: '+' }, ui.Mods { shift: true }, table_msg(.Zoom { by: 1.25 }))
-    v.key(.Char { ch: '+' }, ui.Mods {}, table_msg(.Zoom { by: 1.25 }))
-    v.key(.Char { ch: '=' }, ui.Mods {}, table_msg(.Zoom { by: 1.25 }))
-    v.key(.Char { ch: '-' }, ui.Mods {}, table_msg(.Zoom { by: 0.8 }))
+    if !l.loupe.open { // there they zoom the lens
+        v.key(.Char { ch: '+' }, ui.Mods { shift: true }, table_msg(.Zoom { by: 1.25 }))
+        v.key(.Char { ch: '+' }, ui.Mods {}, table_msg(.Zoom { by: 1.25 }))
+        v.key(.Char { ch: '=' }, ui.Mods {}, table_msg(.Zoom { by: 1.25 }))
+        v.key(.Char { ch: '-' }, ui.Mods {}, table_msg(.Zoom { by: 0.8 }))
+    }
     v.key(.Char { ch: 'f' }, ui.Mods {}, table_msg(.Fit))
     v.key(.Char { ch: '.' }, ui.Mods {}, lab_msg(LabMsg.Favourite))
     v.key(.Char { ch: 'g' }, ui.Mods {}, lab_msg(LabMsg.Grid))
@@ -103,5 +108,5 @@ fn table_keys(l: Lab, mut v: ui.View<Msg>) {
     v.key(.Char { ch: 'z' }, ui.Mods { cmd: true }, lab_msg(LabMsg.Undo))
     v.key(.Char { ch: 'z' }, ui.Mods { cmd: true, shift: true }, lab_msg(LabMsg.Redo))
     v.key(.Char { ch: 'Z' }, ui.Mods { cmd: true, shift: true }, lab_msg(LabMsg.Redo))
-    if l.hud_on() { v.key(.Escape, ui.Mods {}, lib_msg(.Hud { ix: l.hud })) }
+    if l.hud_on() && !l.loupe.open { v.key(.Escape, ui.Mods {}, lib_msg(.Hud { ix: l.hud })) }
 }

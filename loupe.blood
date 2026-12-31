@@ -177,11 +177,11 @@ pub fn Lab.loupe_spot(l: Lab) -> Option<LoupeSpot> {
             .None
         }
         .View => {
-            if l.several() {
-                let (at, r) = l.several_hit(p.x.to_f32(), p.y.to_f32()) ?? return .None
+            if l.several() || l.comparing() || l.at_table() {
+                let (at, r) = (if l.several() { l.several_hit(p.x.to_f32(), p.y.to_f32()) } else if l.comparing() { l.compare_hit(p.x.to_f32(), p.y.to_f32()) } else { l.table_under(p.x.to_f32(), p.y.to_f32()) }) ?? return .None
                 return .Some(LoupeSpot { at, x: (p.x - r.x.to_f64()) / r.w.to_f64(), y: (p.y - r.y.to_f64()) / r.h.to_f64() })
             }
-            if l.grid || l.comparing() || l.focus >= l.photos.len() || l.main_whole || l.shown != l.photos[l.focus].path || l.main.w == 0 { return .None }
+            if l.grid || l.focus >= l.photos.len() || l.main_whole || l.shown != l.photos[l.focus].path || l.main.w == 0 { return .None }
             let r = l.print_rect()
             let fx = (p.x - r.x.to_f64()) / r.w.to_f64()
             let fy = (p.y - r.y.to_f64()) / r.h.to_f64()
@@ -203,7 +203,7 @@ fn Lab.seat_at(l: Lab, x: f64, y: f64) -> Seat {
 // ------------------------------------------------------------------ Answering the pointer
 
 /// Cropping and exporting have handles of their own, so the lens steps aside until they finish.
-pub fn Lab.loupe_out(l: Lab) -> bool { l.loupe.open && l.loupe.seat != .Nowhere && !l.cropping && !l.exporting && l.filter != PROJECTS && !l.at_table() && l.focus < l.photos.len() }
+pub fn Lab.loupe_out(l: Lab) -> bool { l.loupe.open && l.loupe.seat != .Nowhere && !l.cropping && !l.exporting && l.filter != PROJECTS && l.focus < l.photos.len() }
 
 /// Shared by everything that holds photos: moves guide the lens, the wheel zooms it, clicks carry on as usual.
 pub fn Lab.loupe_hears(l: Lab, e: ui.InputEvent, seat: Seat) -> ui.Reply<Msg> {
@@ -359,11 +359,29 @@ pub fn Lab.loupe_got(mut l: Lab, w: u64, h: u64) {
     l.loupe.serial += 1
 }
 
+/// Puts a whole picture under the glass until the close-up comes.
+fn Lab.loupe_base_is(mut l: Lab, req: u32, cw: f64, ch: f64) {
+    let now = Patch { w: cw, h: ch }
+    if l.loupe.base != now || l.loupe.base_req != req || !l.loupe.base_on { l.loupe.serial += 1 }
+    l.loupe.base = now
+    l.loupe.base_req = req
+    l.loupe.base_on = true
+}
+
 /// Finds the best picture already on screen for the photo under the glass.
 fn Lab.loupe_soft(mut l: Lab, at: u64) needs { Dark } {
     let (cw, ch) = l.loupe_crop(at)
     let was = l.loupe.base
     let had = l.loupe.base_req
+    // On a light table, side by side or several at once, the pictures on show are better than the filmstrip's.
+    if l.comparing() && l.held == l.photos[at].path {
+        if l.held_tile.state == .Ready && Dark.loupe_base(l.held_tile.req) == 1 { l.loupe_base_is(l.held_tile.req, cw, ch); return }
+    } else if l.at_table() || l.several() {
+        if (l.prints.find_index { t => t.path == l.photos[at].path }) is .Some(i) {
+            let t = l.prints[i]
+            if t.tile.state == .Ready && t.look == l.photos[at].look && t.plain == l.before && Dark.loupe_base(t.tile.req) == 1 { l.loupe_base_is(t.tile.req, cw, ch); return }
+        }
+    }
     // While the viewer redraws, its last picture still beats a thumbnail.
     if at == l.focus && l.main_busy && l.loupe.base_on { return }
     if at == l.focus && !l.zoom && l.main_level == 0.0 && !l.main_whole && l.shown == l.photos[at].path && l.main.state == .Ready && Dark.loupe_base(l.main.req) == 1 {
