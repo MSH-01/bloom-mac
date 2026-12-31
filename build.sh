@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds "GR Transfer.app" into ./build. Pass --install to copy it to ~/Applications.
+# Builds "GR Transfer.app" into ./build. Pass --install to copy it to /Applications.
 set -eu
 cd "$(dirname "$0")"
 app="build/GR Transfer.app"
@@ -13,7 +13,7 @@ id="${SIGN_ID:-$(security find-identity -v -p codesigning | awk '!/REVOKED/ && /
 codesign --force --options runtime --entitlements packaging/entitlements.plist ${SIGN_FLAGS:-} --sign "${id:--}" "$app"
 codesign --verify --strict "$app"
 if [ "${1:-}" = --install ]; then
-    mkdir -p "$HOME/Applications"
-    rm -rf "$HOME/Applications/GR Transfer.app"
-    ditto "$app" "$HOME/Applications/GR Transfer.app"
+    mkdir -p "/Applications"
+    rm -rf "/Applications/GR Transfer.app"
+    ditto "$app" "/Applications/GR Transfer.app"
 fi

@@ -3,7 +3,7 @@
 Copies photos from a Ricoh GR to a Mac over USB-C (or Wi-Fi), and develops them on simulated film.
 Written in [Blood](https://blood-lang.org), with Objective-C for macOS services and Metal for pixels.
 
-    ./build.sh --install     # builds and copies "GR Transfer.app" to ~/Applications
+    ./build.sh --install     # builds and copies "GR Transfer.app" to /Applications
     blood test               # model, parsing and film physics tests
     tools/fault_tests.sh     # imports from a misbehaving simulated camera and a full disk
     ./release.sh             # signed, notarised DMG (needs a Developer ID certificate)
