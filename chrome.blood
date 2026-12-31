@@ -116,6 +116,7 @@ fn section(mut v: ui.View<Msg>, title: str, open: bool, fold: Msg, changed: bool
         }
         if changed {
             v.stack("reset", ui.Box { w: .Fixed(32.0), h: .Fill }) { mut v =>
+                shine(mut v, 0.08) // the bar's highlight goes on over this end as well
                 v.col("c", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => v.system_symbol("i", "arrow.counterclockwise", 14.0, 10.5, 2u8, .Color { color: rgb(pen(v, SOFT)) }) }
                 hit(mut v, "Reset $title", 0.0, false, reset)
             }
