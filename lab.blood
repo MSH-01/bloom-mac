@@ -7,7 +7,7 @@ extern service Dark {
     fn render(kind: i32, path: [u8], p: [f32], geo: [f32], edge: u32, w: u32, h: u32, cx: f32, cy: f32) -> u32 = "lab_render"
     fn cancel(job: u32) = "lab_cancel"
     fn ready(path: [u8]) = "lab_ready"
-    fn icon(name: [u8], px: u32, mut out: [u8]) -> i32 = "lab_icon"
+    fn icon(name: [u8], px: u32, edge: u32, pt: f32, mut out: [u8]) -> i32 = "lab_icon"
     fn wait(job: u32) -> i32 = "lab_wait"
     fn state(job: u32) -> i32 = "lab_state"
     fn take(job: u32, mut out: [u8]) -> u64 = "lab_take"

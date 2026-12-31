@@ -7,6 +7,7 @@ const CELL_W: f32 = 33.0
 /// The coloured icons, in resources/icons, drawn larger than in the library's list.
 const TOOL_ICONS: [str; 18] = ["import", "rotateleft", "rotateright", "inspector", "project", "album", "table", "favourites", "removed", "keywords", "stack", "putback", "trash", "browser", "split", "viewer", "captions", "smart"]
 const TOOL_ICON: f32 = 22.0
+const TOOL_EDGE: f32 = 3.0 // room round each for the shadow that lifts it off the bar
 
 fn Lab.tool_icon(l: Lab, name: str) -> Option<ui.ImageId> {
     for i in 0..l.tool_icons.len() { if TOOL_ICONS[i] == name && !l.tool_icons[i].is_none() { return .Some(l.tool_icons[i]) } }
@@ -52,7 +53,7 @@ fn icon_tool(l: Lab, mut v: ui.View<Msg>, icon: str, plus: bool, label: str, key
             v.col("dip", ui.Box { h: .Fill, pad: ui.Insets { left: 1.0, right: 1.0, bottom: 1.0 } }) { mut v => v.rect("d", ui.Box { h: .Fill, style: dip }) }
         }
         v.col("c", ui.Box { h: .Fill, align: .Center, justify: .Center, pad: ui.Insets { left: if plus { 3.0 } else { 0.0 }, top: if plus || icon == "import" { 3.0 } else { 0.0 } } }) { mut v => // the arrow under the camera would otherwise push it up
-            if l.tool_icon(icon) is .Some(id) { v.image_styled("i", ui.Size { w: TOOL_ICON, h: TOOL_ICON }, id, gone) }
+            if l.tool_icon(icon) is .Some(id) { v.image_styled("i", ui.Size { w: TOOL_ICON + TOOL_EDGE * 2.0, h: TOOL_ICON + TOOL_EDGE * 2.0 }, id, gone) }
         }
         if plus {
             v.col("plus", ui.Box { h: .Fill, pad: ui.Insets { left: 1.0, top: 1.0 } }) { mut v =>
