@@ -1,6 +1,6 @@
 /// The library: ratings, keywords, captions, stacks, and the projects, folders and albums photos are kept in.
 /// Photo files are never moved or changed; all of this lives beside the saved edits.
-namespace gr_transfer
+namespace bloom
 
 pub const REJECTED: i64 = -1
 

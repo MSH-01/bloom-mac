@@ -1,5 +1,5 @@
 /// Press ? for every keyboard shortcut, on a frosted panel over the window as an iPad shows them.
-namespace gr_transfer
+namespace bloom
 
 /// `sign` is what the panel shows. `key` is None for the ones the menu bar owns.
 pub struct Shortcut { name: str, sign: str, key: Option<ui.KeyIn>, mods: ui.Mods = ui.Mods {} }
@@ -47,7 +47,7 @@ pub fn shortcut_columns() -> Vec<Vec<ShortcutGroup>> {
         [ShortcutGroup { title: "Photos", keys: photos }, ShortcutGroup { title: "Stacks", keys: stacks }]
         [ShortcutGroup { title: "Rating", keys: rating }, ShortcutGroup { title: "Library", keys: library }]
         [ShortcutGroup { title: "View", keys: view }, ShortcutGroup { title: "Edit", keys: edit }]
-        [ShortcutGroup { title: "Loupe", keys: loupe }, ShortcutGroup { title: "Light table", keys: table }, ShortcutGroup { title: "GR Transfer", keys: app }]
+        [ShortcutGroup { title: "Loupe", keys: loupe }, ShortcutGroup { title: "Light table", keys: table }, ShortcutGroup { title: "Bloom", keys: app }]
     ]
 }
 

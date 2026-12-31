@@ -1,5 +1,5 @@
 /// Film Lab: choose a stock for each photo, adjust how it is exposed and printed, develop in batches.
-namespace gr_transfer
+namespace bloom
 
 extern service Dark {
     fn init() -> i32 = "lab_init"
@@ -290,7 +290,7 @@ pub fn Lab.open(mut l: Lab) needs { Dark, std.sys.Fs } {
         let pack = try std.json.decode<Pack>(text)
         match move pack {
             .Ok(p) => { l.pack = move p }
-            .Err(_) => { l.problem = "The film data is missing. Reinstall GR Transfer."; return }
+            .Err(_) => { l.problem = "The film data is missing. Reinstall Bloom."; return }
         }
         for _ in 0..l.pack.films.len() { l.films.push(Tile.empty()) }
         for _ in 0..SIZES { l.shapes.push(Tile.empty()) }
@@ -324,6 +324,17 @@ pub fn Lab.open(mut l: Lab) needs { Dark, std.sys.Fs } {
         l.ready = true
     }
     l.scan()
+}
+
+/// Bloom was called GR Transfer until 2.11: copies that library over once, and leaves the old one as it was.
+pub fn bring_library(old: str, new: str) needs { std.sys.Fs } {
+    for name in ["lab.json", "lab backup.json"] { if std.sys.Fs.exists("$new/$name") ?? true { return } }
+    for name in ["lab.json", "lab backup.json"] {
+        let text = std.sys.Fs.read_text("$old/$name") ?? ""
+        if text.is_empty() { continue }
+        std.sys.Fs.make_dir_all(new) ?? ()
+        std.sys.write_text("$new/$name", text) ?? ()
+    }
 }
 
 /// Reads the saved looks. A damaged file is kept aside and the last good copy used; only a missing one starts fresh.

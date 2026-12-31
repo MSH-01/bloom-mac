@@ -455,7 +455,7 @@ BOOL lab_write(NSData *d, uint32_t rw, uint32_t rh, BOOL web, NSString *file, NS
             if (old[k]) meta[k] = [old[k] mutableCopy];
         NSMutableDictionary *tiff = meta[(id)kCGImagePropertyTIFFDictionary] ?: [NSMutableDictionary new];
         tiff[(id)kCGImagePropertyTIFFOrientation] = @1;
-        tiff[(id)kCGImagePropertyTIFFSoftware] = name.length ? [@"GR Transfer Film Lab: " stringByAppendingString:name] : @"GR Transfer";
+        tiff[(id)kCGImagePropertyTIFFSoftware] = name.length ? [@"Bloom Film Lab: " stringByAppendingString:name] : @"Bloom";
         meta[(id)kCGImagePropertyTIFFDictionary] = tiff;
         NSMutableDictionary *exif = meta[(id)kCGImagePropertyExifDictionary];
         exif[(id)kCGImagePropertyExifPixelXDimension] = @(w); exif[(id)kCGImagePropertyExifPixelYDimension] = @(h);

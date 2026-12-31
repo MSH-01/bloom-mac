@@ -6,5 +6,5 @@
 *.exp
 *.o
 *.obj
-/gr_transfer
+/bloom
 build/

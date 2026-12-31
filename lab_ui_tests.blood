@@ -1,4 +1,4 @@
-namespace gr_transfer
+namespace bloom
 
 /// The Lab on screen with three photos, recording what each click or drag asks for.
 priv struct Desk { lab: Lab, asked: Vec<Msg> = [] }

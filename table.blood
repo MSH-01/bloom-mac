@@ -1,6 +1,6 @@
 /// The light table: a free surface where the photos of one album are laid out by hand, moved, resized and overlapped.
 /// Places are in units of the table, about a point each at 100%. Later ones lie on top.
-namespace gr_transfer
+namespace bloom
 
 /// Where a photo lies. Its height follows from its crop, so it is never stored.
 @derive(std.Json, Eq)

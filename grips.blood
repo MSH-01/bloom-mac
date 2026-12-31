@@ -1,5 +1,5 @@
 /// The edges that can be pulled: the panel's right side, and the top of the bar over the filmstrip.
-namespace gr_transfer
+namespace bloom
 
 @derive(Copy, std.Eq) pub enum Grip { None, Side, Strip }
 @derive(Copy, std.Eq) pub enum PullKind { Start, Move, End, Usual }

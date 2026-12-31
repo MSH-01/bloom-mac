@@ -1,7 +1,7 @@
 """Frames the pictures GR_LABTEST=promo takes, with a caption, onto the Desktop. Run in a folder with shots/ (the pictures) and src/ (the photos)."""
 import subprocess, os
 from concurrent.futures import ThreadPoolExecutor
-T=os.getcwd(); OUT=os.path.expanduser("~/Desktop/GR Transfer screenshots")
+T=os.getcwd(); OUT=os.path.expanduser("~/Desktop/Bloom screenshots")
 S=[("film","The look of real film","Twenty-five film stocks, from Portra to Tri-X, each previewed on the photo in front of you.","Jetty"),
 ("library","Your whole library, at a glance","Stars, favourites, keywords and smart albums keep every shoot easy to find.","Waterfall"),
 ("loupe","Look closer with the Loupe","Glide over any photo to see its real pixels, film and all.","Lioness"),

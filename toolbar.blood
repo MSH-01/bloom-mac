@@ -1,6 +1,6 @@
 /// The Lab's toolbar, after Aperture's: everything in one row of pictures, in groups with dotted lines between them.
 /// Coloured icons act on the library, the joined strip acts on the photo, and a name appears under the pointer.
-namespace gr_transfer
+namespace bloom
 
 const TOOL_W: f32 = 33.0
 const CELL_W: f32 = 33.0

@@ -1,4 +1,4 @@
-namespace gr_transfer
+namespace bloom
 
 const PW: f64 = 6192.0
 const PH: f64 = 4128.0

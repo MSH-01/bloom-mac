@@ -1,4 +1,4 @@
-namespace gr_transfer
+namespace bloom
 
 test "the view switch changes view from anywhere" {
     provide { std.sys.Host, Dark } {

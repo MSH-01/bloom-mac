@@ -1,4 +1,4 @@
-namespace gr_transfer
+namespace bloom
 
 priv fn cell(n: u64, format: u64) -> Cell { Cell { path: "/$n.DNG", name: "R$n", look: Look { format }, number: 0 } }
 

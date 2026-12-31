@@ -1,4 +1,4 @@
-namespace gr_transfer
+namespace bloom
 
 fn test_pack() -> Pack needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
     std.json.decode<Pack>(std.sys.Fs.read_text("resources/films.json")?)?

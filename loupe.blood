@@ -1,6 +1,6 @@
 /// The Loupe: a small ring follows the pointer over any photo, and a round lens joined to it shows that spot
 /// with its film, crop and straightening, from the photo's real pixels. native/loupe.m draws the glass.
-namespace gr_transfer
+namespace bloom
 
 /// What the ring is over. The filmstrip and viewer are worked out from the pointer each time, because the photo
 /// under a still pointer changes with the arrow keys; the grid scrolls, so its tiles report themselves.

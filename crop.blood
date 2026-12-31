@@ -1,6 +1,6 @@
 /// Cropping and output shapes. The frame is stored as fractions of the upright photo, measured after
 /// straightening, and never reaches past the photo's edge.
-namespace gr_transfer
+namespace bloom
 
 pub const RATIOS: [str; 10] = ["Original", "Free", "1:1", "4:5", "3:4", "9:16", "1.91:1", "3:2", "16:9", "XPan"]
 

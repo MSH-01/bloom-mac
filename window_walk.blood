@@ -1,6 +1,6 @@
 /// GR_LABTEST=window turns photos, pulls the edges, opens Import and fills the screen, with real clicks, on the shelf's roll.
 /// Pictures go to /tmp/gr-window-shots. It stays in full screen for a while, for a picture of the screen from outside.
-namespace gr_transfer
+namespace bloom
 
 fn window_shot(mut r: ui.app.Runner<ui.app.Main, Msg>, name: str) needs { ui.WindowHost } { let _ = r.with_window(ui.app.MAIN, |mut sh| { let _ = sh.screenshot("/tmp/gr-window-shots/$name.png") }) }
 

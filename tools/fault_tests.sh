@@ -1,6 +1,6 @@
 #!/bin/bash
 # Imports from a misbehaving simulated camera and checks what reached the disk. Needs a folder of JPEGs in /tmp/gr-fake/src.
-cd "$(dirname "$0")/.."; F=/tmp/gr-fake; APP="build/GR Transfer.app/Contents/MacOS/gr-transfer"; bad=0
+cd "$(dirname "$0")/.."; F=/tmp/gr-fake; APP="build/Bloom.app/Contents/MacOS/bloom"; bad=0
 run() { # name, port, env... ; prints the app's own words
   local port=$1; shift; env "$@" python3 -I tools/fake_camera.py $F/src $port >/dev/null 2>&1 & local s=$!; sleep 0.5
   SAID=$(GR_FAKE=127.0.0.1:$port GR_AUTOTEST=1 timeout 40 "$APP" 2>&1 | grep -o 'gr: .*' | tr '\n' '|'); kill $s; wait $s 2>/dev/null; }

@@ -1,4 +1,4 @@
-namespace gr_transfer
+namespace bloom
 
 /// A 6000 x 4000 photo zoomed to 100% in a 1360 x 880 window on a Retina screen.
 priv fn zoomed() -> Lab {

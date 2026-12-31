@@ -1,4 +1,4 @@
-namespace gr_transfer
+namespace bloom
 
 /// Four 3:2 photos, A and B on the table at 300 wide, side by side with a gap, in a window whose table is 100% and centred.
 priv fn wall() -> Lab {

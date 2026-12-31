@@ -1,6 +1,6 @@
 /// The navigation box: a small map of the photo, shown while it is zoomed in, with a rectangle around the part in view.
 /// It grows under the pointer. Drag the rectangle to look elsewhere; the arrows or a drag on the number change the zoom.
-namespace gr_transfer
+namespace bloom
 
 @derive(Copy) pub enum NavMsg { Down { x: f32, y: f32 }, Move { x: f32, y: f32 }, Up { x: f32, y: f32 }, Leave }
 

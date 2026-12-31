@@ -1,7 +1,7 @@
 /// The film model: which numbers turn a photo into a print on real film and paper.
 /// film.metal does the same arithmetic for every pixel; this file calibrates it on mid-grey,
 /// the way a lab balances its enlarger, and packs the constants the shader reads.
-namespace gr_transfer
+namespace bloom
 
 const NW: u64 = 41
 const NC: u64 = 128

@@ -1,5 +1,5 @@
 /// Pure logic: turning the camera's file listing into shots, and shots into transfers.
-namespace gr_transfer
+namespace bloom
 
 /// One press of the shutter: a JPEG, a RAW, both, or a movie.
 @derive(Eq)

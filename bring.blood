@@ -1,5 +1,5 @@
 /// Photos dragged in from the desktop or another app. They are copied into the library, and the originals stay where they were.
-namespace gr_transfer
+namespace bloom
 
 const SEP: str = "\x1f"
 /// Where they go, inside the library's own folder.
@@ -67,7 +67,7 @@ pub fn Lab.bring(mut l: Lab, paths: [str], x: f32, y: f32) needs { Dark, std.sys
     l.drag.on = false
     l.left = if l.drag.tab < 4 { l.drag.tab } else { l.left }
     let (found, odd) = photos_in(paths)
-    if found.is_empty() { l.note = if odd == 1 { "That isn't a photo GR Transfer can open." } else { "There are no photos in there." }; return }
+    if found.is_empty() { l.note = if odd == 1 { "That isn't a photo Bloom can open." } else { "There are no photos in there." }; return }
     l.bringing = Bring { on: true, total: found.len(), odd, to }
     l.note = "Adding ${things(found.len())}"
     let root = l.root

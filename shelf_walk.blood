@@ -1,6 +1,6 @@
 /// GR_LABTEST=shelf works the library with real clicks, drags and typing on a throwaway roll that tools/shelf_roll.py makes,
 /// and saves pictures in /tmp/gr-shelf-shots.
-namespace gr_transfer
+namespace bloom
 
 fn shelf_shot(mut r: ui.app.Runner<ui.app.Main, Msg>, name: str) needs { ui.WindowHost } { let _ = r.with_window(ui.app.MAIN, |mut sh| { let _ = sh.screenshot("/tmp/gr-shelf-shots/$name.png") }) }
 

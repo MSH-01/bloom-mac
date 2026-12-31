@@ -1,5 +1,5 @@
 /// GR_LABTEST=glass takes the Loupe over Compare and a light table, on the shelf's roll. Pictures go to /tmp/gr-glass-shots.
-namespace gr_transfer
+namespace bloom
 
 fn glass_at(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut pixels: Vec<u8>, name: str, x: f32, y: f32, path: str) needs { Cam, Dark, Hand, std.sys.Fs, ui.WindowHost } {
     Hand.mouse(0, x, y)

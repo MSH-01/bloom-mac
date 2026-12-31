@@ -1,4 +1,4 @@
-// OS transports for GR Transfer: CoreBluetooth, CoreWLAN, NSURLSession, ImageIO.
+// OS transports for Bloom: CoreBluetooth, CoreWLAN, NSURLSession, ImageIO.
 // Everything here is asynchronous and polled; the app logic lives in Blood.
 #import <AppKit/AppKit.h>
 #import <CoreBluetooth/CoreBluetooth.h>
@@ -89,7 +89,7 @@ static NSString *const kPass = @"0F38279C-FE9E-461B-8596-81287E8C9A81";
     if (!want) return;
     switch (central.state) {
         case CBManagerStatePoweredOn: break;
-        case CBManagerStateUnauthorized: [self fail:@"Bluetooth access is off. Allow GR Transfer in System Settings > Privacy & Security > Bluetooth."]; return;
+        case CBManagerStateUnauthorized: [self fail:@"Bluetooth access is off. Allow Bloom in System Settings > Privacy & Security > Bluetooth."]; return;
         case CBManagerStatePoweredOff: [self fail:@"Bluetooth is off on this Mac."]; return;
         case CBManagerStateUnsupported: [self fail:@"This Mac has no Bluetooth LE."]; return;
         default: return;
@@ -271,7 +271,7 @@ static void note_error(NSError *e, int err) {
     if (e.userInfo[NSUnderlyingErrorKey]) { note_error(e.userInfo[NSUnderlyingErrorKey], err); return; }
     if (!err && [e.domain isEqual:NSPOSIXErrorDomain]) err = (int)e.code;
     NSString *why = err == ENOSPC || err == EDQUOT || e.code == NSFileWriteOutOfSpaceError ? @"the disk is full."
-        : err == EACCES || err == EPERM || e.code == NSFileWriteNoPermissionError ? @"GR Transfer isn't allowed to write to the Pictures folder."
+        : err == EACCES || err == EPERM || e.code == NSFileWriteNoPermissionError ? @"Bloom isn't allowed to write to the Pictures folder."
         : err == EROFS ? @"the disk is read-only." : e ? [e.localizedDescription stringByAppendingString:@""] : nil;
     if (!why) return;
     NSLog(@"gr: save: %@ (%d)", e, err);
@@ -515,7 +515,7 @@ void gr_menu(void) {
     NSMenu *app = [NSApp.mainMenu itemAtIndex:0].submenu;
     if (!app || [app indexOfItemWithTarget:nil andAction:@selector(orderFrontStandardAboutPanel:)] >= 0) return;
     [app insertItem:[NSMenuItem separatorItem] atIndex:0];
-    [app insertItemWithTitle:@"About GR Transfer" action:@selector(orderFrontStandardAboutPanel:) keyEquivalent:@"" atIndex:0];
+    [app insertItemWithTitle:@"About Bloom" action:@selector(orderFrontStandardAboutPanel:) keyEquivalent:@"" atIndex:0];
     static GRSettings *target;
     target = [GRSettings new];
     [app insertItem:[NSMenuItem separatorItem] atIndex:1];

@@ -1,6 +1,6 @@
 /// GR_LABTEST=sheets: film borders and contact sheets on the throwaway roll that tools/sheet_roll.sh makes.
 /// Saves /tmp/gr-sheets-shots/ui-*.png and leaves the exports in /tmp/gr-sheets-state/out.
-namespace gr_transfer
+namespace bloom
 
 const SHEET_ROLL: str = "/tmp/gr-sheets-roll"
 const SHEET_STATE: str = "/tmp/gr-sheets-state"

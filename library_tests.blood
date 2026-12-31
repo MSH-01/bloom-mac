@@ -1,4 +1,4 @@
-namespace gr_transfer
+namespace bloom
 
 priv fn roll() -> Lab {
     let l = Lab.new("/none", "/none", "/none")

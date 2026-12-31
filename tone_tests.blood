@@ -1,4 +1,4 @@
-namespace gr_transfer
+namespace bloom
 
 test "at the standard setting every colour is exactly as it was drawn" {
     for c in [0u32, 0x121212, PANEL, BAR_HI, 0xc4c4c4, AMBER] { assert metal_at(c, 0.0) == c && bed_at(c, 0.0) == c && pen_over(c, PANEL, metal_at(PANEL, 0.0)) == c }

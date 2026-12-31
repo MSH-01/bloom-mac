@@ -1,4 +1,4 @@
-namespace gr_transfer
+namespace bloom
 
 priv fn grips() -> ui.Id { ui.key("root").child("grips").child("over") }
 

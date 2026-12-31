@@ -2,12 +2,12 @@
 
 Needs macOS 15 or later, Xcode's command line tools and [Blood](https://blood-lang.org).
 
-    ./build.sh --install     # builds and copies "GR Transfer.app" to /Applications
+    ./build.sh --install     # builds and copies "Bloom.app" to /Applications
     blood test               # model, parsing and film physics tests
     tools/fault_tests.sh     # imports from a misbehaving simulated camera and a full disk
     ./release.sh             # signed, notarised DMG (needs a Developer ID certificate)
     packaging/icon/make.sh   # redraws the icon
-    GR_LABTEST=1 "build/GR Transfer.app/Contents/MacOS/gr-transfer"   # walks the Film Lab over /tmp/gr-roll, saves /tmp/gr-lab-*.png
+    GR_LABTEST=1 "build/Bloom.app/Contents/MacOS/bloom"   # walks the Film Lab over /tmp/gr-roll, saves /tmp/gr-lab-*.png
                              # GR_LABTEST=library does the same for the library, on copies in /tmp/gr-roll
                              # tools/sheet_roll.sh PHOTOS..., then GR_LABTEST=sheets, does it for film borders and contact sheets
                              # GR_LABTEST=loupe walks the Loupe over /tmp/gr-loupe-roll, saves /tmp/gr-loupe-shots and logs timings

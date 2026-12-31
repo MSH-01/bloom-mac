@@ -1,6 +1,6 @@
 /// GR_LABTEST=nav zooms into a photo and works the navigation box with real clicks and drags, on the roll from
 /// tools/shelf_roll.py. Pictures go to /tmp/gr-nav-shots.
-namespace gr_transfer
+namespace bloom
 
 /// The very next picture of the window, before anything more is developed.
 fn nav_now(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, name: str) needs { Cam, Dark, std.sys.Fs, ui.WindowHost } {

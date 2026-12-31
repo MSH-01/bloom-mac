@@ -1,4 +1,4 @@
-namespace gr_transfer
+namespace bloom
 
 test "turning keeps the crop, the spots and the anchor on the same part of the photo" {
     let k = Look { ratio: 3, ax: 0.2, ay: 0.7, spots: [Spot { x: 0.3, y: 0.9, ev: 1.0 }] }

@@ -1,6 +1,6 @@
 /// Film borders and contact sheets: which film each picture lies on, what its edge print says, and how a selection
 /// becomes strips and sheets. The drawing itself is in native/sheet.m.
-namespace gr_transfer
+namespace bloom
 
 const FILM_BORDER: u64 = 3 // beside 0 crop, 1 white and 2 black in lab.json
 const PER_STRIP: u64 = 6

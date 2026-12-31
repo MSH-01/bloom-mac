@@ -1,5 +1,5 @@
 /// The light table on screen.
-namespace gr_transfer
+namespace bloom
 
 const TABLE_DARK: u32 = 0x1e1e1e
 const GUIDE: u32 = 0xf2c230

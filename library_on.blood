@@ -1,5 +1,5 @@
 /// What each library command does, and the menus that offer them.
-namespace gr_transfer
+namespace bloom
 
 /// One line of a pop-up menu. Lines with nothing to send are headings, dividers or submenu titles.
 pub struct Choice { label: str, m: Option<LabMsg> = .None }

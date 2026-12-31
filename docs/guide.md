@@ -1,4 +1,4 @@
-# Using GR Transfer
+# Using Bloom
 
 ## Bringing photos in
 
@@ -42,7 +42,7 @@ the middle, the standard dark look, and turned by tone.blood, which keeps every 
 - Search covers names, captions, keywords, projects, albums, films and cameras. Any filter can be kept as a smart album.
 - Removed photos stay on disk until you move them to the Trash from Removed.
 
-Nothing here moves or changes a photo file. It all lives in `~/Library/Application Support/gr-transfer/lab.json`.
+Nothing here moves or changes a photo file. It all lives in `~/Library/Application Support/Bloom/lab.json`.
 
 ## Zoom and the Loupe
 

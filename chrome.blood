@@ -1,6 +1,6 @@
 /// The app's look. Every surface is a neutral grey so nothing tints how a photo is judged; the only colours are the
 /// safelight red on the button that does the work and the small pale icons of the library.
-namespace gr_transfer
+namespace bloom
 
 const BAR_HI: u32 = 0x545454
 const BAR_LO: u32 = 0x383838

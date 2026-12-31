@@ -1,11 +1,11 @@
 #!/bin/sh
-# Builds "GR Transfer.app" into ./build. Pass --install to copy it to /Applications.
+# Builds "Bloom.app" into ./build. Pass --install to copy it to /Applications.
 set -eu
 cd "$(dirname "$0")"
-app="build/GR Transfer.app"
+app="build/Bloom.app"
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-"${BLOOD:-$HOME/.blood/bin/blood}" build gr_transfer.main -o "$app/Contents/MacOS/gr-transfer"
+"${BLOOD:-$HOME/.blood/bin/blood}" build bloom.main -o "$app/Contents/MacOS/bloom"
 cp packaging/Info.plist "$app/Contents/Info.plist"
 cp -R resources/* packaging/compiled/Assets.car packaging/compiled/AppIcon.icns "$app/Contents/Resources/"
 # A real identity keeps macOS permissions across rebuilds; "-" (ad hoc) works but re-asks.
@@ -14,6 +14,6 @@ codesign --force --options runtime --entitlements packaging/entitlements.plist $
 codesign --verify --strict "$app"
 if [ "${1:-}" = --install ]; then
     mkdir -p "/Applications"
-    rm -rf "/Applications/GR Transfer.app"
-    ditto "$app" "/Applications/GR Transfer.app"
+    rm -rf "/Applications/Bloom.app"
+    ditto "$app" "/Applications/Bloom.app"
 fi

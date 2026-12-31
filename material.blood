@@ -1,6 +1,6 @@
 /// What the window is made of, after Aperture: bevelled bars, raised plates, wells cut into the panel, engraved labels.
 /// Light comes from above, so a raised edge is lit along its top and a cut one along its bottom. All greys stay neutral.
-namespace gr_transfer
+namespace bloom
 
 fn lighten(alpha: f32) -> ui.Color { ui.Color.from_rgb(0xffffff, alpha) }
 fn shade(alpha: f32) -> ui.Color { ui.Color.from_rgb(0x000000, alpha) }

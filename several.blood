@@ -1,5 +1,5 @@
 /// Several photos at once in the viewer: every selected photo, up to twelve, as large as they will go together.
-namespace gr_transfer
+namespace bloom
 
 /// More than this and each would be no larger than in the browser.
 const SEVERAL_MOST: u64 = 12

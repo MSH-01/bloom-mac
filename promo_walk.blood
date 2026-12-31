@@ -1,6 +1,6 @@
 /// GR_LABTEST=promo stages the app's main features on the sample library that tools/promo_gallery.py makes, for pictures to
 /// show people. They go to /tmp/gr-promo-shots.
-namespace gr_transfer
+namespace bloom
 
 fn promo_shot(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut pixels: Vec<u8>, name: str) needs { Cam, Dark, Hand, std.sys.Fs, ui.WindowHost } {
     if !a.lab.loupe.open { Hand.mouse(0, a.lab.win_w - 2.0, TOOLBAR_H + 3.0) } // out of the way, so nothing is lit up

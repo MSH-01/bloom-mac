@@ -4,7 +4,7 @@
 ///
 /// Surfaces slide from one end to the other. Labels don't: halfway they would vanish into what they sit on. Each keeps the contrast it
 /// was drawn with, and changes from light to dark at the point where its own surface has become bright enough.
-namespace gr_transfer
+namespace bloom
 
 /// The root stack holds the setting as its least height, one more so it is never negative and at most two points of a whole window, so every part can look it up without being
 /// handed it.

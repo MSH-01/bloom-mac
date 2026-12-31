@@ -1,4 +1,4 @@
-namespace gr_transfer
+namespace bloom
 
 priv struct Whole { app: App, asked: Vec<Msg> = [] }
 

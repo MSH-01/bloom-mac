@@ -1,4 +1,4 @@
-namespace gr_transfer
+namespace bloom
 
 /// Six photos: three within a few seconds, two the next day, one much later.
 priv fn six() -> Lab {

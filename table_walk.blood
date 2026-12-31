@@ -1,6 +1,6 @@
 /// GR_LABTEST=table works a light table with real clicks and drags on the roll that tools/shelf_roll.py makes.
 /// Pictures go to /tmp/gr-table-shots.
-namespace gr_transfer
+namespace bloom
 
 fn table_shot(mut r: ui.app.Runner<ui.app.Main, Msg>, name: str) needs { ui.WindowHost } { let _ = r.with_window(ui.app.MAIN, |mut sh| { let _ = sh.screenshot("/tmp/gr-table-shots/$name.png") }) }
 

@@ -1,5 +1,5 @@
-<p align="center"><img src="docs/images/icon.png" width="128" alt="GR Transfer's icon"></p>
-<h1 align="center">GR Transfer</h1>
+<p align="center"><img src="docs/images/icon.png" width="128" alt="Bloom's icon"></p>
+<h1 align="center">Bloom</h1>
 <p align="center">Bring photos over from a Ricoh GR, develop them on simulated film, and keep them in order.<br>A Mac app in the spirit of Aperture, written in <a href="https://blood-lang.org">Blood</a>.</p>
 
 <img src="docs/images/film.jpg" alt="A mountain lake developed on Portra 400, with the film picker beside it">
@@ -37,14 +37,14 @@ Projects, folders, albums and smart albums, with stars, keywords, captions, stac
 
 Needs macOS 15 or later, and [Blood](https://blood-lang.org) to build it.
 
-    ./build.sh --install     # builds "GR Transfer.app" and copies it to /Applications
+    ./build.sh --install     # builds "Bloom.app" and copies it to /Applications
 
 Plug the camera in over USB-C and Import opens by itself. There is Wi-Fi as well, but the cable is the more dependable way. Or drag photos in from the Finder. Press `?` for every
 keyboard shortcut.
 
 ## More
 
-- [Using GR Transfer](docs/guide.md)
+- [Using Bloom](docs/guide.md)
 - [How the Film Lab works](docs/film-lab.md), and where its data comes from
 - [Building and testing](docs/developing.md)
 

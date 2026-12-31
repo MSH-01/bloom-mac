@@ -2,7 +2,7 @@
 ///
 /// The page being gone to is really there from the first moment, so clicks and keys reach it. Over it lie a ghost of the page being left,
 /// fading out, and the photo on its way. Turning back halfway starts from wherever the photo has got to.
-namespace gr_transfer
+namespace bloom
 
 /// Where a small picture lies in the window.
 @derive(Copy) pub struct Perch { at: u64, r: ui.Rect }

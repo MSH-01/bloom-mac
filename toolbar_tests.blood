@@ -1,4 +1,4 @@
-namespace gr_transfer
+namespace bloom
 
 test "every button on the toolbar names itself under the pointer, inside the window" {
     provide { std.sys.Host, Dark } {

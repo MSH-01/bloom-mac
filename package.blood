@@ -1,7 +1,7 @@
 Package {
-    name: "gr_transfer"
+    name: "bloom"
     version: "0.1.0"
-    entry: "gr_transfer.main"
+    entry: "bloom.main"
     deps: [
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
         Dep { name: "ui.app", source: .Blood, allow_ffi: true }

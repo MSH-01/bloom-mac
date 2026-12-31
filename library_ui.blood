@@ -1,5 +1,5 @@
 /// The library on screen: the panel of places, projects and albums, the Projects view, photo details, and the floating panels.
-namespace gr_transfer
+namespace bloom
 
 const TABS_H: f32 = 41.0
 const ROW_H: f32 = 23.0

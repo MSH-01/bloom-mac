@@ -1,6 +1,6 @@
 /// GR_LABTEST=loupe walks the Loupe over a throwaway roll in /tmp/gr-loupe-roll, saves pictures in
 /// /tmp/gr-loupe-shots and logs timings. Pointer events go to the app's own window; the real pointer never moves.
-namespace gr_transfer
+namespace bloom
 
 extern service Hand {
     fn mouse(kind: i32, x: f32, y: f32) = "lab_test_mouse"
