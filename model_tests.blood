@@ -1,5 +1,13 @@
 namespace bloom
 
+test "Fujifilm RAF files pair with JPEG and remain available for RAW import" {
+    let s = parse_listing(r#"{"dirs":[{"name":"100_FUJI","files":["DSCF0001.RAF","DSCF0001.JPG","DSCF0002.raf"],"sizes":[85000000,12000000,84000000]}]}"#, "sd1")?
+    assert s.len() == 2 && s[0].kind_label() == "RAW+JPG"
+    assert s[0].files(.Raw) == ["DSCF0001.RAF"] && s[0].files(.Jpeg) == ["DSCF0001.JPG"]
+    assert s[0].size_of("DSCF0001.RAF") == 85000000
+    assert s[1].preview_file() == "DSCF0002.raf" && s[1].kind_label() == "RAW"
+}
+
 test "listing pairs raw and jpeg, and skips junk" {
     let j = r#"{"errCode":200,"dirs":[{"name":"100RICOH","files":["R0000001.DNG","R0000001.JPG","R0000002.JPG","R0000003.MOV","notes.txt","../x.JPG"]},{"name":"../etc","files":["R1.JPG"]}]}"#
     let s = parse_listing(j, "sd1")?

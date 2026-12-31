@@ -296,11 +296,12 @@ static BOOL put(NSURL *from, NSString *dest, BOOL replace) {
 // The camera can answer with an error page, and a link can drop early: check the bytes are what the name says.
 static BOOL looks_right(NSURL *file, NSString *name) {
     NSFileHandle *h = [NSFileHandle fileHandleForReadingFromURL:file error:nil];
-    NSData *d = [h readDataUpToLength:12 error:nil]; [h closeFile];
+    NSData *d = [h readDataUpToLength:16 error:nil]; [h closeFile];
     if (d.length < 12) return NO;
     const uint8_t *b = d.bytes; NSString *x = name.pathExtension.lowercaseString;
     if ([x isEqual:@"jpg"] || [x isEqual:@"jpeg"]) return b[0] == 0xFF && b[1] == 0xD8 && b[2] == 0xFF;
     if ([x isEqual:@"dng"]) return !memcmp(b, "II*\0", 4) || !memcmp(b, "MM\0*", 4) || !memcmp(b, "II+\0", 4) || !memcmp(b, "MM\0+", 4);
+    if ([x isEqual:@"raf"]) return d.length >= 16 && !memcmp(b, "FUJIFILMCCD-RAW ", 16);
     if ([x isEqual:@"mov"] || [x isEqual:@"mp4"]) return !memcmp(b + 4, "ftyp", 4) || !memcmp(b + 4, "moov", 4) || !memcmp(b + 4, "mdat", 4) || !memcmp(b + 4, "wide", 4) || !memcmp(b + 4, "free", 4) || !memcmp(b + 4, "skip", 4);
     return YES;
 }
@@ -323,11 +324,11 @@ static BOOL looks_right(NSURL *file, NSString *name) {
     [browser start];
 }
 - (void)deviceBrowser:(ICDeviceBrowser *)b didAddDevice:(ICDevice *)d moreComing:(BOOL)more {
-    if (cam || d.usbVendorID != 0x25fb || ![d isKindOfClass:ICCameraDevice.class]) return; // Ricoh Imaging
+    if (cam || (d.usbVendorID != 0x25fb && d.usbVendorID != 0x04cb) || ![d isKindOfClass:ICCameraDevice.class]) return; // Ricoh Imaging / Fujifilm
     NSLog(@"gr: usb camera %@", d.name);
     cam = (ICCameraDevice *)d;
     cam.delegate = self;
-    [ble set:@"model" to:d.name ?: @"RICOH GR"];
+    [ble set:@"model" to:d.name ?: (d.usbVendorID == 0x04cb ? @"FUJIFILM" : @"RICOH GR")];
     state = USB_OPENING;
     [cam requestOpenSession];
 }
@@ -361,7 +362,11 @@ static uint16_t u16(NSData *d, NSUInteger at) { uint16_t v = 0; if (at + 2 <= d.
 
 // ImageCaptureCore hides which storage a file is on, so ask the camera what its fixed (internal) storage holds.
 - (void)deviceDidBecomeReadyWithCompleteContentCatalog:(ICCameraDevice *)d {
+    if (d != cam) return;
     internal = [NSCountedSet new];
+    // The X-T50 only has an SD card. Its ImageCaptureCore catalog is enough;
+    // the Ricoh storage probe below is only needed to distinguish internal memory.
+    if (d.usbVendorID == 0x04cb && d.usbProductID == 0x0306) { [self index]; return; }
     __block BOOL told = NO; // the camera must name its storages, or files could end up mislabelled
     [self ptp:0x1004 params:@[] then:^(NSData *ids) { // GetStorageIDs
         dispatch_group_t g = dispatch_group_create();
