@@ -51,7 +51,7 @@ fn icon_tool(l: Lab, mut v: ui.View<Msg>, icon: str, plus: bool, label: str, key
             v.col("lip", ui.Box { h: .Fill, pad: ui.Insets { left: 1.0, right: 1.0, top: 1.0 } }) { mut v => v.rect("l", ui.Box { h: .Fill, style: lip }) }
             v.col("dip", ui.Box { h: .Fill, pad: ui.Insets { left: 1.0, right: 1.0, bottom: 1.0 } }) { mut v => v.rect("d", ui.Box { h: .Fill, style: dip }) }
         }
-        v.col("c", ui.Box { h: .Fill, align: .Center, justify: .Center, pad: ui.Insets { left: if plus { 3.0 } else { 0.0 }, top: if plus { 3.0 } else { 0.0 } } }) { mut v =>
+        v.col("c", ui.Box { h: .Fill, align: .Center, justify: .Center, pad: ui.Insets { left: if plus { 3.0 } else { 0.0 }, top: if plus || icon == "import" { 3.0 } else { 0.0 } } }) { mut v => // the arrow under the camera would otherwise push it up
             if l.tool_icon(icon) is .Some(id) { v.image_styled("i", ui.Size { w: TOOL_ICON, h: TOOL_ICON }, id, gone) }
         }
         if plus {
