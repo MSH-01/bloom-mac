@@ -437,7 +437,7 @@ pub fn Lab.save(mut l: Lab) needs { std.sys.Fs } {
 }
 
 fn photo_kind(name: str) -> u64 {
-    if name.ends_with(".DNG") || name.ends_with(".dng") || name.ends_with(".RAF") || name.ends_with(".raf") { return 2 }
+    if name.ends_with(".DNG") || name.ends_with(".dng") || name.ends_with(".RAF") || name.ends_with(".raf") || name.ends_with(".NEF") || name.ends_with(".nef") { return 2 }
     for e in [".JPG", ".jpg", ".jpeg", ".JPEG", ".HEIC", ".heic", ".PNG", ".png", ".tif", ".TIF", ".tiff", ".TIFF"] { if name.ends_with(e) { return 1 } }
     0
 }

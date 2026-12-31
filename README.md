@@ -58,7 +58,7 @@ Bloom supports Ricoh GR and Fujifilm X-T50 cameras.
 On the X-T50, select **USB CARD READER** connection mode and **UNCOMPRESSED** RAW recording.
 Bloom develops RAF files using Apple’s RAW decoder and preserves the originals.
 
-JPEG, HEIC, PNG, TIFF, DNG and RAF files can be dragged in and developed too.
+JPEG, HEIC, PNG, TIFF, DNG, RAF and Nikon NEF files can be dragged in and developed too.
 
 ## More
 

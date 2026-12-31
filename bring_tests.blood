@@ -16,6 +16,20 @@ test "the library develops RAF instead of its paired JPEG" {
     }
 }
 
+test "the library develops NEF instead of its paired JPEG" {
+    provide { std.sys.Host, Dark } {
+        let t = std.r#test.TempDir.with_prefix("bloom-nikon")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = t.path().clone()
+        for name in ["_DSC0001.NEF", "_DSC0001.JPG", "_DSC0002.nef"] { std.sys.write_text("$dir/$name", "photo")? }
+        let l = Lab.new(dir, "$dir/state", "$dir/out")
+        l.scan()
+        assert l.files.len() == 2 && l.photos.len() == 2
+        assert l.files.contains("$dir/_DSC0001.NEF") && l.files.contains("$dir/_DSC0002.nef")
+        for p in l.photos { assert p.raw }
+    }
+}
+
 test "dropped photos are copied in once, keep their pairs, and never replace another" {
     provide { std.sys.Host, Dark } {
         let t = std.r#test.TempDir.with_prefix("gr-bring")?
