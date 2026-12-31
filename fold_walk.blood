@@ -1,4 +1,4 @@
-/// GR_LABTEST=fold opens and shuts a section of the Adjust panel, with a picture partway. Pictures go to /tmp/gr-fold-shots.
+/// GR_LABTEST=fold opens and shuts a section of the Adjust panel, with a picture partway, then shows the library's tree. Pictures go to /tmp/gr-fold-shots.
 namespace bloom
 
 /// Where a section's bar is.
@@ -63,6 +63,22 @@ pub fn walk_fold(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut pixels:
     let _ = r.with_window(ui.app.MAIN, |mut sh| { let _ = sh.screenshot("/tmp/gr-fold-shots/4-first-time.png") })
     run_for(mut r, mut a, mut pixels, 900)
     let _ = r.with_window(ui.app.MAIN, |mut sh| { let _ = sh.screenshot("/tmp/gr-fold-shots/5-both.png") })
+    // The library's tree, with an album in each of two projects, one of them closed.
+    a.on(lib_msg(.New { kind: PROJECT, fill: false }))
+    a.on(lab_msg(LabMsg.Named))
+    let trip = a.lab.shelf.groups[a.lab.shelf.groups.len() - 1].id
+    a.on(lib_msg(.NewIn { kind: ALBUM, id: trip }))
+    a.on(lab_msg(LabMsg.Named))
+    a.on(lib_msg(.New { kind: PROJECT, fill: false }))
+    a.on(lab_msg(LabMsg.Named))
+    let shut = a.lab.shelf.groups[a.lab.shelf.groups.len() - 1].id
+    a.on(lib_msg(.NewIn { kind: ALBUM, id: shut }))
+    a.on(lab_msg(LabMsg.Named))
+    a.on(lib_msg(.Fold { id: shut }))
+    a.lab.left = 0
+    r.invalidate(ui.app.MAIN)
+    settle(mut r, mut a, mut pixels)
+    let _ = r.with_window(ui.app.MAIN, |mut sh| { let _ = sh.screenshot("/tmp/gr-fold-shots/6-tree.png") })
     Cam.log("fold: finished")
     a.quit = true
 }

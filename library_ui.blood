@@ -136,7 +136,7 @@ pub fn draw_side(l: Lab, mut v: ui.View<Msg>) {
                     v.row("r", ui.Box { h: .Fill, align: .Center, gap: 5.0, pad: ui.Insets { left: 4.0 + r.depth.to_f64().to_f32() * 14.0, right: 7.0 }, style: bar }) { mut v =>
                         v.stack("fold", ui.Box { w: .Fixed(12.0), h: .Fill }) { mut v =>
                             if r.folds {
-                                v.col("c", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => v.system_symbol("tri", if r.open { "arrowtriangle.down.fill" } else { "arrowtriangle.right.fill" }, 12.0, 7.5, 1u8, .Color { color: rgb(if on { pen_on(v, 0xe0e0e0, 0x515151) } else { pen(v, 0xb0b0b0) }) }) }
+                                v.col("c", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => chevron(mut v, "tri", if r.open { 1.0 } else { 0.0 }, rgb(if on { pen_on(v, 0xe0e0e0, 0x515151) } else { pen(v, 0xb0b0b0) }), .None) }
                                 hit(mut v, if r.open { "Close ${r.label}" } else { "Open ${r.label}" }, 2.0, false, lib_msg(.Fold { id: r.group }))
                             }
                         }

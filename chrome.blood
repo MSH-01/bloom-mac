@@ -122,8 +122,8 @@ fn section(mut v: ui.View<Msg>, title: str, open: bool, out: f32, fold: Msg, cha
         v.stack("fold", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             shine(mut v, 0.08)
             v.row("r", ui.Box { h: .Fill, align: .Center, gap: 6.0, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
-                if out > 0.0 && out < 1.0 { turning(mut v, "tri", out) }
-                else { carved_symbol(mut v, "tri", if open { "arrowtriangle.down.fill" } else { "arrowtriangle.right.fill" }, 12.0, 7.5, 0xb8b8b8, 0x3b3b3b, metal(v, 0x3b3b3b)) }
+                let ink = pen_over(0xc4c4c4, 0x3b3b3b, metal(v, 0x3b3b3b))
+                chevron(mut v, "tri", out, rgb(ink), .Some(stamp(ink, metal(v, 0x3b3b3b))))
                 carved(mut v, "t", title, .Hug, 11.5, ui.FACE_SEMIBOLD, .Left, 0xdedede)
             }
             hit(mut v, if open { "Hide $title" } else { "Show $title" }, 0.0, false, fold)
