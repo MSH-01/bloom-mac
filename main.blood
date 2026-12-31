@@ -5,6 +5,8 @@ extern service Cam {
     fn init() = "gr_init"
     fn full_screen() -> i32 = "gr_full_screen"
     fn asked_settings() -> i32 = "gr_asked_settings"
+    fn now_us() -> u64 = "gr_now_us"
+    fn calm() -> i32 = "gr_calm"
     fn test_full() = "gr_test_full"
     fn is_fake() -> i32 = "gr_is_fake"
     fn is_autotest() -> i32 = "gr_is_autotest"
@@ -430,7 +432,7 @@ fn App.on(mut a: App, msg: Msg) needs { Cam, Dark, std.sys.Fs } {
             a.lab.loupe.covered = a.help || a.settings || open
             if open { a.lab.save() } else { a.lab.open() }
         }
-        .Lab { m } => a.lab.on(m)
+        .Lab { m } => { let was = a.lab.pose(); a.lab.on(m); a.lab.depart(was) }
         .NameLook { text } => a.lab.typed(text)
         .LabTick => a.lab.loupe.tick()
         .Settle => {}
@@ -866,7 +868,7 @@ fn turn(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, small: bool) -> bool
             } })
             sh.on_close(Msg.Quit)
             sh.on_change(|i| Msg.Resize { w: i.w, h: i.h, scale: i.scale })
-            if a.lab.busy() { sh.every("lab", std.time.millis(16), Msg.LabTick) }
+            if a.lab.busy() { sh.every("lab", std.time.millis(if a.lab.flying() { 8 } else { 16 }), Msg.LabTick) }
             sh.every("tick", std.time.millis(100), Msg.Tick)
         },
         |_w, a, mut v| draw(a, mut v),
@@ -881,6 +883,14 @@ fn turn(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, small: bool) -> bool
 /// The work between turns: finished pictures go up to the window.
 fn after_turn(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut pixels: Vec<u8>) needs { Cam, Dark, std.sys.Fs, ui.WindowHost } {
     upload_thumbs(mut r, mut a, mut pixels)
+    if a.lab.grid && r.find_slot(ui.app.MAIN) is .Some(ix) {
+        if r.take_slot(ix) is .Some(slot) {
+            let _ = a.lab.note_seats(mut slot.session.scene, ui.key("window").child("root"))
+            r.restore_slot(ix, move slot)
+        }
+    }
+    a.lab.calm = Cam.calm() == 1
+    if a.lab.fly_on(Cam.now_us()) { r.invalidate(ui.app.MAIN) }
     let click = Dark.right_click()
     if click > 0 && !a.help && !a.importing && !a.settings { a.lab.right_clicked((click >> 32).to_f64().to_f32(), (click & 0xffffffff).to_f64().to_f32()); r.invalidate(ui.app.MAIN) }
     let copying = a.lab.bringing.on
@@ -925,6 +935,7 @@ pub fn main() -> u8 {
             if test_mode { autotest(mut r, mut a, mut step) }
             if Cam.is_sizetest() == 1 { sizetest(mut r, mut a, mut step) }
             if Cam.is_labtest() == 5 { walk_loupe(mut r, mut a, mut pixels); break }
+            if Cam.is_labtest() == 13 { walk_flight(mut r, mut a, mut pixels); break }
             if Cam.is_labtest() == 12 { walk_files(mut r, mut a, mut pixels); break }
             if Cam.is_labtest() == 11 { walk_tone(mut r, mut a, mut pixels); break }
             if Cam.is_labtest() == 10 { walk_window(mut r, mut a, mut pixels); break }

@@ -223,6 +223,10 @@ pub struct Lab {
     strip_w: f32 = 88.0 // small pictures in the filmstrip, and in the grid
     grid_w: f32 = 170.0
     panel_w: f32 = PANEL_W
+    fly: Fly = Fly {} // the photo between grid and viewer
+    seats: Vec<Perch> = [] // where the grid's pictures were last drawn
+    reveal: bool = false // the grid has yet to scroll to the current photo
+    calm: bool = false // the Mac is set to reduce motion
     drag: Held = Held {} // files from outside, held over the window
     bringing: Bring = Bring {}
     veiled: bool = false // a dialog covers the library
@@ -519,7 +523,7 @@ pub fn Lab.marked(l: Lab) -> u64 {
 }
 
 pub fn Lab.busy(l: Lab) -> bool {
-    if l.drag.on || l.bringing.on { return true }
+    if l.drag.on || l.bringing.on || l.fly.on { return true }
     if l.photos.is_empty() { return l.main_busy || !l.batch.is_empty() || !l.stale.is_empty() || l.unknown > 0 || l.covers_due() }
     l.main_dirty || l.main_busy || l.settle > 0 || l.resized > 0 || !l.batch.is_empty()
         || l.tiles_due() || l.loupe_busy() || l.unknown > 0 || l.covers_due() || l.held_due() || l.prints_busy() || l.map_busy() || l.base_busy()
@@ -822,6 +826,7 @@ fn Lab.show_focus(mut l: Lab) {
 }
 
 pub fn Lab.resize(mut l: Lab, w: f32, h: f32, scale: f32) {
+    if w != l.win_w || h != l.win_h { l.fly = Fly {} }
     l.win_w = w
     l.win_h = h
     l.scale = scale
@@ -1254,7 +1259,9 @@ pub fn Lab.pump(mut l: Lab, mut sh: ui.Window, mut pixels: Vec<u8>) -> bool need
     if l.pump_icons(mut sh, mut pixels) { changed = true }
 
     if l.pump_base(mut sh, mut pixels) { changed = true }
-    if l.main_busy {
+    // Taking in a new full picture would make the flight stutter, so when there is one already it waits.
+    let still = l.fly.on && l.focus < l.photos.len() && l.shown == l.photos[l.focus].path
+    if l.main_busy && !still {
         l.main.state = .Loading
         // The first close-up goes on top of the whole photo instead of taking its place.
         if l.asked_level > 0.0 && l.main_level == 0.0 && !l.main_whole && l.shown == l.asked && !l.main.image.is_none() && Dark.state(l.main.req) == 1 {
@@ -1272,7 +1279,7 @@ pub fn Lab.pump(mut l: Lab, mut sh: ui.Window, mut pixels: Vec<u8>) -> bool need
     }
     if l.resized > 0 { l.resized -= 1; if l.resized == 0 && (l.zoom || l.edge != l.wanted_edge()) { l.main_dirty = true } }
     if l.main_busy || l.main_dirty { l.waited += 1 }
-    if l.main_dirty && !l.main_busy && l.focus < l.photos.len() {
+    if l.main_dirty && !l.main_busy && !still && l.focus < l.photos.len() {
         let film = if l.before { "" } else { l.photos[l.focus].look.film.clone() }
         let p = l.recipe(l.photos[l.focus], film)
         let (vw, vh) = l.viewer()
@@ -1698,7 +1705,7 @@ fn draw_rings(l: Lab, mut v: ui.View<Msg>, w: f32, h: f32) {
 /// Name, film and rating on a plate fixed to the bottom of the picture.
 fn draw_caption(l: Lab, mut v: ui.View<Msg>, w: f32) {
     let p = l.photos[l.focus]
-    let bg = v.style(ui.Style { bg: .Some(rgb(bed(v, 0x121212))), clip_children: true })
+    let bg = v.style(ui.Style { bg: .Some(rgb(bed(v, 0x121212))), clip_children: true, transition: .Snap, opacity: if l.fly.on { std.f32.clamp(l.aloft().1 * 2.0 - 1.0, 0.0, 1.0) } else { 1.0 } })
     v.row("caption", ui.Box { w: .Fixed(w), h: .Fixed(CAPTION_H), align: .Center, gap: 10.0, pad: ui.Insets.xy(9.0, 0.0), style: bg }) { mut v =>
         v.text_box("n", if p.raw { "${p.name} RAW" } else { p.name }, .Hug, .Hug, bed_style(mut v, 11.0, ui.FACE_SEMIBOLD, TEXT))
         v.row("f", ui.Box { w: .Fill }) { mut v => if w > 330.0 && l.pack.film(p.look.film) is .Some(ix) { v.text_box("t", l.pack.films[ix].name, .Hug, .Hug, bed_style(mut v, 11.0, ui.FACE_REGULAR, AMBER)) } }
@@ -1770,11 +1777,11 @@ fn draw_picture(l: Lab, mut v: ui.View<Msg>) {
             if current && l.main.state == .Failed { v.text_box("bad", "This photo couldn't be opened.", .Hug, .Hug, bad) }
             else if whole.image.is_none() || !current {
                 // Never show one photo while another is being edited. Most appear at once; slow ones get a spinner.
-                if l.waited > 12 { ui.kit.spinner(mut v, "spin", 24.0, rgb(pen_at(v, 0x9a9a9a))) }
+                if l.waited > 12 && !l.fly.on { ui.kit.spinner(mut v, "spin", 24.0, rgb(pen_at(v, 0x9a9a9a))) }
             } else {
-                let shade = v.style(ui.Style { shadow_blur: 18.0, shadow_dy: 4.0, shadow_alpha: 0.45, bg: .Some(rgb(bed(v, 0x101010))) })
+                let shade = if l.fly.on { v.style(ui.Style {}) } else { v.style(ui.Style { shadow_blur: 18.0, shadow_dy: 4.0, shadow_alpha: 0.45, bg: .Some(rgb(bed(v, 0x101010))) }) }
                 v.stack("print", ui.Box { w: .Fixed(iw * k), h: .Fixed(ih * k), style: shade }) { mut v =>
-                    v.image("main", ui.Size { w: iw * k, h: ih * k }, whole.image)
+                    if !l.fly.on { v.image("main", ui.Size { w: iw * k, h: ih * k }, whole.image) }
                     if l.brushing() {
                         draw_rings(l, mut v, iw * k, ih * k)
                         v.rect("dab", ui.Box { h: .Fill })
@@ -1981,6 +1988,7 @@ fn draw_grid(l: Lab, mut v: ui.View<Msg>) {
                         let band = l.pile_band(mut v, i)
                         v.col_ix(i, ui.Box { w: .Fixed(w + gap), gap: 5.0, pad: ui.Insets.xy(7.0, 7.0 + spare), style: band }) { mut v =>
                             v.stack("p", ui.Box { w: .Fixed(w), h: .Fixed(h) }) { mut v =>
+                                if on && l.fly.on { return }
                                 framed(mut v, p.tile, w, h, if on { WHITE } else { bed(v, if p.marked { 0x9a9a9a } else { 0x262626 }) })
                                 draw_marks(l, mut v, i, w, h)
                             }
@@ -2073,6 +2081,7 @@ fn draw_nothing(l: Lab, mut v: ui.View<Msg>, hidden: bool) {
 }
 
 pub fn draw_lab(l: Lab, mut v: ui.View<Msg>) {
+    draw_flight(l, mut v)
     draw_depth(l, mut v)
     draw_grips(l, mut v)
     draw_loupe(l, mut v)

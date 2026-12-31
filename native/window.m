@@ -1,5 +1,6 @@
 // The window's own buttons and full screen.
 #import <Cocoa/Cocoa.h>
+#import <QuartzCore/QuartzCore.h>
 
 static const CGFloat NUDGE = 6; // macOS leaves more room before the buttons than a bar this tall needs
 
@@ -32,3 +33,8 @@ int32_t gr_full_screen(void) {
     return 0;
 }
 void gr_test_full(void) { for (NSWindow *w in NSApp.windows) if (ours(w) && w.isVisible) { [w toggleFullScreen:nil]; return; } }
+
+// ---------------------------------------------------------------- The flight between grid and viewer
+uint64_t gr_now_us(void) { return (uint64_t)(CACurrentMediaTime() * 1e6); }
+// Whether the Mac is set to reduce motion.
+int32_t gr_calm(void) { return NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion ? 1 : 0; }

@@ -51,6 +51,9 @@ and Info. The bar above the small pictures sorts, filters, searches and sizes th
 forward by itself. Pull the panel's right edge, or the top of the bar over the filmstrip, to resize them; a double-click on either edge
 brings back the usual size. The Rotate buttons, or [ and ], turn the selected photos a quarter, crop and all; the files stay as they are.
 
+Opening a photo from the grid, and going back, flies it between the two places (flight.blood); GR_LABTEST=flight films it. With Reduce
+Motion on in macOS it switches at once.
+
 Drag photos or folders in from the Finder, or pictures from Photos, onto the window or onto a project, album or light table. They are
 copied to Ricoh GR/Added and the originals stay put; one that is already in the library isn't copied twice.
 

@@ -1,0 +1,80 @@
+/// GR_LABTEST=flight films the photo flying between grid and viewer, on the shelf's roll, and times the frames. Pictures go to
+/// /tmp/gr-flight-shots.
+namespace gr_transfer
+
+fn flight_shot(mut r: ui.app.Runner<ui.app.Main, Msg>, name: str) needs { ui.WindowHost } { let _ = r.with_window(ui.app.MAIN, |mut sh| { let _ = sh.screenshot("/tmp/gr-flight-shots/$name.png") }) }
+
+/// One flight at full speed, timed; nothing else runs meanwhile.
+fn time_flight(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut pixels: Vec<u8>, what: str) needs { Cam, Dark, Hand, std.sys.Fs, ui.WindowHost } {
+    let from = Hand.us()
+    let last = from
+    let worst: u64 = 0
+    let n: u64 = 0
+    let slow: u64 = 0
+    while a.lab.flying() && last - from < 5000000 {
+        let _ = turn(mut r, mut a, false)
+        after_turn(mut r, mut a, mut pixels)
+        let now = Hand.us()
+        worst = std.num.max(worst, now - last)
+        if now - last > 25000 { slow += 1 }
+        last = now
+        n += 1
+    }
+    wrong(last - from < 1200000 && last - from > 200000, "$what took ${(last - from) / 1000} ms")
+    Cam.log("flight: $what: $n turns in ${(last - from) / 1000} ms, longest ${worst / 1000} ms, $slow over 25 ms")
+}
+
+/// One flight stopped at a few moments to look at it.
+fn film(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut pixels: Vec<u8>, name: str) needs { Cam, Dark, Hand, std.sys.Fs, ui.WindowHost } {
+    for _ in 0..4u64 { let _ = turn(mut r, mut a, false); after_turn(mut r, mut a, mut pixels) }
+    for ms in [0u64, 60, 120, 200, 320] {
+        a.lab.fly.began = Hand.us() - ms * 1000
+        a.lab.fly.t = landing(ms.to_f64().to_f32() / 1000.0)
+        r.invalidate(ui.app.MAIN)
+        let _ = turn(mut r, mut a, false)
+        a.lab.fly.t = landing(ms.to_f64().to_f32() / 1000.0)
+        flight_shot(mut r, "$name-$ms")
+    }
+    settle(mut r, mut a, mut pixels)
+    flight_shot(mut r, "$name-done")
+}
+
+pub fn walk_flight(mut r: ui.app.Runner<ui.app.Main, Msg>, mut a: App, mut pixels: Vec<u8>) needs { Cam, Dark, Hand, std.sys.Fs, ui.WindowHost } {
+    std.sys.Fs.make_dir_all("/tmp/gr-flight-shots") ?? ()
+    a.on(Msg.Dialog { open: false })
+    a.lab.calm = false
+    a.on(lib_msg(.Source { filter: ALL, group: 0 }))
+    if !a.lab.grid { a.on(lab_msg(LabMsg.Grid)) }
+    settle(mut r, mut a, mut pixels)
+    a.on(lib_msg(.Press { at: 6, x: 0.0, y: 0.0 }))
+    a.on(lib_msg(.LetGo { x: 0.0, y: 0.0 }))
+    settle(mut r, mut a, mut pixels)
+    settle(mut r, mut a, mut pixels)
+    a.on(lab_msg(LabMsg.Open { at: 6 }))
+    wrong(a.lab.flying(), "opening a photo flew nothing")
+    film(mut r, mut a, mut pixels, "1-open")
+    a.on(lab_msg(LabMsg.Grid))
+    wrong(a.lab.flying(), "going back flew nothing")
+    film(mut r, mut a, mut pixels, "2-back")
+    for i in 0..3u64 {
+        a.on(lab_msg(LabMsg.Open { at: 6 }))
+        time_flight(mut r, mut a, mut pixels, "open $i")
+        settle(mut r, mut a, mut pixels)
+        a.on(lab_msg(LabMsg.Grid))
+        time_flight(mut r, mut a, mut pixels, "back $i")
+        settle(mut r, mut a, mut pixels)
+    }
+    // Large pictures, so the last ones are out of sight.
+    a.lab.grid_w = GRID_MOST
+    a.on(lab_msg(LabMsg.Open { at: 6 }))
+    settle(mut r, mut a, mut pixels)
+    a.on(lab_msg(LabMsg.Step { by: 7 }))
+    settle(mut r, mut a, mut pixels)
+    a.on(lab_msg(LabMsg.Zoom))
+    settle(mut r, mut a, mut pixels)
+    a.on(lab_msg(LabMsg.Grid))
+    film(mut r, mut a, mut pixels, "3-zoomed-back")
+    wrong(a.lab.seat().is_some(), "the grid didn't scroll to the photo")
+    Cam.log("flight: finished")
+    a.quit = true
+}

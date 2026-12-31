@@ -1,0 +1,111 @@
+namespace gr_transfer
+
+priv fn table_of_photos(n: u64) -> Desk needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let d = desk()?
+    d.lab.photos.clear()
+    d.lab.files.clear()
+    for i in 0..n { d.lab.photos.push(Photo { path: "/$i.JPG", name: "$i", raw: false, look: Look {}, tile: Tile.empty() }); d.lab.files.push("/$i.JPG") }
+    d.lab.photos[0].marked = true
+    d.lab.win_w = 1360.0
+    d.lab.win_h = 880.0
+    d.lab.grid = true
+    d
+}
+priv fn go_there(mut l: Lab, m: LabMsg) needs { Dark, std.sys.Fs } { let was = l.pose(); l.on(m); l.depart(was) }
+priv fn drawn(mut w: ui.Scene<Msg>, d: Desk) { let sh = ui.FakeShell {}; w.invalidate(); let _ = w.step_with(d, mut sh, ui.OutlineText {}, show) }
+priv fn near_rect(a: ui.Rect, b: ui.Rect, by: f32) -> bool { std.f32.abs(a.x - b.x) <= by && std.f32.abs(a.y - b.y) <= by && std.f32.abs(a.w - b.w) <= by && std.f32.abs(a.h - b.h) <= by }
+
+test "a photo flies from its cell to its place in the viewer, and may turn back" {
+    provide { std.sys.Host, Dark } {
+        let d = table_of_photos(12)?
+        let w = ui.Scene.open<Msg>(8192, 1360.0, 880.0)
+        drawn(mut w, d)
+        let _ = d.lab.note_seats(mut w, ui.key("root"))
+        assert d.lab.seats.len() == 12
+        let cell = d.lab.seat() ?? ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+        assert near_rect(cell, spot(w, ui.key("root").child("lab").child("main").child("grid").child("rows").index(0).index(0).child("p")), 0.01)
+        go_there(mut d.lab, LabMsg.Open { at: 0 })
+        assert d.lab.flying() && d.lab.fly.open && d.lab.busy()
+        assert near_rect(d.lab.aloft().0, cell, 0.01) && d.lab.aloft().1 == 0.0
+        assert d.lab.fly_on(1000000)
+        assert near_rect(d.lab.aloft().0, cell, 0.01)
+        drawn(mut w, d)
+        let last = d.lab.aloft().0
+        for i in 1..12u64 { let _ = d.lab.fly_on(1000000 + i * 16000); let r = d.lab.aloft().0; assert r.w > last.w && r.w < d.lab.print_spot().w; last = r }
+        // Back again from here, without a jump.
+        let halfway = d.lab.aloft()
+        go_there(mut d.lab, LabMsg.Grid)
+        assert d.lab.flying() && !d.lab.fly.open && near_rect(d.lab.aloft().0, halfway.0, 0.01) && d.lab.aloft().1 == halfway.1
+        drawn(mut w, d)
+        let _ = d.lab.note_seats(mut w, ui.key("root"))
+        let _ = d.lab.fly_on(3000000)
+        let _ = d.lab.fly_on(3450000)
+        assert near_rect(d.lab.aloft().0, cell, 3.0)
+        let _ = d.lab.fly_on(3500000)
+        assert !d.lab.flying()
+    }
+}
+
+test "the flight ends where the viewer draws the photo" {
+    provide { std.sys.Host, Dark } {
+        for (captions, full) in [(true, false), (false, false), (true, true)] {
+            let d = table_of_photos(3)?
+            d.lab.grid = false
+            d.lab.captions = captions
+            d.lab.full = full
+            d.lab.shown = "/0.JPG"
+            d.lab.main = Tile { image: ui.ImageId { raw: 1 }, w: 2000, h: 1333, state: .Ready }
+            let w = ui.Scene.open<Msg>(8192, 1360.0, 880.0)
+            drawn(mut w, d)
+            assert near_rect(spot(w, ui.key("root").child("lab").child("main").child("viewer").child("mid").child("print")), d.lab.print_spot(), 0.6)
+        }
+    }
+}
+
+test "going back to the grid scrolls to the photo that was open" {
+    provide { std.sys.Host, Dark } {
+        let d = table_of_photos(70)?
+        d.lab.grid = false
+        let w = ui.Scene.open<Msg>(8192, 1360.0, 880.0)
+        d.lab.go(60)
+        drawn(mut w, d)
+        go_there(mut d.lab, LabMsg.Grid)
+        assert d.lab.flying() && d.lab.reveal
+        drawn(mut w, d)
+        assert d.lab.note_seats(mut w, ui.key("root"))
+        assert d.lab.fly_on(1000000) && d.lab.fly.began == 0 // it waits for the grid to be in place
+        drawn(mut w, d)
+        let _ = d.lab.note_seats(mut w, ui.key("root"))
+        let _ = d.lab.fly_on(1000000)
+        assert d.lab.fly.began > 0
+        let r = d.lab.seat() ?? ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+        assert r.y > TOOLBAR_H + STATUS_H && r.y + r.h < 880.0
+    }
+}
+
+test "nothing flies between other pages, to another photo, or when the Mac reduces motion" {
+    provide { std.sys.Host, Dark } {
+        let d = table_of_photos(12)?
+        let w = ui.Scene.open<Msg>(8192, 1360.0, 880.0)
+        drawn(mut w, d)
+        let _ = d.lab.note_seats(mut w, ui.key("root"))
+        go_there(mut d.lab, LabMsg.Open { at: 5 })
+        assert !d.lab.grid && !d.lab.flying()
+        go_there(mut d.lab, LabMsg.Export)
+        assert !d.lab.flying()
+        go_there(mut d.lab, LabMsg.ExportClose)
+        assert !d.lab.flying()
+        d.lab.calm = true
+        go_there(mut d.lab, LabMsg.Grid)
+        assert d.lab.grid && !d.lab.flying() && d.lab.reveal
+        d.lab.calm = false
+        d.lab.reveal = false
+        let _ = d.lab.note_seats(mut w, ui.key("root"))
+    }
+}
+
+test "the landing never overshoots" {
+    let last: f32 = 0.0
+    for i in 0..60u64 { let x = landing(i.to_f64().to_f32() / 100.0); assert x >= last && x <= 1.0; last = x }
+    assert landing(0.0) == 0.0 && last == 1.0 && landing(0.15) > 0.7
+}

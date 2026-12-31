@@ -1,0 +1,203 @@
+/// The photo flies between its place in the grid and its place in the viewer, while the rest of the one page fades into the other.
+///
+/// The page being gone to is really there from the first moment, so clicks and keys reach it. Over it lie a ghost of the page being left,
+/// fading out, and the photo on its way. Turning back halfway starts from wherever the photo has got to.
+namespace gr_transfer
+
+/// Where a small picture lies in the window.
+@derive(Copy) pub struct Perch { at: u64, r: ui.Rect }
+
+pub struct Fly {
+    on: bool = false
+    open: bool = false // towards the viewer
+    path: str = ""
+    from: ui.Rect = ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+    big: f32 = 0.0 // how much of the viewer showed at the start, from 0 to 1
+    began: u64 = 0 // microseconds; 0 until the first picture of it is on screen
+    waits: u64 = 0
+    t: f32 = 0.0
+}
+
+/// Which page shows one photo, and where that photo is.
+pub struct Pose { page: u64 = 0, path: str = "", r: ui.Rect = ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }, big: f32 = 0.0 }
+
+const IN_GRID: u64 = 1
+const IN_VIEWER: u64 = 2
+
+fn mix(a: f32, b: f32, t: f32) -> f32 { a + (b - a) * t }
+fn between_rects(a: ui.Rect, b: ui.Rect, t: f32) -> ui.Rect { ui.Rect { x: mix(a.x, b.x, t), y: mix(a.y, b.y, t), w: mix(a.w, b.w, t), h: mix(a.h, b.h, t) } }
+
+/// A spring that never overshoots: off quickly, landing softly, home in under half a second.
+pub fn landing(seconds: f32) -> f32 {
+    let x = 19.0 * std.num.max(seconds, 0.0f32)
+    if x >= 9.0 { 1.0 } else { 1.0 - (1.0 + x) * std.f32.exp(-x) }
+}
+
+fn Lab.page(l: Lab) -> u64 {
+    if l.photos.is_empty() || l.focus >= l.photos.len() || l.exporting || l.cropping || l.filter == PROJECTS || l.at_table() { return 0 }
+    if l.grid { IN_GRID } else if l.several() || l.comparing() { 0 } else { IN_VIEWER }
+}
+
+/// Where the viewer puts the photo, in the window. It is known before the photo is developed.
+pub fn Lab.print_spot(l: Lab) -> ui.Rect {
+    let (w, h) = l.viewer()
+    let cap = l.caption_h()
+    let margin: f32 = if l.full { 20.0 } else { 28.0 }
+    let t = l.whole_tile()
+    let (iw, ih) = if l.shown == l.photos[l.focus].path && !t.image.is_none() { (t.w.to_f64().to_f32(), t.h.to_f64().to_f32()) } else { (l.shape_of(l.focus) * 1000.0, 1000.0f32) }
+    let k = std.num.min((w - margin) / iw, (h - cap - margin) / ih)
+    ui.Rect { x: l.viewer_x() + (w - iw * k) / 2.0, y: TOOLBAR_H + (h - cap - ih * k) / 2.0, w: iw * k, h: ih * k }
+}
+
+pub fn Lab.seat(l: Lab) -> Option<ui.Rect> { for s in l.seats { if s.at == l.focus { return .Some(s.r) } }; .None }
+
+/// Where the photo is right now, and how much of the viewer shows.
+fn Lab.aloft(l: Lab) -> (ui.Rect, f32) {
+    let to = if l.fly.open { l.print_spot() } else { l.seat() ?? l.fly.from }
+    (between_rects(l.fly.from, to, l.fly.t), mix(l.fly.big, if l.fly.open { 1.0 } else { 0.0 }, l.fly.t))
+}
+pub fn Lab.flying(l: Lab) -> bool { l.fly.on }
+
+pub fn Lab.pose(l: Lab) -> Pose {
+    let page = l.page()
+    if page == 0 { return Pose {} }
+    let path = l.photos[l.focus].path.clone()
+    if l.fly.on { let (r, big) = l.aloft(); return Pose { page, path, r, big } }
+    if page == IN_GRID { if l.seat() is .Some(r) { return Pose { page, path, r } }; return Pose {} }
+    let r = l.print_spot()
+    if l.zoom {
+        let (w, h) = l.viewer()
+        let c = l.crop_rect(w, h)
+        r = ui.Rect { x: c.x + l.viewer_x(), y: c.y + TOOLBAR_H, w: c.w, h: c.h }
+    }
+    Pose { page, path, r, big: 1.0 }
+}
+
+/// After anything has happened: when that went from the one page to the other with the same photo, it flies.
+pub fn Lab.depart(mut l: Lab, was: Pose) {
+    let page = l.page()
+    if was.page == page && page != 0 && !l.fly.on { return }
+    if was.page == 0 || page == 0 || was.path != l.photos[l.focus].path { l.fly = Fly {}; return }
+    if was.page == page { return }
+    if l.calm { l.fly = Fly {}; l.reveal = page == IN_GRID; return }
+    // Back in the grid its place isn't known until the grid has been drawn, and may have to be scrolled to.
+    if page == IN_GRID && !l.fly.on { l.seats.clear() }
+    l.reveal = page == IN_GRID
+    l.fly = Fly { on: true, open: page == IN_VIEWER, path: was.path.clone(), from: was.r, big: was.big }
+}
+
+/// Every turn, once the window has been drawn. True when it has to be drawn again.
+pub fn Lab.fly_on(mut l: Lab, now: u64) -> bool {
+    if !l.fly.on { return false }
+    if l.page() == 0 || l.photos[l.focus].path != l.fly.path || (l.page() == IN_VIEWER) != l.fly.open { l.fly = Fly {}; return true }
+    if !l.fly.open && (l.seat().is_none() || l.reveal) {
+        l.fly.waits += 1
+        if l.fly.waits > 30 { l.fly = Fly {} }
+        return true
+    }
+    if l.fly.began == 0 { l.fly.began = now }
+    let s = ((now - l.fly.began) / 1000).to_f64().to_f32() / 1000.0
+    l.fly.t = landing(s)
+    // A photo still being developed stays up as its small picture, rather than leaving a hole.
+    let late = l.fly.open && l.shown != l.fly.path && l.main.state != .Failed && s < 4.0
+    if l.fly.t >= 1.0 && !late { l.fly = Fly {} }
+    true
+}
+
+/// The rows of the grid as it is laid out in the window.
+fn Lab.grid_plan(l: Lab) -> Vec<(u64, u64)> {
+    let gap: f32 = 14.0
+    let room = l.viewer().0 - 40.0
+    let cols = std.num.max(((room + 0.5) / (l.grid_w + gap)).to_f64().to_u64(), 1)
+    let first = l.grid_page * GRID_PAGE
+    l.grid_rows(first, std.num.min(first + GRID_PAGE, l.photos.len()), room / cols.to_f64().to_f32() - gap, room, gap)
+}
+
+/// Notes where the grid's pictures are, from the window itself, and scrolls the current one into sight after coming back to it.
+/// True when it scrolled.
+pub fn Lab.note_seats(mut l: Lab, mut w: ui.Scene<Msg>, root: ui.Id) -> bool {
+    if l.page() != IN_GRID { return false }
+    let grid = root.child("lab").child("main").child("grid")
+    let view = w.rect_of(grid) ?? return false
+    let rows = l.grid_plan()
+    l.seats.clear()
+    let moved = false
+    for r in 0..rows.len() {
+        for i in rows[r].0..rows[r].1 {
+            let c = w.rect_of(grid.child("rows").index(r).index(i).child("p")) ?? break
+            if i == l.focus && l.reveal {
+                let up = view.y + 16.0 - c.y
+                let down = c.y + c.h + 34.0 - view.y - view.h
+                let by = if up > 0.0 { -up } else if down > 0.0 { std.num.min(down, c.y - view.y - 16.0) } else { 0.0 }
+                if by != 0.0 && w.scroll_range_for(grid.bits) is .Some(range) { moved = w.eph.scroll_by(grid, by, range.most, w.now_ns) }
+            }
+            if c.y + c.h > view.y && c.y < view.y + view.h { l.seats.push(Perch { at: i, r: c }) }
+        }
+    }
+    l.reveal = false
+    if moved { l.seats.clear(); l.reveal = true }
+    moved
+}
+
+// ------------------------------------------------------------------ Drawing
+
+/// Puts something at a place that may begin above or left of its surroundings.
+fn placed(mut v: ui.View<Msg>, key: u64, r: ui.Rect, body: |mut ui.View<Msg>| -> ()) {
+    v.col_ix(key, ui.Box { w: .Fixed(std.num.max(r.x + r.w, 0.5f32)), h: .Fixed(std.num.max(r.y + r.h, 0.5f32)), align: .End, justify: .End }) { mut v =>
+        v.stack("in", ui.Box { w: .Fixed(r.w), h: .Fixed(r.h) }) { mut v => body(mut v) }
+    }
+}
+
+fn draw_flight(l: Lab, mut v: ui.View<Msg>) {
+    if !l.fly.on { return }
+    let (r, big) = l.aloft()
+    let (w, h) = (v.vp().w - l.viewer_x(), v.vp().h - TOOLBAR_H)
+    let away = ui.Rect { x: r.x - l.viewer_x(), y: r.y - TOOLBAR_H, w: r.w, h: r.h }
+    let over = v.style(ui.Style { overlay: true, blocks_input: false, transition: .Snap })
+    let inside = v.style(ui.Style { clip_children: true, transition: .Snap })
+    let ghost = v.style(ui.Style { opacity: if l.fly.open { 1.0 - big } else { big }, transition: .Snap })
+    let bg = v.style(ui.Style { bg: .Some(rgb(bed(v, VIEWER))) })
+    v.stack("flight", ui.Box { w: .Fixed(0.0), h: .Fixed(0.0) }) { mut v =>
+        v.stack("over", ui.Box { w: .Fixed(v.vp().w), h: .Fixed(v.vp().h), style: over }) { mut v =>
+            v.col("at", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: l.viewer_x(), top: TOOLBAR_H } }) { mut v =>
+                v.stack("main", ui.Box { w: .Fixed(w), h: .Fixed(h), style: inside }) { mut v =>
+                    v.col("ghost", ui.Box { w: .Fill, h: .Fill, style: ghost }) { mut v =>
+                        if l.fly.open {
+                            draw_status(l, mut v)
+                            v.stack("cells", ui.Box { h: .Fill, style: bg }) { mut v =>
+                                let name = bed_style(mut v, 11.0, ui.FACE_REGULAR, SOFT)
+                                for s in l.seats {
+                                    if s.at == l.focus || s.at >= l.photos.len() { continue }
+                                    let c = ui.Rect { x: s.r.x - l.viewer_x(), y: s.r.y - TOOLBAR_H - STATUS_H, w: s.r.w, h: s.r.h }
+                                    let p = l.photos[s.at]
+                                    placed(mut v, s.at * 2, c, |mut v| framed(mut v, p.tile, c.w, c.h, bed(v, 0x262626)))
+                                    placed(mut v, s.at * 2 + 1, ui.Rect { x: c.x + 2.0, y: c.y + c.h + 5.0, w: c.w, h: 14.0 }, |mut v| v.text_box("n", p.name, .Hug, .Hug, name))
+                                }
+                            }
+                        } else {
+                            v.rect("bed", ui.Box { h: .Fill, style: bg })
+                            if !l.bare { draw_browser(l, mut v) }
+                        }
+                    }
+                    placed(mut v, 0, away, |mut v| draw_aloft(l, mut v, r.w, r.h, big))
+                }
+            }
+        }
+    }
+}
+
+/// The photo on its way: its small picture, and over it the full one as soon as there is room for it to matter.
+fn draw_aloft(l: Lab, mut v: ui.View<Msg>, w: f32, h: f32, big: f32) {
+    let p = l.photos[l.focus]
+    let whole = l.whole_tile()
+    let ready = l.shown == p.path && !whole.image.is_none() && (l.main_level == 0.0 || l.base_fits())
+    let frame = v.style(ui.Style {
+        radius: 3.0 * (1.0 - big), clip_children: true, bg: .Some(rgb(bed(v, 0x101010))), border_w: 2.0 * (1.0 - big), border: .Some(ui.Color.from_rgb(WHITE, 1.0 - big)), transition: .Snap
+        shadow_blur: mix(5.0, 18.0, big), shadow_dy: mix(2.0, 4.0, big), shadow_alpha: 0.5
+    })
+    let full = v.style(ui.Style { opacity: std.f32.clamp((big - 0.08) * 4.0, 0.0, 1.0), transition: .Snap })
+    v.stack("photo", ui.Box { w: .Fixed(w), h: .Fixed(h), style: frame }) { mut v =>
+        if !p.tile.image.is_none() { v.image("small", ui.Size { w, h }, p.tile.image) }
+        if ready { v.image_styled("whole", ui.Size { w, h }, whole.image, full) }
+    }
+}
